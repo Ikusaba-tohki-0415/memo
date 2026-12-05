@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local-first notes</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; background: #fbfaf8; color: #1d1d1f; font: 17px/1.62 -apple-system, "SF Pro Text", "Hiragino Sans", sans-serif; }
+  article { max-width: 620px; margin: 0 auto; padding: 56px 40px 120px; }
+  .kicker { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #b4532a; font-weight: 600; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 8px 0 6px; letter-spacing: -.01em; }
+  .byline { color: #86868b; font-size: 14px; margin-bottom: 34px; }
+  h2 { font-size: 21px; margin: 38px 0 8px; }
+  p { margin: 0 0 16px; }
+  pre { background: #f0ede8; padding: 12px 14px; border-radius: 8px; overflow: auto; }
+  pre code { background: none; padding: 0; }
+  code { font: 14.5px ui-monospace, "SF Mono", monospace; background: #f0ede8; padding: 1px 5px; border-radius: 4px; }
+  a { color: #b4532a; }
+  ul { padding-left: 22px; margin: 0 0 16px; }
+  li { margin: 4px 0; }
+  blockquote { margin: 22px 0; padding: 2px 0 2px 18px; border-left: 3px solid #e3c9b9; color: #4a4a4f; }
+  ::selection { background: #f3d3c2; }
+</style>
+</head>
+<body>
+<article>
+  <div class="kicker">Field notes</div>
+  <h1>Keep your notes in a file you own</h1>
+  <div class="byline">A short essay on local-first tools · 6 min read</div>
+
+  <p id="p1"><strong>Plain text outlives every app.</strong> A Markdown file written today will still open in thirty years, in tools that do not exist yet. That is a stronger promise than any sync service can make.</p>
+
+  <p id="p2">The trick is to make capture <em>cheaper than forgetting</em>. If saving a sentence costs more than one gesture, people stop doing it, and the notes never reach the file at all.</p>
+
+  <h2>What a capture should keep</h2>
+  <p>When you lift a passage out of a page, three things matter:</p>
+  <ul id="l1">
+    <li>the <strong>emphasis</strong> the author chose,</li>
+    <li>inline <code>code</code> and links like <a href="https://commonmark.org">CommonMark</a>,</li>
+    <li>and nothing else from the page chrome.</li>
+  </ul>
+
+  <blockquote id="q1">A note you cannot find again is just a slower way to forget.</blockquote>
+
+  <h2>Writing the file back</h2>
+  <pre id="c1"><code>let data = Data(markdown.utf8)
+try data.write(to: notesURL, options: .atomic)</code></pre>
+
+  <p id="p3">Every edit is written atomically to <code>notes.md</code>, so a crash leaves either the old file or the new one, never half of each. External edits are picked up by a file watcher, which means you can open the same file in your editor while the panel stays in sync.</p>
+
+  <p id="p4">ローカルファーストの道具は、データを自分の手元に置いたまま、どのアプリからでも同じ使い心地を保てる。</p>
+</article>
+</body>
+</html>

@@ -1,0 +1,71 @@
+"""A stand-in for Gemini's generateContent, for the Ask e2e: python3 -I tests/e2e/fake-gemini.py DIR
+
+Listens on 127.0.0.1 at a free port and writes the port to DIR/port. Every request is appended to DIR/requests.jsonl
+as {"path", "key", "body"}. It answers with a Markdown list, or, once, with a fault named by a file in DIR (one of
+FAULTS), which it then removes. Runs until killed.
+"""
+
+import http.server
+import json
+import os
+import sys
+
+ANSWER = "Three points:\n\n- first point\n- second point\n- third point"
+
+# Each fault is the status and body a real failure of that kind gets from Gemini. None closes the connection with no
+# reply, as a dropped network does.
+FAULTS = {
+    "busy-once": (503, {"error": {"code": 503, "message": "The model is overloaded.", "status": "UNAVAILABLE"}}),
+    "quota-once": (429, {"error": {"code": 429, "message": "Resource has been exhausted.", "status": "RESOURCE_EXHAUSTED"}}),
+    "badkey-once": (400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT",
+                                    "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}]}}),
+    "blocked-once": (200, {"candidates": [{"content": {"role": "model", "parts": []}, "finishReason": "SAFETY"}]}),
+    "drop-once": None,
+}
+
+directory = sys.argv[1]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length)
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = raw.decode("utf-8", "replace")
+        with open(os.path.join(directory, "requests.jsonl"), "a", encoding="utf-8") as log:
+            log.write(json.dumps({"path": self.path, "key": self.headers.get("x-goog-api-key"), "body": body}) + "\n")
+        for name, fault in FAULTS.items():
+            flag = os.path.join(directory, name)
+            if not os.path.exists(flag):
+                continue
+            os.remove(flag)
+            if fault is None:
+                self.close_connection = True
+            else:
+                self.reply(*fault)
+            return
+        if not self.path.endswith(":generateContent"):
+            self.reply(404, {"error": {"code": 404, "message": "not found", "status": "NOT_FOUND"}})
+        else:
+            self.reply(200, {"candidates": [{"content": {"role": "model", "parts": [{"text": ANSWER}]}, "finishReason": "STOP"}]})
+
+    def reply(self, status, payload):
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format, *args):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+port_file = os.path.join(directory, "port")
+with open(port_file + ".tmp", "w") as out:
+    out.write(str(server.server_address[1]))
+os.replace(port_file + ".tmp", port_file)
+server.serve_forever()

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drop record</title>
+<style>
+  body { font: 13px -apple-system, sans-serif; margin: 0; padding: 12px; background: #fff; color: #111; }
+  #zone { border: 3px dashed #888; border-radius: 10px; height: 260px; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  #zone.over { background: #fde68a; border-color: #b45309; }
+  pre { white-space: pre-wrap; word-break: break-all; font: 11px ui-monospace, monospace; background: #f4f4f5; padding: 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<!-- A page that only records what a drop hands a web page: dataTransfer.types, items and files, with each file's name,
+     MIME type, size, the SHA-256 of its bytes, and, for a picture, its size in pixels and a hash of its pixels. Every
+     drop is kept in window.drops and in localStorage, and shown below. tests/probes/cdp.mjs reads window.drops. -->
+<div id="zone">Drop here</div>
+<pre id="out"></pre>
+<script>
+window.drops = JSON.parse(localStorage.getItem("drops") || "[]");
+const zone = document.getElementById("zone");
+const out = document.getElementById("out");
+const show = () => { out.textContent = JSON.stringify(window.drops, null, 1); };
+show();
+
+const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha = async (buffer) => (crypto.subtle ? hex(await crypto.subtle.digest("SHA-256", buffer)).slice(0, 16) : "no crypto.subtle");
+
+async function describeFile(file) {
+  const bytes = await file.arrayBuffer();
+  const entry = { name: file.name, type: file.type, size: file.size, sha256: await sha(bytes) };
+  if (file.type.startsWith("image/")) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      entry.pixels = `${bitmap.width}x${bitmap.height}`;
+      entry.pixelSha = await sha(pixels.buffer);
+    } catch (error) { entry.decodeError = String(error); }
+  }
+  return entry;
+}
+
+for (const name of ["dragenter", "dragover"]) {
+  zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.add("over"); });
+}
+zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+zone.addEventListener("drop", async (event) => {
+  event.preventDefault();
+  zone.classList.remove("over");
+  const transfer = event.dataTransfer;
+  const record = { at: new Date().toISOString(), types: [...transfer.types], items: [], files: [], strings: {} };
+  for (const item of transfer.items) record.items.push({ kind: item.kind, type: item.type });
+  for (const type of transfer.types) {
+    if (type !== "Files") record.strings[type] = transfer.getData(type).slice(0, 300);
+  }
+  const files = [...transfer.files];
+  for (const file of files) record.files.push(await describeFile(file));
+  window.drops.push(record);
+  try { localStorage.setItem("drops", JSON.stringify(window.drops)); } catch (_) {}
+  show();
+});
+window.clearDrops = () => { window.drops = []; localStorage.removeItem("drops"); show(); };
+</script>
+</body>
+</html>

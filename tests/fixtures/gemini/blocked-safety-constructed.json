@@ -1,0 +1,22 @@
+{
+  "candidates": [
+    {
+      "finishReason": "SAFETY",
+      "index": 0,
+      "safetyRatings": [
+        {
+          "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+          "probability": "HIGH",
+          "blocked": true
+        }
+      ]
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 97,
+    "totalTokenCount": 97,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-3.5-flash-lite",
+  "responseId": "constructed-blocked-safety"
+}

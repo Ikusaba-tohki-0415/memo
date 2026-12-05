@@ -1,0 +1,125 @@
+# The repository's one gate. scripts/gate.sh holds the list of checks; this file only gives it a machine.
+#
+# The repository is public, so a PR may come from anyone's fork. It runs on pull_request: GitHub-hosted runners, a
+# read-only token, no secrets, and a fork's runs wait for the owner's approval (Settings, Actions, "Require approval for
+# all external contributors"). Never send PR code to a self-hosted runner, and never run it under pull_request_target.
+#
+# The jobs run the merge target's gate.sh (the first parent of the PR's merge commit) against the merge commit, so a PR
+# that empties gate.sh or drops a check from it is still checked by the gate it would replace, and its
+# definition-unchanged check fails. A PR into a branch that has no gate.sh fails instead of passing unchecked. A PR does
+# run its own copy of this file, so a fork can rewrite it and fake the gate: CODEOWNERS sends every change to the gate's
+# definition to the owner, and .claude/hooks/guard.py makes an agent ask before every merge.
+#
+# The required status check is the job named "gate". It always runs and passes only when every job before it passed,
+# because a skipped job would otherwise count as passing. presubmit does not wait for integrity, so a PR that edits the
+# gate, which the owner merges, still shows its build and memo-check results.
+# integrity also writes gate.sh report, a table of what the PR does to check code, to the job summary for the owner.
+#
+# The screen checks (about 25 macOS minutes) run only when started by hand (Actions, gate, Run workflow, choosing a
+# branch), never on a push; gate.sh screen refuses any runner that is not GitHub-hosted.
+name: gate
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  MERGE_REF: refs/pull/${{ github.event.pull_request.number }}/merge
+jobs:
+  integrity:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MERGE_REF }}
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Take the merge target's gate
+        run: |
+          git -C pr show HEAD^1:scripts/gate.sh > "$RUNNER_TEMP/gate.sh" ||
+            { echo "::error::The merge target has no scripts/gate.sh, so this PR cannot be checked."; exit 1; }
+      - name: Integrity
+        run: GATE_ROOT=pr GATE_BASE=HEAD^1 bash "$RUNNER_TEMP/gate.sh" integrity
+      - name: Check code summary
+        if: always()
+        continue-on-error: true
+        run: GATE_ROOT=pr GATE_BASE=HEAD^1 bash "$RUNNER_TEMP/gate.sh" report >> "$GITHUB_STEP_SUMMARY"
+
+  presubmit:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MERGE_REF }}
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Xcode with the Swift the project builds with
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)"
+      - name: Take the merge target's gate
+        run: git -C pr show HEAD^1:scripts/gate.sh > "$RUNNER_TEMP/gate.sh"
+      - name: Presubmit
+        run: GATE_ROOT=pr GATE_BASE=HEAD^1 bash "$RUNNER_TEMP/gate.sh" presubmit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-presubmit
+          path: pr/build/gate
+          if-no-files-found: ignore
+
+  gate:
+    needs: [integrity, presubmit]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job before this one passed
+        env:
+          INTEGRITY: ${{ needs.integrity.result }}
+          PRESUBMIT: ${{ needs.presubmit.result }}
+        run: |
+          echo "integrity $INTEGRITY, presubmit $PRESUBMIT"
+          test "$INTEGRITY" = success && test "$PRESUBMIT" = success
+
+  # Started by hand only. The branch chosen in "Run workflow" is the tree checked.
+  screen:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Xcode with the Swift the project builds with
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)"
+      - name: Screen
+        run: scripts/gate.sh screen
+      - name: Summary
+        if: always()
+        run: |
+          mkdir -p build/verify
+          screencapture -x build/verify/screen-at-end.png || true
+          shopt -s nullglob
+          {
+            echo "| Log | Last result line |"
+            echo "| --- | --- |"
+            for f in build/verify/*.txt; do
+              echo "| $(basename "$f" .txt) | $(grep -E 'passed|PASS|FAIL' "$f" | tail -1 | tr '|' '/') |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-screen
+          path: |
+            build/gate
+            build/verify
+            build/evidence
+            build/demo
+          if-no-files-found: ignore

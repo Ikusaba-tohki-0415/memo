@@ -1,0 +1,6 @@
+decisions.tsv
+.build/
+build/
+tests/probes/capture
+.claude/settings.local.json
+.DS_Store

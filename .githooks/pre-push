@@ -1,0 +1,8 @@
+#!/bin/bash
+# Runs the repository's gate before a push. scripts/install-hooks.sh points every worktree's hooks here.
+root="$(git rev-parse --show-toplevel)"
+if [[ ! -x "$root/scripts/gate.sh" ]]; then
+  echo "pre-push: this branch has no scripts/gate.sh, so it cannot be checked. Rebase it onto main, or push with --no-verify on purpose." >&2
+  exit 1
+fi
+exec "$root/scripts/gate.sh" local

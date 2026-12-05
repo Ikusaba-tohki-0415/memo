@@ -1,0 +1,5 @@
+# The gate's own definition. A PR that changes any of these fails the gate's definition-unchanged check and needs the
+# owner's review: a fork's PR runs its own copy of gate.yml, so its gate result proves nothing about these files.
+/scripts/gate.sh @Ikusaba-tohki-0415
+/.githooks/ @Ikusaba-tohki-0415
+/.github/ @Ikusaba-tohki-0415

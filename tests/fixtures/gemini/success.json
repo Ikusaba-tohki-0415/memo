@@ -1,0 +1,32 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "「逓減」の読み方は**「ていげん」**、意味は**「だんだん減ること」「次第に少なくなること」**です。",
+            "thoughtSignature": "EuoICucIAVjVB3vJorJpeRfxuPbWpgeZftVT70BV+5hBicoO9qQaBb7buAM3EExthn59Pl3KhzjZ/CztCsB+HGJpD/Qkyj9qXXA8gGkFAST+stwjK3q8Eg7T2rnLEzxiL1O/pT7voUdNKZD+sm/lHfZCgvOCJpESlbjuHJE2qqlKt1SGswsmFru1ZPibLdCiU8h0OuQ+uNiv5lTyjAo3U1ET7O+Nq3ma72xbQbx3YANuuGHcURzb2k6Hgfz8aWvp337108ih0RiYcKeRBBBue1D2KTqN/Ow6ZmgM2l3CtQaT1UELC+klL7yoFlktlqT2XQBgKSmXBxEhxhko8UvWDZzhH6qJKpvsqh9deDpuVWB6PpATCyeKJko1PwfLFtGEn0S35Bx3MgDuBo3AmsWtuE9sbdOVTjIEV5DfA3m1KisMd5/Owfhwwtlyr6wABpqyYTi3XyOJWwkJKql9vJUrReafjL0PQTQwJfeG/3pzPOPVrT7Q3vA90/j2/qQEAe0joj2OzdiqI2yY0DVl7xnKY/DJ+IJHxwBb/TH1EvaQSHJ+e6kOakQSzTm75/1NkAW6lC+onpkG6cy8HyG0o44+B7d6vmFdQyA03+pcpGW2s7r2BxoNWXwHdFd8YrcaV9jg+5xJ2hQ25/t9M7l5ub2QojYS8yI+91Df1kmqOE5krRUlKC4DGP5GPyyUcC5Y1c2Dm8kh64EVkzL5IOnz+vTC46CDTrObsphC/wF9MfxB2EKl83gOV9Amt5HjNwsTMRFSnUrD3YubtR1ReCrr+YO9FnlNWbsyFTcMtmvMA9vTGt9BfJUkPZ79vwK8lPp2nHbuzk+QDTq7W+zBmqvZnCuvPczMX5ck0lTHFlrCoj9LVwET1vTBhFhgecs+RKuiIauR8m4JYOCfr8IUZdjnJnXVwYiwcZDcblbO+SSHsUv3Jgl7pGUGKU3Z1l/+x8LoM9PN/M8bV8cMS7XN6riWY0dy2nQdaK32U9Q6jIBHwgG9D03a1rgRpuxkweZaO/JyxLaIiTuQkvKONgBYVLYKj8Vvh6k5Kj0FGD4ijmHK0p7xjF+qeBlsnMA7q0/xhPM/QSV6OO3G8I9rlRcDAA8DHD7o0GO0TRXbup4zVTrsPhzSyIR+64/YM17FQMABABfS6p6I2CgvRatU5O169hPCudpndT4SV1lKMdFn/WmDVS/0VuPf+fza/TEikiXesyHCEEM4TeiDWBVhEkSUKiXqvsKfV3tvqHRLqmESRm4YYko3+GZ4SAd2VykqAomHcNbbLAhkVz5dMicdBXHvZoneuwsMwn97t7ldcnSlLhd6/nG/htyNN5FwAEryi+ZCoNP506f7HWuxj3/wEHPSY3IAvmt1BLz3JDJ/R8NcrSSgeL8sgkSlvXfroJxG8EIf/BUcDNLyHXRwY8Thzk7M2T6Mery5/h0+yKIZVmK78QpBaqfnnBYslxQwsyiaO7yGF7LFKWwCRt4Xw25jSpbebBfr98Fo3xu7IQMK2/SiHn7MQzY="
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 97,
+    "candidatesTokenCount": 35,
+    "totalTokenCount": 347,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 97
+      }
+    ],
+    "thoughtsTokenCount": 215,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-3.5-flash-lite",
+  "responseId": "878Oa67eBp2j9tMPkpKgQA"
+}

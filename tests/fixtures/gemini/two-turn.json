@@ -1,0 +1,32 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "「高齢化に伴い、生産年齢人口は逓減している。」",
+            "thoughtSignature": "EsQICsEIAVjVB3tkG0DYlsRLEjVTnAdGaQuEDUZb+P307nGuRNlGapzIi8uyjdBi2P5Ni0d0Zdy/Y3Y6ojpeeiXtXjTKuyvDICxHeePhI2q/EdtgA9u1Estk4SSTiuNIV/MN+x0kXyoxItZ06yIsSzXP9kH1q7rfiI9rWW95ypUSGx5CfSfI+70Mwjh8xUCTulLsoMeWWXfNPvGB0dGsHii1hqt7xgBDgWUe0HGZ6++qVM+P7HRgvCsuZWpL004i/fBzOXK93nv31PZfFoHGGPi+M4WXZwwVBCYpOfsp6GbeRatVWJtolDdTNy/tjz1zXj1fBIKK6bXMTSmRPOtyh640NdyE1eB4UiqxhhHHVrsptmJl0C3bd7/ar3lyG91MkvF0cC2errCMqkC0l7KDWir9sW4udDUzlODWhx6nL9QUWMsvZ2ywby2MAxw5iy/+lrp/rly4JkIUiI+NULlGXqcKkPQfVi3gLOVKo9Qj2hs/P/ckDSO2JDiKOG94sPyQs+C2798hOZHL6C/LaBke1HSyPmPWj6bqOLf9ntj5yBKV3U0PP/M9a4Z8Dk1xSWO20SDdUMHdo3Q9kv5JzTfPht8+CFDDQUGWnMsnpp2Pza0gF+CJLmK/O8NKlRFLOqLIc22L30Fn7LQJEInR1Eo98Vz0oBjh0SKjcP5+scCxbEiytnLrTcOfjidZa8XJ0k4NYRFIVEvLs4p5FmSZPZt3ODjKwyHm3606VccjbhR1A+IH006prRgNQIJAXDElKEeYPYU1F/kjTs5iWvZ2ifg7vXErQeOGLSPTnZxQkk8y/hdYs5nb+6N4ols2iE6UxealRHJRGIt/SWqum5PNLomQON2ZDeLfNtV0wdWUD2izE/oasnPP+gr8BrdZ+3wI23Dzj2L0gaiLW+rTMUgeskdOwuLDNkwsXU9Z/UPrOpcfVL531QI+4QvOsw58PpJLQPq4nLxIR6yTgKtvCMLkYTpNtjPEgU8SwFxMfTgWWVqgeom5PmJplJBTowwUO63LYbLMof7suCTIIUAp/qJ0wh3Dtlrqf9VaNJuqVLkbdtcToV/qs58YXzlD99y5kAba9PVnDDPCqjeppoioiE9ItJZQBzYCMIQfaxhhuWIumPwN/nYAaOinh5ejszKw7bFQE5oiDnpgngmomR1z0rgodZkKHKHepOv/bMv8ITkOO6crcJKgzs33P1ZH6qkbAcalu5ZL6x4pM/jMTArJxhcCJomw6+6m8a9+lN9pNnDtlhgUoMn14/YXXLHQlM3pV+haoW5L4f8byc6tVTlBjmCaUj/OsLpg10883gw+cQPO/83CYaTOuD2f9HE8qBa4BfjZHXYyaWr+vPzyr57keZng36UdMJ88OtD45ojPlxWHZVyRbNYpstoMsSs6zCebFAbK5h9UdiPIEmETk1l/vDiEi+r2n9Ww4UoIegqCghJqLrW1XkW/2szqukQQ"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 141,
+    "candidatesTokenCount": 14,
+    "totalTokenCount": 357,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 141
+      }
+    ],
+    "thoughtsTokenCount": 202,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-3.5-flash-lite",
+  "responseId": "-b8Oa5CfOrDx2roP-PCriAc"
+}
