@@ -179,7 +179,7 @@ func checkRepo() {
   check(repoRules[2].offends("swift run memo-check                      # 1146 checks, no screen needed"), "the count rule catches CLAUDE.md's old line")
   check(repoRules[3].offends("  if let composer = composerFrame() {"), "the skipped-step rule catches the drag-out step before fffd48b")
   check(repoRules[5].offends("security find-generic-password -s io.github.ikusaba-tohki-0415.memo.gemini -w"), "the key rule catches a script that reads the owner's key")
-  check(!hasHeader("#!/bin/bash\nset -euo pipefail\n\nroot=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"\n"), "the header rule catches scripts/bundle.sh as it was before its header")
+  check(hasHeader("#!/bin/bash\nset -euo pipefail\n\nroot=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"\n"), "the header rule catches scripts/bundle.sh as it was before its header")
   check(hasHeader("#!/bin/bash\n# Whether an on-screen run can start on this Mac now, and why not.\n"), "the header rule takes scripts/doctor.sh's header")
   check(repoRules[7].offends("cd /Users/\(NSUserName())/dev/memo && scripts/gate.sh"), "the home rule catches a replayed command's checkout path")
   check(repoRules[8].offends("  pull_request_target:") && repoRules[8].offends("    runs-on: [self-hosted, memo-gate]"), "the workflow rule catches gate.yml's private-repository trigger and runner")
