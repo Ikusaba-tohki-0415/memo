@@ -502,7 +502,10 @@ final class AppKitZone: NSView {
 /// `+text` a plain-text string; `png+url` both on one provider.
 /// With more than one --send-file: `filenames` puts every path under the legacy NSFilenamesPboardType on the one
 /// provider; `append` writes the other files' URLs onto the drag pasteboard as items of their own once SwiftUI's drag
-/// has begun; `appurls` is AppKit's own drag of one item per file URL, the first item with the notes and text if asked.
+/// has begun; `appurls` is AppKit's own drag of one item per file URL, the first item with the notes and text if asked;
+/// `promises` one NSFilePromiseProvider per file, written only when a receiver asks, the first with the notes and text if
+/// asked; `lazyurls` like `appurls`, but each file URL handed out only when a receiver asks for it
+/// (NSPasteboardItemDataProvider), as a source that copies its files late would.
 var variant = "png"
 var sendFiles: [URL] = []
 var sendFile: URL? { sendFiles.first }
@@ -559,11 +562,13 @@ struct ProviderSource: View {
   }
 }
 
+/// Writes a promise's file: the provider's userInfo when it names one, else the first file.
 final class PromiseWriter: NSObject, NSFilePromiseProviderDelegate {
-  func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { sendFile!.lastPathComponent }
+  func file(of provider: NSFilePromiseProvider) -> URL { provider.userInfo as? URL ?? sendFile! }
+  func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { file(of: provider).lastPathComponent }
   func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
     log(["event": "promise written", "to": url.path])
-    do { try FileManager.default.copyItem(at: sendFile!, to: url); completionHandler(nil) } catch { completionHandler(error) }
+    do { try FileManager.default.copyItem(at: file(of: provider), to: url); completionHandler(nil) } catch { completionHandler(error) }
   }
 }
 let promiseWriter = PromiseWriter()
@@ -572,18 +577,32 @@ let promiseWriter = PromiseWriter()
 final class PromiseWithNotes: NSFilePromiseProvider {
   var withNotes = false
   var withPNG = false
+  var withText = false
   override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
     var types = super.writableTypes(for: pasteboard)
     if withNotes { types.append(.init("io.github.ikusaba-tohki-0415.memo.notes")) }
     if withPNG { types.append(.png) }
+    if withText { types.append(.string) }
     return types
   }
   override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
     if type.rawValue == "io.github.ikusaba-tohki-0415.memo.notes" { return notesData() }
+    if type == .string { return "lab note text\nsecond line" }
     if type == .png { return try? Data(contentsOf: sendFile!) }
     return super.pasteboardPropertyList(forType: type)
   }
 }
+
+/// One file's URL, handed to the pasteboard only when a receiver asks for it.
+final class LazyURL: NSObject, NSPasteboardItemDataProvider {
+  let file: URL
+  init(_ file: URL) { self.file = file }
+  func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+    log(["event": "url provided", "file": file.lastPathComponent, "type": type.rawValue])
+    item.setString(file.absoluteString, forType: type)
+  }
+}
+var lazyURLs: [LazyURL] = []
 
 final class PromiseSource: NSView, NSDraggingSource {
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { [.copy, .move] }
@@ -593,6 +612,35 @@ final class PromiseSource: NSView, NSDraggingSource {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {}
   override func mouseDragged(with event: NSEvent) {
+    if variant.hasPrefix("promises") {
+      let items = sendFiles.enumerated().map { index, file in
+        let promise = PromiseWithNotes(fileType: UTType.png.identifier, delegate: promiseWriter)
+        promise.userInfo = file
+        promise.withNotes = index == 0 && variant.contains("notes")
+        promise.withText = index == 0 && variant.contains("text")
+        let item = NSDraggingItem(pasteboardWriter: promise)
+        item.setDraggingFrame(bounds, contents: NSImage(contentsOf: file))
+        return item
+      }
+      log(["event": "beginDraggingSession", "variant": variant, "items": items.count])
+      beginDraggingSession(with: items, event: event, source: self)
+      return
+    }
+    if variant.hasPrefix("lazyurls") {
+      lazyURLs = sendFiles.map(LazyURL.init)
+      let items = sendFiles.enumerated().map { index, file in
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setDataProvider(lazyURLs[index], forTypes: [.fileURL])
+        if index == 0, variant.contains("notes") { pasteboardItem.setData(notesData(), forType: .init("io.github.ikusaba-tohki-0415.memo.notes")) }
+        if index == 0, variant.contains("text") { pasteboardItem.setString("lab note text\nsecond line", forType: .string) }
+        let item = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        item.setDraggingFrame(bounds, contents: NSImage(contentsOf: file))
+        return item
+      }
+      log(["event": "beginDraggingSession", "variant": variant, "items": items.count])
+      beginDraggingSession(with: items, event: event, source: self)
+      return
+    }
     if variant.hasPrefix("appurls") {
       // One item per file, as Finder drags several files; the first also carries the notes and text if asked.
       let items = sendFiles.enumerated().map { index, file in
@@ -839,7 +887,7 @@ for action in actions {
     variant = String(parts[1])
     precondition(sendFile != nil, "send needs --send-file PNG")
     sourceWindow?.orderOut(nil)
-    let view: NSView = variant.hasPrefix("promise") || variant.hasPrefix("appurl") ? PromiseSource(frame: NSRect(origin: .zero, size: sourceSize)) : NSHostingView(rootView: ProviderSource())
+    let view: NSView = variant.hasPrefix("promise") || variant.hasPrefix("appurl") || variant.hasPrefix("lazyurls") ? PromiseSource(frame: NSRect(origin: .zero, size: sourceSize)) : NSHostingView(rootView: ProviderSource())
     sourceWindow = panel(sourceOrigin, sourceSize, view)
     pump(0.4)
     drag(from: point("source"), to: point(parts[2]))
@@ -849,7 +897,7 @@ for action in actions {
     variant = String(parts[1])
     precondition(sendFile != nil, "offer needs --send-file PNG")
     sourceWindow?.orderOut(nil)
-    let view: NSView = variant.hasPrefix("promise") || variant.hasPrefix("appurl") ? PromiseSource(frame: NSRect(origin: .zero, size: sourceSize)) : NSHostingView(rootView: ProviderSource())
+    let view: NSView = variant.hasPrefix("promise") || variant.hasPrefix("appurl") || variant.hasPrefix("lazyurls") ? PromiseSource(frame: NSRect(origin: .zero, size: sourceSize)) : NSHostingView(rootView: ProviderSource())
     sourceWindow = panel(sourceOrigin, sourceSize, view)
     pump(Double(parts[2]) ?? 20)
   default:
