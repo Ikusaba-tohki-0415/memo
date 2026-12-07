@@ -13,11 +13,21 @@
 <body>
 <!-- A page that only records what a drop hands a web page: dataTransfer.types, items and files, with each file's name,
      MIME type, size, the SHA-256 of its bytes, and, for a picture, its size in pixels and a hash of its pixels. Every
-     drop is kept in window.drops and in localStorage, and shown below. tests/probes/cdp.mjs reads window.drops. -->
+     drop is kept in window.drops and in localStorage, and shown below. tests/probes/cdp.mjs reads window.drops.
+
+     window.drags times each drag the page sees, dropped or not, for the verify-memo skill's drag bench. A drag is one
+     entry from its first dragenter anywhere in the page; a dragenter after a drop, or more than a second after the
+     entry's last event, starts the next. Every time is a stamp {t, hr, ev} in epoch milliseconds: t is Date.now(), the
+     system's wall clock to the millisecond; hr is performance.timeOrigin + performance.now(), finer, but tied to the
+     wall clock only when the page loaded; ev is performance.timeOrigin + event.timeStamp, when the browser made the
+     event. An entry holds enter (the first dragenter), zoneEnters, leaves, over and zoneOver ({count, first, last}),
+     the dropEffect the zone set and the effectAllowed it saw, drop, and dropIndex, the drop's place in window.drops,
+     set once its files are read. clearDrops() empties both lists. -->
 <div id="zone">Drop here</div>
 <pre id="out"></pre>
 <script>
 window.drops = JSON.parse(localStorage.getItem("drops") || "[]");
+window.drags = [];
 const zone = document.getElementById("zone");
 const out = document.getElementById("out");
 const show = () => { out.textContent = JSON.stringify(window.drops, null, 1); };
@@ -43,26 +53,79 @@ async function describeFile(file) {
   return entry;
 }
 
-for (const name of ["dragenter", "dragover"]) {
-  zone.addEventListener(name, (event) => { event.preventDefault(); zone.classList.add("over"); });
+const stamp = (event) => ({ t: Date.now(), hr: performance.timeOrigin + performance.now(), ev: performance.timeOrigin + event.timeStamp });
+const inZone = (node) => node instanceof Node && zone.contains(node);
+const counter = () => ({ count: 0, first: null, last: null });
+let current = null;
+function dragOf(event) {
+  const now = Date.now();
+  if (event.type === "dragenter" && current && (current.drop || now - current.lastAt > 1000)) current = null;
+  if (!current) {
+    current = { enter: null, zoneEnters: [], leaves: [], over: counter(), zoneOver: counter(), drop: null, dropIndex: null,
+      types: [...event.dataTransfer.types], effectAllowed: event.dataTransfer.effectAllowed, dropEffect: null };
+    window.drags.push(current);
+  }
+  current.lastAt = now;
+  return current;
 }
+function count(counter, at) {
+  counter.count += 1;
+  counter.first ??= at;
+  counter.last = at;
+}
+
+// Seen in the capture phase, so the events of every element count, the zone's included.
+document.addEventListener("dragenter", (event) => {
+  const drag = dragOf(event);
+  const at = stamp(event);
+  drag.enter ??= at;
+  if (inZone(event.target)) drag.zoneEnters.push(at);
+}, true);
+document.addEventListener("dragover", (event) => {
+  const drag = dragOf(event);
+  const at = stamp(event);
+  count(drag.over, at);
+  if (inZone(event.target)) count(drag.zoneOver, at);
+}, true);
+document.addEventListener("dragleave", (event) => {
+  if (!current) return;
+  current.leaves.push({ ...stamp(event), zone: inZone(event.target), to: inZone(event.relatedTarget) ? "zone" : event.relatedTarget ? "page" : "none" });
+}, true);
+
+// Like a chat box, the page takes a drop only on its box, and asks for a copy.
+zone.addEventListener("dragenter", (event) => { event.preventDefault(); zone.classList.add("over"); });
+zone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  zone.classList.add("over");
+  if (current) {
+    current.dropEffect = event.dataTransfer.dropEffect;
+    current.effectAllowed = event.dataTransfer.effectAllowed;
+  }
+});
 zone.addEventListener("dragleave", () => zone.classList.remove("over"));
 zone.addEventListener("drop", async (event) => {
+  const drag = dragOf(event);
+  drag.drop = stamp(event);
   event.preventDefault();
   zone.classList.remove("over");
+  // The data can be read only while the event is dispatched, so all of it is taken before the first await.
   const transfer = event.dataTransfer;
-  const record = { at: new Date().toISOString(), types: [...transfer.types], items: [], files: [], strings: {} };
-  for (const item of transfer.items) record.items.push({ kind: item.kind, type: item.type });
+  const drop = { at: new Date().toISOString(), dropAt: drag.drop.t, types: [...transfer.types], items: [], files: [], strings: {} };
+  for (const item of transfer.items) drop.items.push({ kind: item.kind, type: item.type });
+  const text = transfer.types.includes("text/plain") ? transfer.getData("text/plain") : null;
   for (const type of transfer.types) {
-    if (type !== "Files") record.strings[type] = transfer.getData(type).slice(0, 300);
+    if (type !== "Files") drop.strings[type] = transfer.getData(type).slice(0, 300);
   }
   const files = [...transfer.files];
-  for (const file of files) record.files.push(await describeFile(file));
-  window.drops.push(record);
+  if (text !== null) drop.text = { length: text.length, sha256: await sha(new TextEncoder().encode(text)) };
+  for (const file of files) drop.files.push(await describeFile(file));
+  drag.dropIndex = window.drops.length;
+  window.drops.push(drop);
   try { localStorage.setItem("drops", JSON.stringify(window.drops)); } catch (_) {}
   show();
 });
-window.clearDrops = () => { window.drops = []; localStorage.removeItem("drops"); show(); };
+window.clearDrops = () => { window.drops = []; window.drags = []; current = null; localStorage.removeItem("drops"); show(); };
 </script>
 </body>
 </html>
