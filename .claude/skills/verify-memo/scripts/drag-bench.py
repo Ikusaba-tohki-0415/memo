@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reads a drag bench run and prints its tables (features/drag-bench.md says what they mean).
 
-    python3 drag-bench.py analyze DIR      DIR holds run.json, trials.jsonl and log.ndjson; writes DIR/timeline.jsonl
+    python3 drag-bench.py analyze DIR      DIR holds run.json, trials.jsonl and the logs; writes DIR/timeline.jsonl
     python3 drag-bench.py speeds FILE...   how fast the drags in mouselog recordings are
 
 analyze puts every trial on one clock, mach_continuous_time in ms from the trial's button down: the driver's events
@@ -31,22 +31,33 @@ def load(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def signposts(path, timebase):
-    """(subsystem, category) -> time-ordered marks {name, kind, at (ns), message}."""
+def signposts(paths, timebase):
+    """(subsystem, category) -> time-ordered marks {name, kind, at (ns), message}, from every log file that exists
+    (`log stream` during the run, `log show` after it), each signpost once."""
     numer, denom = timebase["numer"], timebase["denom"]
     marks = defaultdict(list)
-    for line in open(path):
+    seen = set()
+    for path in paths:
         try:
-            entry = json.loads(line)
-        except ValueError:
+            lines = open(path).readlines()
+        except OSError:
             continue
-        if entry.get("eventType") != "signpostEvent":
-            continue
-        key = (entry.get("subsystem"), entry.get("category"))
-        if key not in (MEMO, CONTROL):
-            continue
-        marks[key].append({"name": entry["signpostName"], "kind": entry["signpostType"],
-                           "at": entry["machTimestamp"] * numer / denom, "message": entry.get("eventMessage", "")})
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("eventType") != "signpostEvent":
+                continue
+            key = (entry.get("subsystem"), entry.get("category"))
+            if key not in (MEMO, CONTROL):
+                continue
+            ident = (entry["machTimestamp"], entry.get("signpostID"), entry["signpostType"], entry["signpostName"])
+            if ident in seen:
+                continue
+            seen.add(ident)
+            marks[key].append({"name": entry["signpostName"], "kind": entry["signpostType"],
+                               "at": entry["machTimestamp"] * numer / denom, "message": entry.get("eventMessage", "")})
     for key in marks:
         marks[key].sort(key=lambda m: m["at"])
     return marks
@@ -241,7 +252,7 @@ def analyze(folder):
     fixtures = json.load(open(run["fixtures"] + "/cases.json")) if "fixtures" in run else None
     cases = {c["name"]: c for c in fixtures["cases"]} if fixtures else {}
     trials = load(f"{folder}/trials.jsonl")
-    marks = signposts(f"{folder}/log.ndjson", run["timebase"])
+    marks = signposts([f"{folder}/log-stream.ndjson", f"{folder}/log.ndjson"], run["timebase"])
     timed = {source: intervals(marks.get(key, [])) for source, key in (("memo", MEMO), ("control", CONTROL))}
     rows = []
     for index, trial in enumerate(trials):

@@ -252,8 +252,7 @@ drive_cmd() {
 start_bench_chrome() {
   local x y w h chrome=""
   IFS=, read -r x y w h <<< "$1"
-  # A fresh profile each time: a profile reused across runs began closing its only window right after opening it
-  # (2026-12-07), and nothing a run leaves in it should reach the next.
+  # A fresh profile each time, so nothing one run leaves in it reaches the next.
   rm -rf "$run/chrome"
   open -na "Google Chrome" --args --user-data-dir="$run/chrome" --remote-debugging-port=$bench_port --no-first-run \
     --no-default-browser-check --disable-features=Translate --window-position="$x,$y" --window-size="$w,$h" --new-window \
@@ -325,9 +324,23 @@ drag_bench_cmd() {
   chrome="$(start_bench_chrome "$layout")" || { fail "the bench's Chrome did not start, or its page did not answer over CDP"; stop_bench_chrome; return 1; }
   say "page in Chrome $chrome at $layout; evidence $dir"
   start="$(date '+%Y-%m-%d %H:%M:%S')"
+  # Signposts live in a memory buffer that a long run outlasts: `log show` after a 45 minute run had lost those of
+  # its first 241 trials. `log stream` keeps them as they come; `log show` afterwards fills any it missed.
+  local stream
+  /usr/bin/log stream --signpost --style ndjson --predicate 'subsystem BEGINSWITH "io.github.ikusaba-tohki-0415.memo"' \
+    > "$dir/log-stream.ndjson" 2> "$dir/log-stream.err" &
+  stream=$!
+  # The stream goes with this shell, also when the run is stopped by hand.
+  trap "kill $stream 2> /dev/null" EXIT
+  trap "exit 143" INT TERM
+  sleep 1
   MEMO_PID="$MEMO_PID" "$bench_bin" run --out "$dir" --fixtures "$DRAG_FIXTURES" --chrome "$chrome" --port $bench_port \
     --repo "$root" --profiles "$skill/scripts/drag-speeds.json" "$@" 2>&1 | tee "$dir/driver.log"
   code=${PIPESTATUS[0]}
+  sleep 1
+  kill "$stream" 2> /dev/null
+  wait "$stream" 2> /dev/null
+  trap - EXIT INT TERM
   stop_bench_chrome
   say "load after: $(uptime | sed 's/.*load averages*: //')" >> "$dir/meta.txt"
   sleep 2
