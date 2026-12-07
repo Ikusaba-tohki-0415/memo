@@ -30,7 +30,7 @@ Steps:
 
 ### What one trial does
 
-1. Waits for hands off, then checks the state and repairs it if needed: the panel shown, the case's cards selected (by a person's clicks: a plain click, Shift-click, or Command-A), the grabbed card in view, the right app in front, the start point owned by the source and the target by the page's Chrome. A trial that cannot get there is invalid, not a failure.
+1. Waits for hands off, then checks the state and repairs it if needed: the panel shown, the case's cards selected (by a person's clicks: a plain click, Shift-click, or Command-A), the grabbed card in view, the right app in front, the start point owned by the source and the target by the page's Chrome. A window over the page brings the page's Chrome forward again; anything else is waited out, with a `waiting:` line. A trial that cannot get there within 5 minutes is invalid, not a failure.
 2. Clears the page's record (`window.clearDrops()` over CDP).
 3. Moves the pointer onto the card, rests `--rest-ms`, and nudges it 4 pt left and right, as the dragout e2e does.
 4. Reads the wall clock and mach_continuous_time together, then posts the profile's events on schedule with `mach_wait_until`, recording each one's time.

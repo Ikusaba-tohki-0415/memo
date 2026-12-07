@@ -770,7 +770,29 @@ func runTrials() {
             block.start = again
           }
           if !establishFront(block) { repairs.append("front"); _ = establishFront(block) }
-          let startOwner = owner(at: block.start), targetOwner = owner(at: target)
+          var startOwner = owner(at: block.start), targetOwner = owner(at: target)
+          let frontPID = options.front == "target" ? options.chromePID : block.sourcePID
+          func holds() -> Bool { startOwner == block.sourcePID && targetOwner == options.chromePID && isFrontmost(frontPID) }
+          // A window over the page (a person's System Settings, 2026-12-07) or a banner over the start is repaired by
+          // bringing the page's Chrome forward again, or waited out, for up to 5 minutes, instead of spending trials.
+          let patience = Date().addingTimeInterval(300)
+          var said = false
+          while !holds(), Date() < patience {
+            if !said {
+              print("waiting: start owner \(startOwner ?? -1), target owner \(targetOwner ?? -1), front \(frontApp()); repairing")
+              said = true
+            }
+            if targetOwner != options.chromePID {
+              repairs.append("page")
+              makeFrontmost(options.chromePID)
+              _ = wait(2) { isFrontmost(options.chromePID) }
+            }
+            if !establishFront(block) { repairs.append("front") }
+            pause(1)
+            waitForHandsOff()
+            startOwner = owner(at: block.start)
+            targetOwner = owner(at: target)
+          }
           let pre: [String: Any] = [
             "front": frontApp(), "panelKey": panelIsKey(), "startOwner": Int(startOwner ?? -1), "targetOwner": Int(targetOwner ?? -1),
             "repairs": repairs,
@@ -779,7 +801,7 @@ func runTrials() {
             "trial": number, "index": index, "source": sourceName, "case": name, "profile": profile["name"]!,
             "start": [block.start.x, block.start.y], "target": [target.x, target.y], "pre": pre,
           ]
-          guard startOwner == block.sourcePID, targetOwner == options.chromePID, isFrontmost(options.front == "target" ? options.chromePID : block.sourcePID) else {
+          guard holds() else {
             trial["invalid"] = "pre-state: start owner \(startOwner ?? -1), target owner \(targetOwner ?? -1), front \(frontApp())"
             write(trial)
             print("\(name) \(profile["name"]!) \(sourceName) #\(index): invalid (\(trial["invalid"]!))")
