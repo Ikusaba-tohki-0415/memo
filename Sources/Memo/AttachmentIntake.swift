@@ -220,15 +220,14 @@ enum AttachmentIntake {
   /// (`Diagnostics.drag`).
   static func dragCopy(of file: URL) -> URL? {
     let fileManager = FileManager.default
-    let temporary = fileManager.temporaryDirectory
     Diagnostics.drag.withIntervalSignpost("sweep") {
-      let old = (try? fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.creationDateKey])) ?? []
+      let old = (try? fileManager.contentsOfDirectory(at: dragFolder, includingPropertiesForKeys: [.creationDateKey])) ?? []
       for folder in old where folder.lastPathComponent.hasPrefix("MEMO-drag-") {
         let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
         if created < Date(timeIntervalSinceNow: -3600) { try? fileManager.removeItem(at: folder) }
       }
     }
-    let folder = temporary.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = dragFolder.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
     let copy = folder.appending(path: file.lastPathComponent)
     do {
       try Diagnostics.drag.withIntervalSignpost("copy") {
@@ -241,6 +240,11 @@ enum AttachmentIntake {
       return nil
     }
   }
+
+  /// Where drag copies go: the temporary folder, or MEMO_DRAG_DIR when a test run gives one, so the run's copies and
+  /// the sweep above stay out of the temporary folder the owner's MEMO shares.
+  static let dragFolder = ProcessInfo.processInfo.environment["MEMO_DRAG_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.temporaryDirectory
 
   // MARK: File picker
 
