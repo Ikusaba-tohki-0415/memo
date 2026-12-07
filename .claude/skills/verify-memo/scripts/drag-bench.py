@@ -290,6 +290,10 @@ def analyze(folder):
     spreads = [t["clock"]["spreadNs"] / 1e3 for t in trials if t.get("clock")]
     print(f"\n## Clock and data checks\n")
     print(f"- trials {len(rows)}, invalid {sum(r['class'] == 'invalid' for r in rows)}")
+    # Each invalid trial's reason up to its first colon or parenthesis, so trials that differ only in pids group.
+    reasons = Counter(re.split(r"[:(]", r["detail"])[0].strip() for r in rows if r["class"] == "invalid")
+    for reason, count in reasons.most_common():
+        print(f"  - {reason}: {count}")
     print(f"- signposts: memo {len(marks.get(MEMO, []))}, control {len(marks.get(CONTROL, []))}; trials whose page saw the "
           f"drag but whose source logged no session: {len(gaps)}")
     print(f"- order violations (a step before its cause, beyond 2 ms): {len(violations)}"
