@@ -889,6 +889,9 @@ func layout() {
 switch args.first {
 case "run": runTrials()
 case "layout":
+  // Both Shifts are not taken while a person types or moves the mouse.
+  person = PersonWatch()
+  waitForHandsOff()
   guard memoPID != 0, showPanel() else { die("MEMO's panel did not show") }
   layout()
 default:
