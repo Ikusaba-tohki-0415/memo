@@ -17,11 +17,11 @@ struct AttachmentStrip: View {
     Group {
       if let only = attachments.first, attachments.count == 1, only.kind == .image, isOnlyContent {
         // A note that is one picture, such as a drawing, shows it large enough to read.
-        AttachmentTile(attachment: only, folder: model.store.attachments, remove: nil, isLarge: true)
+        AttachmentTile(model: model, attachment: only, remove: nil, isLarge: true)
       } else {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: side, maximum: side), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
           ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-            AttachmentTile(attachment: attachment, folder: model.store.attachments, remove: remove)
+            AttachmentTile(model: model, attachment: attachment, remove: remove)
           }
         }
       }
@@ -46,11 +46,14 @@ struct TileSize: ViewModifier {
   }
 }
 
+/// A click or a double click on a tile only selects its card. The file opens in its app, such as Preview, only from the
+/// tile's Edit menu item: a click that opened it, or a double click that opened the note's Markdown for editing, got in
+/// the way of selecting and dragging cards.
 struct AttachmentTile: View {
   static let side: CGFloat = 72
 
+  let model: PanelModel
   let attachment: Attachment
-  let folder: AttachmentFolder
   var remove: ((Attachment) -> Void)?
   var isLarge = false
   @State private var thumbnail: NSImage?
@@ -58,7 +61,7 @@ struct AttachmentTile: View {
   @State private var decoding = true
 
   var body: some View {
-    let url = folder.fileURL(for: attachment)
+    let url = model.store.attachments.fileURL(for: attachment)
     let exists = FileManager.default.fileExists(atPath: url.path)
     let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     ZStack {
@@ -78,7 +81,8 @@ struct AttachmentTile: View {
     .clipShape(shape)
     .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
     .contentShape(shape)
-    .onTapGesture { if exists { NSWorkspace.shared.open(url) } }
+    // Takes the double click from the card, which would edit the note.
+    .onTapGesture(count: 2) {}
     .help(exists ? attachment.label : "\(attachment.label) is missing from the attachments folder")
     .task(id: exists ? url : nil) {
       thumbnail = nil
@@ -88,16 +92,16 @@ struct AttachmentTile: View {
     }
     .contextMenu {
       if exists {
-        Button("Open") { NSWorkspace.shared.open(url) }
+        Button("Edit") { NSWorkspace.shared.open(url) }
+        Button("Copy Full Path") { model.copyPath(of: attachment) }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
       }
       if let remove { Button("Remove") { remove(attachment) } }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(attachment.kind == .image ? "Image" : "File") attachment \(attachment.label)\(exists ? "" : ", missing")")
-    .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier("attachment")
-    .accessibilityAction { if exists { NSWorkspace.shared.open(url) } }
+    .accessibilityAction(named: "Edit") { if exists { NSWorkspace.shared.open(url) } }
     // After the tile's own accessibility element, so the remove button is a separate element a screen reader can reach.
     .overlay(alignment: .topTrailing) { if let remove { removeButton(remove) } }
   }

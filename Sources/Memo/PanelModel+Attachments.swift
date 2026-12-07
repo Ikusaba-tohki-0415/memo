@@ -193,6 +193,13 @@ extension PanelModel {
     return NoteDrag.items(for: ids, text: content.text, files: files)
   }
 
+  /// The attachment's file as a full path on the clipboard, as text.
+  func copyPath(of attachment: Attachment) {
+    pasteboard.clearContents()
+    pasteboard.setString(store.attachments.fileURL(for: attachment).path, forType: .string)
+    notify("Copied path")
+  }
+
   /// Text to the clipboard as it always was, and the notes' files with it as file URLs.
   func copyToClipboard(_ ids: Set<NoteID>, asList: Bool) {
     let folder = store.attachments
