@@ -255,14 +255,18 @@ start_bench_chrome() {
   open -na "Google Chrome" --args --user-data-dir="$run/chrome" --remote-debugging-port=$bench_port --no-first-run \
     --no-default-browser-check --disable-features=Translate --window-position="$x,$y" --window-size="$w,$h" --new-window \
     "file://$root/tests/probes/drop-record.html"
-  for _ in $(seq 1 75); do
-    chrome="$(pgrep -f -- "Google Chrome --user-data-dir=$run/chrome" | head -1 || true)"
-    [[ -n "$chrome" ]] && node "$root/tests/probes/cdp.mjs" $bench_port eval drop-record 1 > /dev/null 2>&1 && break
+  # Up to 30 s for the page to answer over CDP. The pid is kept as soon as it is known, so a Chrome whose page never
+  # answered is still quit by stop_bench_chrome.
+  for _ in $(seq 1 150); do
+    [[ -n "$chrome" ]] || chrome="$(pgrep -f -- "Google Chrome --user-data-dir=$run/chrome" | head -1 || true)"
+    [[ -n "$chrome" ]] && echo "$chrome" > "$run/chrome.pid"
+    [[ -n "$chrome" ]] && node "$root/tests/probes/cdp.mjs" $bench_port eval drop-record 1 > /dev/null 2>&1 && {
+      echo "$chrome"
+      return 0
+    }
     sleep 0.2
   done
-  [[ -n "$chrome" ]] || return 1
-  echo "$chrome" > "$run/chrome.pid"
-  echo "$chrome"
+  return 1
 }
 stop_bench_chrome() {
   [[ -f "$run/chrome.pid" ]] || return 0
@@ -310,7 +314,7 @@ drag_bench_cmd() {
   } > "$dir/meta.txt"
   local layout chrome code start
   layout="$(MEMO_PID="$MEMO_PID" "$bench_bin" layout)" || { fail "no layout: $layout"; return 1; }
-  chrome="$(start_bench_chrome "$layout")" || { fail "the bench's Chrome did not start"; stop_bench_chrome; return 1; }
+  chrome="$(start_bench_chrome "$layout")" || { fail "the bench's Chrome did not start, or its page did not answer over CDP"; stop_bench_chrome; return 1; }
   say "page in Chrome $chrome at $layout; evidence $dir"
   start="$(date '+%Y-%m-%d %H:%M:%S')"
   MEMO_PID="$MEMO_PID" "$bench_bin" run --out "$dir" --fixtures "$DRAG_FIXTURES" --chrome "$chrome" --port $bench_port \
@@ -321,7 +325,11 @@ drag_bench_cmd() {
   sleep 2
   /usr/bin/log show --signpost --style ndjson --start "$start" \
     --predicate 'subsystem BEGINSWITH "io.github.ikusaba-tohki-0415.memo"' > "$dir/log.ndjson" 2> "$dir/log-show.err"
-  python3 "$skill/scripts/drag-bench.py" analyze "$dir" | tee "$dir/table.md"
+  if [[ -f "$dir/run.json" ]]; then
+    python3 "$skill/scripts/drag-bench.py" analyze "$dir" | tee "$dir/table.md"
+  else
+    say "no trials ran, so there is nothing to analyze"
+  fi
   say "bench evidence: $dir"
   return "$code"
 }

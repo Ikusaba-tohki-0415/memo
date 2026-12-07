@@ -722,7 +722,12 @@ func runTrials() {
   // A Chrome window that was never in front took no drag from another app (probe runs, 2026-12-07), so it comes up once.
   makeFrontmost(options.chromePID)
   guard wait(3, until: { isFrontmost(options.chromePID) }) else { die("the page's Chrome did not come to the front") }
-  guard let zone = zoneRect() else { die("the page's drop zone was not found over CDP port \(options.port)") }
+  var zone: CGRect?
+  _ = wait(10) {
+    zone = zoneRect()
+    return zone != nil
+  }
+  guard let zone else { die("the page's drop zone was not found over CDP port \(options.port)") }
   let target = CGPoint(x: zone.midX.rounded(), y: zone.midY.rounded())
   FileManager.default.createFile(atPath: options.out + "/trials.jsonl", contents: nil)
   trialsFile = FileHandle(forWritingAtPath: options.out + "/trials.jsonl")
