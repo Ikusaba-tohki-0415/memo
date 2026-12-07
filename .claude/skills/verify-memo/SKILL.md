@@ -75,11 +75,12 @@ Feature recipes live in [features/README.md](features/README.md). Start there, t
 $V launch --drag-fixtures
 $V drag-bench --n 20                       # every case, profile and source; options in features/drag-bench.md
 $V drag-bench --sources control --n 20     # the control alone
-$V mouselog build/mouse/me.jsonl           # record your drags, Control-C to end; replay with --mouselog FILE
+$V mouselog build/mouse/me.jsonl           # record your drags, Control-C to end
+$V drag-bench --mouselog build/mouse/me.jsonl --only-profiles mouselog   # replay only them
 $V stop
 ```
 
-`drag-bench` plays timed card drags with real mouse events onto `tests/probes/drop-record.html` in a throwaway Chrome beside the panel, from MEMO and from a control source that is not MEMO, and classes every trial from the page's record and MEMO's drag signposts on one clock. [features/drag-bench.md](features/drag-bench.md) holds the recipe, the speed profiles, the clock alignment and the classes. Run it with `run_in_background: true`, like every on-screen call. Its evidence is a `bench-<time>/` folder inside the run's evidence folder.
+`drag-bench` plays timed card drags with real mouse events onto `tests/probes/drop-record.html` in a throwaway Chrome beside the panel, from MEMO and from a control source that is not MEMO, and classes every trial from the page's record and MEMO's drag signposts on one clock. [features/drag-bench.md](features/drag-bench.md) holds the recipe, the speed profiles, the clock alignment and the classes. Run it with `run_in_background: true`, like every on-screen call. It waits while a person uses the mouse or keyboard and replaces any trial they touched. Its evidence is a `bench-<time>/` folder inside the run's evidence folder.
 
 ## Evidence
 
