@@ -213,10 +213,10 @@ struct NoteRow: View {
     NoteCard(model: model, note: note)
       .simultaneousGesture(
         DragGesture(minimumDistance: 4).onChanged { drag in
-          guard model.state.editingNote != note.id else { return }
-          NoteDrag.begin(event: NSApp.currentEvent, pointer: drag.location, size: CGSize(width: size.width, height: size.height - Self.gap)) {
-            model.dragItems(note.id)
-          }
+          NoteDrag.begin(
+            event: NSApp.currentEvent, editing: model.state.editingNote == note.id, pointer: drag.location,
+            size: CGSize(width: size.width, height: size.height - Self.gap)
+          ) { model.dragItems(note.id) }
         }
       )
       .padding(.bottom, Self.gap)

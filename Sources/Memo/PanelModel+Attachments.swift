@@ -184,9 +184,9 @@ extension PanelModel {
 
   /// What a card drag carries: the notes, for moving them in the panel, and their text and every file for other apps.
   func dragItems(_ id: NoteID) -> [NSPasteboardItem] {
-    let ids = beginDrag(id)
+    let ids = Diagnostics.drag.withIntervalSignpost("beginDrag") { beginDrag(id) }
     let folder = store.attachments
-    let content = board.dragContent(ids, hasFile: folder.exists)
+    let content = Diagnostics.drag.withIntervalSignpost("dragContent") { board.dragContent(ids, hasFile: folder.exists) }
     let files = content.files.compactMap { AttachmentIntake.dragCopy(of: folder.fileURL(for: $0)) }
     Diagnostics.drop.notice(
       "drag out notes=\(ids.count, privacy: .public) text=\(content.text?.count ?? 0, privacy: .public) files=\(files.count, privacy: .public)")

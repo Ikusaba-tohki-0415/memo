@@ -216,20 +216,25 @@ enum AttachmentIntake {
   /// A copy of an attachment for a drag out of the panel, in a folder of its own. An app that opens a dropped file in
   /// place, such as Preview from the Dock, gets the copy, so its autosave, Rename or Move To cannot change or take the
   /// note's own file. On APFS the copy is a clone, so it is instant at any size. Copies from earlier drags that are over
-  /// an hour old are removed; a receiving app has read its copy by then.
+  /// an hour old are removed; a receiving app has read its copy by then. The sweep and the copy are signposts
+  /// (`Diagnostics.drag`).
   static func dragCopy(of file: URL) -> URL? {
     let fileManager = FileManager.default
     let temporary = fileManager.temporaryDirectory
-    let old = (try? fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.creationDateKey])) ?? []
-    for folder in old where folder.lastPathComponent.hasPrefix("MEMO-drag-") {
-      let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-      if created < Date(timeIntervalSinceNow: -3600) { try? fileManager.removeItem(at: folder) }
+    Diagnostics.drag.withIntervalSignpost("sweep") {
+      let old = (try? fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.creationDateKey])) ?? []
+      for folder in old where folder.lastPathComponent.hasPrefix("MEMO-drag-") {
+        let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+        if created < Date(timeIntervalSinceNow: -3600) { try? fileManager.removeItem(at: folder) }
+      }
     }
     let folder = temporary.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
     let copy = folder.appending(path: file.lastPathComponent)
     do {
-      try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-      try fileManager.copyItem(at: file, to: copy)
+      try Diagnostics.drag.withIntervalSignpost("copy") {
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fileManager.copyItem(at: file, to: copy)
+      }
       return copy
     } catch {
       Diagnostics.drop.error("drag copy failed: \(error.localizedDescription, privacy: .public)")

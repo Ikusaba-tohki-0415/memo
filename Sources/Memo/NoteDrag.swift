@@ -21,7 +21,8 @@ enum NoteDrag {
     // The file before the text: a receiver that takes the first thing it can use, such as Finder, then gets the file,
     // not a clipping of the text. A chat page reads both.
     if let file = files.first { first.setString(file.absoluteString, forType: .fileURL) }
-    first.setData((try? JSONEncoder().encode(ids)) ?? Data(), forType: NSPasteboard.PasteboardType(UTType.memoNotes.identifier))
+    let notes = Diagnostics.drag.withIntervalSignpost("encode") { (try? JSONEncoder().encode(ids)) ?? Data() }
+    first.setData(notes, forType: NSPasteboard.PasteboardType(UTType.memoNotes.identifier))
     if let text { first.setString(text, forType: .string) }
     return [first] + files.dropFirst().map { file in
       let item = NSPasteboardItem()
@@ -35,27 +36,45 @@ enum NoteDrag {
   }
 
   /// Starts the drag of `items` from the card under `event`'s pointer, which sits at `pointer` within a card of `size`.
-  /// The drag shows the card's own pixels. Nothing starts while another card drag is under way: AppKit's drag loop
-  /// takes the mouse, so the gesture that started it never ends.
-  @MainActor static func begin(event: NSEvent?, pointer: CGPoint, size: CGSize, items: () -> [NSPasteboardItem]) {
-    guard !Source.shared.dragging, let event, event.type == .leftMouseDragged, let view = event.window?.contentView else { return }
+  /// The drag shows the card's own pixels. Nothing starts while the card is being edited, or while another card drag is
+  /// under way: AppKit's drag loop takes the mouse, so the gesture that started it never ends. Each call, and each
+  /// refusal with its reason, is a signpost (`Diagnostics.drag`).
+  @MainActor static func begin(event: NSEvent?, editing: Bool, pointer: CGPoint, size: CGSize, items: () -> [NSPasteboardItem]) {
+    let signposter = Diagnostics.drag
+    let age = event.map { (ProcessInfo.processInfo.systemUptime - $0.timestamp) * 1000 } ?? -1
+    signposter.emitEvent(
+      "gesture",
+      "event=\(event?.type.rawValue ?? 0, privacy: .public) age=\(age, format: .fixed(precision: 1), privacy: .public) dragging=\(Source.shared.dragging, privacy: .public) editing=\(editing, privacy: .public)"
+    )
+    func refuse(_ reason: String) { signposter.emitEvent("refused", "reason=\(reason, privacy: .public)") }
+    guard !editing else { return refuse("editing") }
+    guard !Source.shared.dragging else { return refuse("dragging") }
+    guard let event else { return refuse("noEvent") }
+    guard event.type == .leftMouseDragged else { return refuse("eventType") }
+    guard let view = event.window?.contentView else { return refuse("noView") }
+    let interval = signposter.beginInterval("begin")
     let point = view.convert(event.locationInWindow, from: nil)
     let card = CGRect(
       x: point.x - pointer.x, y: view.isFlipped ? point.y - pointer.y : point.y - (size.height - pointer.y),
       width: size.width, height: size.height)
-    let picture = view.bitmapImageRepForCachingDisplay(in: card).map { bitmap in
-      view.cacheDisplay(in: card, to: bitmap)
-      let image = NSImage(size: card.size)
-      image.addRepresentation(bitmap)
-      return image
+    let picture = signposter.withIntervalSignpost("cacheDisplay") {
+      view.bitmapImageRepForCachingDisplay(in: card).map { bitmap in
+        view.cacheDisplay(in: card, to: bitmap)
+        let image = NSImage(size: card.size)
+        image.addRepresentation(bitmap)
+        return image
+      }
     }
-    let dragging = items().enumerated().map { index, item in
+    let dragging = signposter.withIntervalSignpost("dragItems") { items() }.enumerated().map { index, item in
       let dragging = NSDraggingItem(pasteboardWriter: item)
       dragging.setDraggingFrame(card, contents: index == 0 ? picture : nil)
       return dragging
     }
     Source.shared.dragging = true
-    view.beginDraggingSession(with: dragging, event: event, source: Source.shared)
+    signposter.withIntervalSignpost("beginDraggingSession") {
+      _ = view.beginDraggingSession(with: dragging, event: event, source: Source.shared)
+    }
+    signposter.endInterval("begin", interval)
   }
 
   /// A card moves within the panel and is copied anywhere else, so a Finder folder copies its file.
@@ -67,7 +86,12 @@ enum NoteDrag {
       context == .withinApplication ? .move : .copy
     }
 
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+      Diagnostics.drag.emitEvent("sessionBegan")
+    }
+
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+      Diagnostics.drag.emitEvent("sessionEnded", "operation=\(operation.rawValue, privacy: .public)")
       dragging = false
     }
   }
