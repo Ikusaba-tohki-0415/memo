@@ -10,6 +10,12 @@
 #   verify.sh stop              copy the final notes and log into the evidence, stop only this run's MEMO, put the
 #                               settings and clipboard back, reopen the owner's MEMO, remove the scratch folder
 #   verify.sh evidence          print the evidence folder of the current (or last) run
+#   verify.sh launch --drag-fixtures [APP]
+#                               launch on the drag bench's notes (drag-fixtures.swift) instead of the four-card seed
+#   verify.sh drag-bench [OPTION ...]
+#                               timed card drags onto a page in a throwaway Chrome, from MEMO and from a control
+#                               source, with MEMO's signposts and a table (features/drag-bench.md)
+#   verify.sh mouselog FILE     record your own left-button drags as JSONL until Control-C, for --mouselog
 #
 # Scratch state lives in build/verify-memo/run/ and goes away at stop. Evidence lives in
 # build/verify-memo/evidence/<run id>/ and is never removed by this script; build/verify-memo/last points at it.
@@ -21,6 +27,9 @@ base="$root/build/verify-memo"
 run="$base/run"
 drive_src="$skill/scripts/memo-drive.swift"
 drive_bin="$base/memo-drive"
+bench_src="$skill/scripts/drag-bench.swift"
+bench_bin="$base/drag-bench"
+bench_port=9346
 # shellcheck source=../../../../scripts/launch-memo.sh
 source "$root/scripts/launch-memo.sh"
 # A verification run is about the app's own grant, never one borrowed from the terminal (launch-memo.sh).
@@ -37,6 +46,17 @@ build_driver() {
   if [[ ! -x "$drive_bin" || "$drive_src" -nt "$drive_bin" ]]; then
     swiftc -O "$drive_src" -o "$drive_bin" || fail "memo-drive.swift did not build"
   fi
+}
+
+# The drag bench's notes, made once by drag-fixtures.swift with MemoCore's own parser, and again when either changes.
+build_drag_fixtures() {
+  local src="$skill/scripts/drag-fixtures.swift" bin="$base/make-drag-fixtures" out="$base/drag-fixtures"
+  mkdir -p "$base"
+  if [[ ! -x "$bin" || "$src" -nt "$bin" || -n "$(find "$root/Sources/MemoCore" -name '*.swift' -newer "$bin" | head -1)" ]]; then
+    swiftc -O -parse-as-library "$root"/Sources/MemoCore/*.swift "$src" -o "$bin" || { fail "drag-fixtures.swift did not build"; return 1; }
+    rm -rf "$out"
+  fi
+  [[ -f "$out/cases.json" ]] || "$bin" "$out" > "$base/drag-fixtures.log" || { fail "drag-fixtures did not finish; see $base/drag-fixtures.log"; return 1; }
 }
 
 # The run's state, one KEY=value per line in run/state.env.
@@ -61,6 +81,7 @@ stop_cmd() {
     return 0
   fi
   local code=0
+  stop_bench_chrome
   mkdir -p "$EVIDENCE/final"
   cp -R "$run/data/." "$EVIDENCE/final/" 2> /dev/null
   rm -f "$EVIDENCE/final/.notes.md.lock"
@@ -98,6 +119,11 @@ stop_cmd() {
 }
 
 launch_cmd() {
+  local fixtures=""
+  if [[ "${1:-}" == --drag-fixtures ]]; then
+    fixtures=1
+    shift
+  fi
   local app="${1:-$root/build/MEMO.app}"
   app="$(cd "$(dirname "$app")" && pwd)/$(basename "$app")"
   if [[ -d "$run" ]]; then
@@ -115,6 +141,7 @@ launch_cmd() {
   fi
   [[ -x "$exe" ]] || { fail "no MEMO at $app"; return 1; }
   build_driver || return 1
+  if [[ -n "$fixtures" ]]; then build_drag_fixtures || return 1; fi
 
   # Every MEMO now running: one started with MEMO_NOTES_PATH is another test run and is left alone; the run waits for
   # it. The owner's (no MEMO_NOTES_PATH) is quit, which saves its notes, and reopened at stop.
@@ -137,6 +164,10 @@ launch_cmd() {
   remember EVIDENCE "$evidence"
   remember MEMO_APP "$app"
   remember MEMO_NOTES "$run/data/notes.md"
+  # A drag's file copies go here, not to the temporary folder the owner's MEMO sweeps too (AttachmentIntake.dragFolder).
+  mkdir -p "$run/drag-tmp"
+  remember MEMO_DRAG_DIR "$run/drag-tmp"
+  [[ -n "$fixtures" ]] && remember DRAG_FIXTURES "$base/drag-fixtures"
 
   for pid in ${owners[@]+"${owners[@]}"}; do
     ps -ww -o comm= -p "$pid" | sed 's#/Contents/MacOS/MEMO$##' >> "$run/owner-apps"
@@ -151,11 +182,15 @@ launch_cmd() {
 
   memo_settings_save "$run/settings.plist" || { stop_cmd > /dev/null; return 1; }
   VERIFY_RUN="$run" "$drive_bin" clipboard save "$run/clipboard.plist" > /dev/null || { stop_cmd > /dev/null; return 1; }
-  "$drive_bin" seed "$run/data" || { stop_cmd > /dev/null; return 1; }
+  if [[ -n "$fixtures" ]]; then
+    cp -c -R "$base/drag-fixtures/notes.md" "$base/drag-fixtures/attachments" "$run/data/" || { stop_cmd > /dev/null; return 1; }
+  else
+    "$drive_bin" seed "$run/data" || { stop_cmd > /dev/null; return 1; }
+  fi
   cp "$run/data/notes.md" "$evidence/seed-notes.md"
 
   memo_app="$app"
-  if ! memo_launch "$run/data/notes.md" "$run/memo.log"; then
+  if ! MEMO_DRAG_DIR="$run/drag-tmp" memo_launch "$run/data/notes.md" "$run/memo.log"; then
     stop_cmd > /dev/null
     return 1
   fi
@@ -212,11 +247,97 @@ drive_cmd() {
   return "$code"
 }
 
+# The page's throwaway Chrome: its own profile in the run folder and its own CDP port, at X,Y,W,H. Quit by its pid,
+# or by its profile folder, never by name: the owner's Chrome has the same name.
+start_bench_chrome() {
+  local x y w h chrome=""
+  IFS=, read -r x y w h <<< "$1"
+  open -na "Google Chrome" --args --user-data-dir="$run/chrome" --remote-debugging-port=$bench_port --no-first-run \
+    --no-default-browser-check --disable-features=Translate --window-position="$x,$y" --window-size="$w,$h" --new-window \
+    "file://$root/tests/probes/drop-record.html"
+  for _ in $(seq 1 75); do
+    chrome="$(pgrep -f -- "Google Chrome --user-data-dir=$run/chrome" | head -1 || true)"
+    [[ -n "$chrome" ]] && node "$root/tests/probes/cdp.mjs" $bench_port eval drop-record 1 > /dev/null 2>&1 && break
+    sleep 0.2
+  done
+  [[ -n "$chrome" ]] || return 1
+  echo "$chrome" > "$run/chrome.pid"
+  echo "$chrome"
+}
+stop_bench_chrome() {
+  [[ -f "$run/chrome.pid" ]] || return 0
+  local pid
+  pid="$(cat "$run/chrome.pid")"
+  [[ -n "$pid" ]] && kill -TERM "$pid" 2> /dev/null
+  for _ in $(seq 1 50); do
+    pgrep -f -- "--user-data-dir=$run/chrome" > /dev/null || break
+    sleep 0.1
+  done
+  pkill -f -- "--user-data-dir=$run/chrome" 2> /dev/null || true
+  rm -f "$run/chrome.pid"
+  say "quit the bench's Chrome $pid"
+}
+
+drag_bench_cmd() {
+  load_state || { fail "no run is active; run verify.sh launch --drag-fixtures first"; return 1; }
+  [[ -n "${DRAG_FIXTURES:-}" && -n "${MEMO_PID:-}" ]] || { fail "this run was not launched with --drag-fixtures"; return 1; }
+  mkdir -p "$base"
+  if [[ ! -x "$bench_bin" || "$bench_src" -nt "$bench_bin" ]]; then
+    swiftc -O "$bench_src" -o "$bench_bin" || { fail "drag-bench.swift did not build"; return 1; }
+  fi
+  local dir
+  dir="$EVIDENCE/bench-$(date +%H%M%S)"
+  mkdir -p "$dir"
+  # The classes are fixed before any trial: README.md is the recipe as it stood when the run began.
+  cp "$skill/features/drag-bench.md" "$dir/README.md"
+  # The sweep a drag runs lists its folder, so the run's folder holds as many entries as the temporary folder the
+  # owner's MEMO would list; empty files, made once per run.
+  local entries
+  entries="$(find "$TMPDIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+  if [[ ! -f "$run/drag-tmp/.filled" ]]; then
+    python3 -c 'import os, sys; d = sys.argv[1]; [open(os.path.join(d, "filler-%05d" % i), "w").close() for i in range(int(sys.argv[2]))]' \
+      "$run/drag-tmp" "$entries"
+    echo "$entries" > "$run/drag-tmp/.filled"
+  fi
+  {
+    say "commit $(git -C "$root" log -1 --format='%h %s')$( [[ -n "$(git -C "$root" status --porcelain)" ]] && echo ' (with uncommitted changes)')"
+    say "app $MEMO_APP, pid $MEMO_PID"
+    say "chrome $("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version 2> /dev/null)"
+    say "macOS $(sw_vers -productVersion), $(sysctl -n hw.model)"
+    say "temporary folder entries $entries; the run's drag folder holds $(cat "$run/drag-tmp/.filled") fillers"
+    say "load before: $(uptime | sed 's/.*load averages*: //')"
+    say "options: $*"
+  } > "$dir/meta.txt"
+  local layout chrome code start
+  layout="$(MEMO_PID="$MEMO_PID" "$bench_bin" layout)" || { fail "no layout: $layout"; return 1; }
+  chrome="$(start_bench_chrome "$layout")" || { fail "the bench's Chrome did not start"; stop_bench_chrome; return 1; }
+  say "page in Chrome $chrome at $layout; evidence $dir"
+  start="$(date '+%Y-%m-%d %H:%M:%S')"
+  MEMO_PID="$MEMO_PID" "$bench_bin" run --out "$dir" --fixtures "$DRAG_FIXTURES" --chrome "$chrome" --port $bench_port \
+    --repo "$root" --profiles "$skill/scripts/drag-speeds.json" "$@" 2>&1 | tee "$dir/driver.log"
+  code=${PIPESTATUS[0]}
+  stop_bench_chrome
+  say "load after: $(uptime | sed 's/.*load averages*: //')" >> "$dir/meta.txt"
+  sleep 2
+  /usr/bin/log show --signpost --style ndjson --start "$start" \
+    --predicate 'subsystem BEGINSWITH "io.github.ikusaba-tohki-0415.memo"' > "$dir/log.ndjson" 2> "$dir/log-show.err"
+  python3 "$skill/scripts/drag-bench.py" analyze "$dir" | tee "$dir/table.md"
+  say "bench evidence: $dir"
+  return "$code"
+}
+
 case "${1:-}" in
   launch) shift; launch_cmd "$@" ;;
+  drag-bench) shift; drag_bench_cmd "$@" ;;
+  mouselog)
+    shift
+    mkdir -p "$base"
+    [[ -x "$base/mouselog" && ! "$skill/scripts/mouselog.swift" -nt "$base/mouselog" ]] || swiftc -O "$skill/scripts/mouselog.swift" -o "$base/mouselog" || exit 1
+    exec "$base/mouselog" "${1:?usage: verify.sh mouselog FILE}"
+    ;;
   doctor) shift; doctor_cmd "$@" ;;
   drive) shift; drive_cmd "$@" ;;
   stop) stop_cmd ;;
   evidence) if load_state; then say "$EVIDENCE"; else readlink "$base/last" || fail "no run yet"; fi ;;
-  *) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -40,4 +40,5 @@ Each feature file starts with an H1 title and one paragraph describing what the 
 - [Attachment tiles](./attachment-tiles.md) covers clicking and double-clicking a picture or file tile, and its Edit, Copy Full Path, and Show in Finder menu.
 - [Capture a selection](./capture.md) covers the Shift double tap that saves another app's selected text as a Markdown note.
 - [Drag a card out](./card-drag-out.md) covers dragging a card's picture or text from the panel into a web page.
+- [Drag bench](./drag-bench.md) measures how reliably and how fast card drags reach a page, against a control source, with the classes a lost drag falls into.
 - [Draw a sketch](./drawing.md) covers Command with both Shifts, the drawing window, and the PNG note it saves.

@@ -1,0 +1,88 @@
+# Drag bench: how reliably a card drag reaches a page
+
+A person drags a card (pictures, a sketch, long text, several selected cards) onto a chat box in a browser, and the drop has to land once, every time, at the speed they move. The bench measures that from the receiving side: it plays timed drags with real mouse events onto `tests/probes/drop-record.html` in a throwaway Chrome, reads what the page received, and lines that up with MEMO's drag signposts (`Diagnostics.drag`) on one clock. A control source that is not MEMO plays the same drags with the same files, so a failure the control shares belongs to the harness, the path or Chrome, not to MEMO.
+
+## Sub-features
+
+- `bench-memo` drags a case's grabbed card out of the panel onto the page's drop zone, N times per speed profile.
+- `bench-control` drags the same files and text from a small nonactivating panel of the bench's own process (Finder's shape: one pasteboard item per file URL, the first with the text), placed over the same card, along the same path.
+- `bench-replay` replays a recorded human drag (mouselog JSONL) with its own timing and shape, turned and scaled to run from the card to the zone.
+- `bench-classes` gives every trial exactly one class from the page's record and the signposts (below), and prints the tables.
+
+## How to get to it (user POV)
+
+- Run `$V launch --drag-fixtures`, then `$V drag-bench` with options, then `$V stop`. Each `drag-bench` call is one run with its own evidence folder.
+- Record your own drags with `$V mouselog build/mouse/me.jsonl` (drag cards the way you do, then Control-C), check them with `python3 .claude/skills/verify-memo/scripts/drag-bench.py speeds build/mouse/me.jsonl`, and replay them with `$V drag-bench --mouselog build/mouse/me.jsonl`.
+
+## Driving it with memo-drive
+
+Preconditions:
+
+- Hands off the keyboard and mouse for the whole run. A trial whose pointer leaves its path is stopped and marked invalid, and the bench says so.
+- `$V launch --drag-fixtures` printed `READY`. It built the fixtures into `build/verify-memo/drag-fixtures/` once (`drag-fixtures.swift`, compiled with MemoCore, so every expected file and text is `Board.dragContent`'s), and started MEMO on a copy of them with `MEMO_DRAG_DIR` set to the run's own folder, so drag copies and their sweep never touch the temporary folder the owner's MEMO uses.
+- The owner's Chrome may stay open. The bench's Chrome has its own profile in the run folder and its own CDP port (9346), and is quit by its pid or profile folder, never by name.
+
+Steps:
+
+- **Run the control and MEMO.** `$V drag-bench --n 20` runs every case, every profile in `scripts/drag-speeds.json`, and both sources, block by block (case, then profile, then control and MEMO). It prints one line per trial with what the page got, and `==` lines with the page's drop count per block.
+- **Narrow it.** `--cases picture,all`, `--sources control`, `--only-profiles normal,flick`, `--n 3`. `--front target` starts each drag with the page's Chrome in front (a person typing in the chat box who then grabs a card) instead of the source app (the default: the panel just opened with both Shifts). `--rest-ms` (default 1000) is how long the pointer rests on the card before the press, `--settle-ms` (default 1200) how long the bench waits after the release before reading the page.
+- **Read the result.** The last lines are the tables (also `table.md`) and `bench evidence: <folder>`. The folder holds `README.md` (this file as it stood when the run began, so the classes were fixed before any trial), `meta.txt` (commit, Chrome and macOS versions, load before and after, options), `run.json` (geometry, clocks, profiles), `trials.jsonl` (every posted event and the page's record), `log.ndjson` (`log show --signpost` for MEMO's and the bench's subsystems), `timeline.jsonl` (each trial's steps in ms from its press, its class and why), and `driver.log`.
+
+### What one trial does
+
+1. Checks the state and repairs it if needed: the panel shown, the case's cards selected (by a person's clicks: a plain click, Shift-click, or Command-A), the grabbed card in view, the right app in front, the start point owned by the source and the target by the page's Chrome. A trial that cannot get there is invalid, not a failure.
+2. Clears the page's record (`window.clearDrops()` over CDP).
+3. Moves the pointer onto the card, rests `--rest-ms`, and nudges it 4 pt left and right, as the dragout e2e does.
+4. Reads the wall clock and mach_continuous_time together, then posts the profile's events on schedule with `mach_wait_until`, recording each one's time.
+5. Waits `--settle-ms`, then reads the page's `window.drags` and `window.drops`, waiting while a drop's files are still being read.
+
+The start point is the middle of the grabbed card's visible part; the target is the middle of the page's drop zone. The control's panel (120 x 80 pt) is centred on the same start point, above MEMO's panel.
+
+### Speed profiles (stand-ins)
+
+`scripts/drag-speeds.json` holds graded synthetic profiles. They are stand-ins until the owner's own mouselog recordings exist, not measurements of a person. Each presses, rests `holdMs`, moves along a straight minimum-jerk path in `moveMs` at `hz` events a second, rests `dwellMs` over the target with one-point jitter, and releases one event later.
+
+| profile | holdMs | moveMs | dwellMs | hz |
+| --- | --- | --- | --- | --- |
+| slow | 150 | 1200 | 300 | 120 |
+| normal | 80 | 600 | 120 | 120 |
+| fast | 40 | 350 | 50 | 120 |
+| flick | 15 | 180 | 0 | 120 |
+
+A `--mouselog` profile replays recorded drags in turn (trial i plays drag i mod count). Each keeps its event times exactly; its points are turned and scaled about the press so the press lands on the card and the release on the zone. The scale changes the speed by the same factor, so each trial keeps `replay.scale`; a scale far from 1 is a different drag.
+
+### One clock
+
+- Reference: mach_continuous_time in ns. The driver stamps every posted event with it, and `log show` gives every signpost its `machTimestamp` on the same counter, so driver and source share one clock with no conversion error.
+- The page stamps events with `Date.now()` (`t`, wall clock, 1 ms steps) and `performance.timeOrigin + performance.now()` (`hr`, finer). The analysis uses `hr` unless it strays more than 2 ms from `t`, and maps it with the pair of clocks read just before the press: `cont = pair.cont + (wall - pair.wall)`. The pair is read within a few µs.
+- Expected error: under 1 µs between driver and signposts; about 1 ms for page times (`Date.now()` resolution, and Chrome's 0.1 ms coarsening of `performance.now()`). Wall-clock slewing between the pair and the event (a few seconds) adds well under 1 ms.
+- Check: every step must come after its cause (a gesture after the press, a dragenter after the pointer reached the zone, a drop after the release), beyond 2 ms. The tables' last section counts violations; any is a clock or pairing bug to fix before reading numbers.
+
+### Classes, decided before any run
+
+Each valid trial gets exactly one class, the first of these that holds. The page's record decides what arrived; the signposts decide where a lost drag stopped. Success is counted from the page only.
+
+1. **success**: the page got exactly one drop with the case's files (count, order, names, sizes, SHA-256) and text (SHA-256), and nothing was late.
+2. **slow**: a success with a late step: gesture to session began over 100 ms, release to drop over 300 ms, or the session began only after the pointer had reached the zone. Counted as a success, reported apart from lost drags.
+3. **wrong-content**: a drop whose files or text differ, with what differed.
+4. **no-drop**: the page saw dragenter on the zone but no drop: dropEffect none, the drag left, or the drop never came. The detail gives the zone's dropEffect, the session's ending operation and its dragover count.
+5. **no-dragenter**: the session began before the release but the page never saw it enter the zone.
+6. **began-after-up**: the session began after the release.
+7. **no-session**: the source called beginDraggingSession but AppKit never reported the session beginning.
+8. **refused**: the gesture fired but every call returned early, with the guard (`editing`, `dragging`, `noEvent`, `eventType`, `noView`).
+9. **no-gesture**: no gesture signpost between the press and the next trial.
+
+**invalid** trials (pre-state not reached, or the pointer left its path) are listed apart and excluded from N. A trial whose page saw the drag but whose source logged no session counts as a log gap in the data checks; the system log can drop lines.
+
+### Tables
+
+`drag-bench.py analyze` prints, per source, case and profile: intact drops k/N with a Wilson 95% interval, slow count and failures by class; p50 / p95 of down→gesture, gesture→session, session→dragenter, in zone→dragenter, up→drop and down→up; p50 / p95 of each source step (begin, beginDrag, dragContent, sweep, copy, encode, dragItems, cacheDisplay, beginDraggingSession; sweep and copy summed over a drag's files); and the clock and data checks. The control has only begin, dragItems and beginDraggingSession.
+
+## Gotchas
+
+- The operator's bar: no MEMO number is reported unless the control reached 19 of 20 at every profile in the same run.
+- The bench runs the owner's MEMO settings (panel frame, shortcut), restored at `stop`. Chrome goes beside the panel, on the side with room.
+- The drag folder is filled with as many empty files as the temporary folder had entries when the run began, so the sweep lists as much as it would for the owner. `meta.txt` gives both counts.
+- The lazy list makes only the cards near the view; the bench finds cards by a piece of their label (`notes` in `cases.json`) and scrolls with the wheel to reach them.
+- A Chrome window that was never in front took no drag from another app (2026-12-07), so the bench brings it forward once before the first trial.
+- A run takes about 4 s a trial: 5 cases x 4 profiles x 2 sources x 20 is about 55 minutes.
