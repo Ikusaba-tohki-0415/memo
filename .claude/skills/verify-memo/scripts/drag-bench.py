@@ -325,6 +325,9 @@ def measure(g):
     (_, x0, y0, t0), (_, x1, y1, t1) = g[0], g[-1]
     drags = [s for s in g if s[0] == "dragged"]
     moved = [s for s in drags if math.hypot(s[1] - x0, s[2] - y0) >= MOVE_PT]
+    # The rest over the target: from the last sample more than MOVE_PT from the release point, so a hand's small
+    # tremor while it rests counts as resting.
+    away = [s for s in g if math.hypot(s[1] - x1, s[2] - y1) > MOVE_PT]
     if not moved:
         return None
     steps = [math.hypot(b[1] - a[1], b[2] - a[2]) for a, b in zip(g, g[1:])]
@@ -332,7 +335,7 @@ def measure(g):
     peak = max(((steps[i] + steps[i + 1]) / ((g[i + 2][3] - g[i][3]) / 1e9) for i in range(len(g) - 2) if g[i + 2][3] > g[i][3]), default=0)
     return {"press_release_ms": (t1 - t0) / 1e6, "distance_pt": math.hypot(x1 - x0, y1 - y0),
             "mean_speed_pt_s": sum(steps) / duration if duration > 0 else 0.0, "peak_speed_pt_s": peak,
-            "first_move_ms": (moved[0][3] - t0) / 1e6, "dwell_ms": (t1 - drags[-1][3]) / 1e6}
+            "first_move_ms": (moved[0][3] - t0) / 1e6, "dwell_ms": (t1 - away[-1][3]) / 1e6 if away else 0.0}
 
 
 def speeds(paths):
