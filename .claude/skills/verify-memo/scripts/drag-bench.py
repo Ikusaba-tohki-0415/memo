@@ -267,7 +267,8 @@ def analyze(folder):
         failures = Counter(r["class"] + (f" ({r['detail']})" if r["class"] == "refused" else "") for r in valid if r["class"] not in ("success", "slow"))
         slow = sum(r["class"] == "slow" for r in valid)
         invalid = len(groups[key]) - len(valid)
-        print(f"| {key[0]} | {key[1]} | {key[2]} | {k}/{len(valid)} | {lo:.2f}–{hi:.2f} | {slow} | "
+        interval = f"{lo:.2f}–{hi:.2f}" if valid else "–"
+        print(f"| {key[0]} | {key[1]} | {key[2]} | {k}/{len(valid)} | {interval} | {slow} | "
               f"{', '.join(f'{c} {n}' for c, n in failures.items()) or '–'} | {invalid or '–'} |")
 
     print(f"\n## Path intervals, ms (p50 / p95)\n")
