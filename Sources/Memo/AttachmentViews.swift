@@ -46,6 +46,8 @@ struct TileSize: ViewModifier {
   }
 }
 
+/// A click on a tile selects its card, as a click anywhere on the card does. The file opens in its app, such as Preview,
+/// only from the tile's Edit menu item: a click that opened it got in the way of selecting and dragging cards.
 struct AttachmentTile: View {
   static let side: CGFloat = 72
 
@@ -78,7 +80,6 @@ struct AttachmentTile: View {
     .clipShape(shape)
     .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
     .contentShape(shape)
-    .onTapGesture { if exists { NSWorkspace.shared.open(url) } }
     .help(exists ? attachment.label : "\(attachment.label) is missing from the attachments folder")
     .task(id: exists ? url : nil) {
       thumbnail = nil
@@ -88,16 +89,15 @@ struct AttachmentTile: View {
     }
     .contextMenu {
       if exists {
-        Button("Open") { NSWorkspace.shared.open(url) }
+        Button("Edit") { NSWorkspace.shared.open(url) }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
       }
       if let remove { Button("Remove") { remove(attachment) } }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(attachment.kind == .image ? "Image" : "File") attachment \(attachment.label)\(exists ? "" : ", missing")")
-    .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier("attachment")
-    .accessibilityAction { if exists { NSWorkspace.shared.open(url) } }
+    .accessibilityAction(named: "Edit") { if exists { NSWorkspace.shared.open(url) } }
     // After the tile's own accessibility element, so the remove button is a separate element a screen reader can reach.
     .overlay(alignment: .topTrailing) { if let remove { removeButton(remove) } }
   }
