@@ -550,7 +550,8 @@ func waitForHandsOff() {
   }
   while quiet() < options.handsOff {
     if !said {
-      print("waiting: someone is using the mouse or keyboard; the bench goes on \(options.handsOff) s after they stop")
+      // On stderr, so it stays out of what `layout` prints for verify.sh to read.
+      FileHandle.standardError.write(Data("waiting: someone is using the mouse or keyboard; the bench goes on \(options.handsOff) s after they stop\n".utf8))
       said = true
     }
     pause(0.25)
