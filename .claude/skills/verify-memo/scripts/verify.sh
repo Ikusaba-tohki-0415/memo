@@ -252,6 +252,9 @@ drive_cmd() {
 start_bench_chrome() {
   local x y w h chrome=""
   IFS=, read -r x y w h <<< "$1"
+  # A fresh profile each time: a profile reused across runs began closing its only window right after opening it
+  # (2026-12-07), and nothing a run leaves in it should reach the next.
+  rm -rf "$run/chrome"
   open -na "Google Chrome" --args --user-data-dir="$run/chrome" --remote-debugging-port=$bench_port --no-first-run \
     --no-default-browser-check --disable-features=Translate --window-position="$x,$y" --window-size="$w,$h" --new-window \
     "file://$root/tests/probes/drop-record.html"
@@ -278,6 +281,11 @@ stop_bench_chrome() {
     sleep 0.1
   done
   pkill -f -- "--user-data-dir=$run/chrome" 2> /dev/null || true
+  # Chrome keeps its single-instance socket in a folder of the temporary folder and can leave it behind on a quit.
+  local socket
+  socket="$(readlink "$run/chrome/SingletonSocket" 2> /dev/null)"
+  [[ "$socket" == "${TMPDIR%/}"/com.google.Chrome.*/SingletonSocket ]] && rm -rf "$(dirname "$socket")"
+  rm -rf "$run/chrome"
   rm -f "$run/chrome.pid"
   say "quit the bench's Chrome $pid"
 }
