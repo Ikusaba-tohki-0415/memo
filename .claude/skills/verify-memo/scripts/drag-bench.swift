@@ -351,6 +351,7 @@ struct Options {
   var front = "source"
   var restMs = 1000.0
   var settleMs = 1200.0
+  var handsOff = 2.0
 }
 var options = Options()
 
@@ -485,6 +486,74 @@ func play(_ steps: [Step]) throws -> [[Double]] {
   return posted
 }
 
+// MARK: A person at the Mac
+
+/// Counts the mouse and keyboard events this driver did not post, from a listen-only tap on its own thread. A person's
+/// events carry source pid 0 and the driver's carry its own (probe, 2026-12-07). The system's idle time cannot tell
+/// them apart: a posted event sometimes resets it.
+final class PersonWatch: @unchecked Sendable {
+  let ownPID = Int64(getpid())
+  /// False when the tap could not be made (no Input Monitoring grant): then nothing waits or is marked.
+  private(set) var listening = false
+  private let lock = NSLock()
+  private var count = 0
+  private var last: UInt64 = 0
+
+  init() {
+    let types: [CGEventType] = [
+      .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseDown,
+      .otherMouseUp, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
+    ]
+    let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+    guard
+      let tap = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask,
+        callback: { _, _, event, info in
+          let watch = Unmanaged<PersonWatch>.fromOpaque(info!).takeUnretainedValue()
+          if event.getIntegerValueField(.eventSourceUnixProcessID) != watch.ownPID { watch.saw() }
+          return Unmanaged.passUnretained(event)
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+    else { return }
+    listening = true
+    // Its own thread: the main thread blocks in mach_wait_until while it plays a drag.
+    Thread {
+      CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+      CGEvent.tapEnable(tap: tap, enable: true)
+      CFRunLoopRun()
+    }.start()
+  }
+  private func saw() {
+    lock.lock()
+    count += 1
+    last = now()
+    lock.unlock()
+  }
+  /// How many of a person's events the tap has seen, and when the last came.
+  var state: (count: Int, last: UInt64) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (count, last)
+  }
+}
+var person: PersonWatch!
+
+/// Waits until nobody has used the mouse or keyboard for `--hands-off` seconds, and says so while it waits.
+func waitForHandsOff() {
+  var said = false
+  // The last event is read before the clock, so the difference cannot go below zero.
+  func quiet() -> Double {
+    let last = person.state.last
+    return Double(now() - last) / 1e9
+  }
+  while quiet() < options.handsOff {
+    if !said {
+      print("waiting: someone is using the mouse or keyboard; the bench goes on \(options.handsOff) s after they stop")
+      said = true
+    }
+    pause(0.25)
+  }
+}
+
 var trialsFile: FileHandle!
 func write(_ object: [String: Any]) {
   let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -509,6 +578,12 @@ func prepareMemo(_ test: [String: Any]) -> CGPoint? {
   guard showPanel() else { print("the panel did not show"); return nil }
   let selected = test["selected"] as! [Int], grab = test["grab"] as! Int
   if !selectionHolds(test) {
+    // A person clicks in a panel they just opened, which is key. A first click into a panel that is not key made it
+    // key and selected nothing (pilot, 2026-12-07).
+    if !panelIsKey() {
+      makeFrontmost(memoPID)
+      _ = wait(2) { panelIsKey() }
+    }
     for step in test["select"] as! [String] {
       let parts = step.split(separator: " ")
       if parts[0] == "select-all" {
@@ -519,8 +594,9 @@ func prepareMemo(_ test: [String: Any]) -> CGPoint? {
       let index = Int(parts[1])!
       guard let found = reveal(index) else { print("card \(index) is not on screen"); return nil }
       let flags: CGEventFlags = parts[0] == "shift-click" ? .maskShift : parts[0] == "cmd-click" ? .maskCommand : []
-      // The card's bottom-left padding: inside the card, clear of its done circle, text links and tiles.
-      click(CGPoint(x: found.frame.minX + 6, y: found.frame.maxY - 4), flags: flags)
+      // Inside the card near its bottom-left corner, clear of its done circle and text links. The card's frame takes in
+      // the row's 6 pt gap below it, where a click selects nothing.
+      click(CGPoint(x: found.frame.minX + 12, y: found.frame.maxY - 12), flags: flags)
     }
   }
   guard let grabbed = reveal(grab), let list = listFrame() else { print("the grabbed card is not on screen"); return nil }
@@ -530,6 +606,16 @@ func prepareMemo(_ test: [String: Any]) -> CGPoint? {
   }
   let visible = grabbed.frame.intersection(list)
   return CGPoint(x: visible.midX.rounded(), y: visible.midY.rounded())
+}
+
+/// prepareMemo with a few tries, each after the person's hands are off.
+func setUp(_ test: [String: Any]) -> CGPoint? {
+  for _ in 1...3 {
+    waitForHandsOff()
+    if let start = prepareMemo(test) { return start }
+    pause(1)
+  }
+  return nil
 }
 
 /// The cards on screen are selected exactly as the case says. A card the lazy list has not made is not checked.
@@ -597,6 +683,7 @@ func parseOptions() {
     case "--front": options.front = value()
     case "--rest-ms": options.restMs = Double(value()) ?? 1000
     case "--settle-ms": options.settleMs = Double(value()) ?? 1200
+    case "--hands-off": options.handsOff = Double(value()) ?? 2
     case "--profiles":
       // A JSON file of synthetic profiles, then NAME,NAME to keep some of them.
       let path = value()
@@ -626,6 +713,8 @@ func runTrials() {
     let matches = fixtures["notes"] as? [String]
   else { die("cannot read \(options.fixtures)/cases.json") }
   noteMatches = matches
+  person = PersonWatch()
+  if !person.listening { print("note: no event tap (Input Monitoring is not granted), so a person's mouse or keyboard use is not detected") }
   if !options.cases.isEmpty { cases = cases.filter { options.cases.contains($0["name"] as! String) } }
   // A Chrome window that was never in front took no drag from another app (probe runs, 2026-12-07), so it comes up once.
   makeFrontmost(options.chromePID)
@@ -641,6 +730,7 @@ func runTrials() {
     "timebase": ["numer": timebase.numer, "denom": timebase.denom], "clock": clockPair(), "zone": [zone.minX, zone.minY, zone.width, zone.height],
     "target": [target.x, target.y], "panel": panelWindow().flatMap(frame).map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
     "memoPID": memoPID, "chromePID": options.chromePID, "fixtures": options.fixtures, "front": options.front, "restMs": options.restMs, "settleMs": options.settleMs,
+    "handsOffS": options.handsOff, "personWatch": person.listening,
     "n": options.n, "sources": options.sources, "cases": cases.map { $0["name"]! }, "profiles": options.profiles,
     "screen": NSScreen.screens.map { [$0.frame.width, $0.frame.height, $0.backingScaleFactor] },
   ]
@@ -653,7 +743,7 @@ func runTrials() {
     for profile in options.profiles {
       for sourceName in options.sources {
         var block = Block(source: sourceName, test: test, profile: profile)
-        guard let start = prepareMemo(test) else { die("could not set MEMO up for \(name)") }
+        guard let start = setUp(test) else { die("could not set MEMO up for \(name)") }
         block.start = start
         block.sourcePID = memoPID
         if sourceName == "control" {
@@ -661,15 +751,19 @@ func runTrials() {
           block.control = process
           block.sourcePID = pid
         }
-        var ok = 0, done = 0
-        for index in 1...options.n {
+        var ok = 0, done = 0, index = 0
+        // N valid trials, with up to N more for trials a person or a state the bench could not reach made invalid.
+        while done < options.n && index < options.n * 2 {
+          index += 1
           number += 1
+          waitForHandsOff()
+          let quiet = person.state.count
           var repairs: [String] = []
           // Each trial starts from the same state: the case on screen and selected, the right app in front, the
           // start point on the source, the target on the page, and the pointer where this driver left it.
           if sourceName == "memo", !selectionHolds(test) || panelWindow() == nil {
             repairs.append("selection")
-            guard let again = prepareMemo(test) else { die("could not set MEMO up again for \(name)") }
+            guard let again = setUp(test) else { die("could not set MEMO up again for \(name)") }
             block.start = again
           }
           if !establishFront(block) { repairs.append("front"); _ = establishFront(block) }
@@ -727,6 +821,10 @@ func runTrials() {
           }
           trial["page"] = seen
           trial["clockAfter"] = clockPair()
+          let touched = person.state.count - quiet
+          if touched > 0, trial["invalid"] == nil {
+            trial["invalid"] = "a person used the mouse or keyboard during the trial (\(touched) events)"
+          }
           write(trial)
           let drops = (seen["drops"] as? [[String: Any]]) ?? []
           if trial["invalid"] == nil {

@@ -18,19 +18,19 @@ A person drags a card (pictures, a sketch, long text, several selected cards) on
 
 Preconditions:
 
-- Hands off the keyboard and mouse for the whole run. A trial whose pointer leaves its path is stopped and marked invalid, and the bench says so.
+- Hands off the keyboard and mouse for the whole run. The bench watches for a person's input with a listen-only event tap (a person's events carry source pid 0, the bench's its own pid). Before each trial it waits until nobody has touched the mouse or keyboard for `--hands-off` seconds (default 2) and prints `waiting:` while it does. A trial during which a person's event arrived, or whose pointer left its path, is marked invalid and replaced, up to N extra trials per block.
 - `$V launch --drag-fixtures` printed `READY`. It built the fixtures into `build/verify-memo/drag-fixtures/` once (`drag-fixtures.swift`, compiled with MemoCore, so every expected file and text is `Board.dragContent`'s), and started MEMO on a copy of them with `MEMO_DRAG_DIR` set to the run's own folder, so drag copies and their sweep never touch the temporary folder the owner's MEMO uses.
 - The owner's Chrome may stay open. The bench's Chrome has its own profile in the run folder and its own CDP port (9346), and is quit by its pid or profile folder, never by name.
 
 Steps:
 
 - **Run the control and MEMO.** `$V drag-bench --n 20` runs every case, every profile in `scripts/drag-speeds.json`, and both sources, block by block (case, then profile, then control and MEMO). It prints one line per trial with what the page got, and `==` lines with the page's drop count per block.
-- **Narrow it.** `--cases picture,all`, `--sources control`, `--only-profiles normal,flick`, `--n 3`. `--front target` starts each drag with the page's Chrome in front (a person typing in the chat box who then grabs a card) instead of the source app (the default: the panel just opened with both Shifts). `--rest-ms` (default 1000) is how long the pointer rests on the card before the press, `--settle-ms` (default 1200) how long the bench waits after the release before reading the page.
+- **Narrow it.** `--cases picture,all`, `--sources control`, `--only-profiles normal,flick`, `--n 3`. `--front target` starts each drag with the page's Chrome in front (a person typing in the chat box who then grabs a card) instead of the source app (the default: the panel just opened with both Shifts). `--rest-ms` (default 1000) is how long the pointer rests on the card before the press, `--settle-ms` (default 1200) how long the bench waits after the release before reading the page, `--hands-off` (default 2) how many seconds without a person's input the bench waits for before each trial.
 - **Read the result.** The last lines are the tables (also `table.md`) and `bench evidence: <folder>`. The folder holds `README.md` (this file as it stood when the run began, so the classes were fixed before any trial), `meta.txt` (commit, Chrome and macOS versions, load before and after, options), `run.json` (geometry, clocks, profiles), `trials.jsonl` (every posted event and the page's record), `log.ndjson` (`log show --signpost` for MEMO's and the bench's subsystems), `timeline.jsonl` (each trial's steps in ms from its press, its class and why), and `driver.log`.
 
 ### What one trial does
 
-1. Checks the state and repairs it if needed: the panel shown, the case's cards selected (by a person's clicks: a plain click, Shift-click, or Command-A), the grabbed card in view, the right app in front, the start point owned by the source and the target by the page's Chrome. A trial that cannot get there is invalid, not a failure.
+1. Waits for hands off, then checks the state and repairs it if needed: the panel shown, the case's cards selected (by a person's clicks: a plain click, Shift-click, or Command-A), the grabbed card in view, the right app in front, the start point owned by the source and the target by the page's Chrome. A trial that cannot get there is invalid, not a failure.
 2. Clears the page's record (`window.clearDrops()` over CDP).
 3. Moves the pointer onto the card, rests `--rest-ms`, and nudges it 4 pt left and right, as the dragout e2e does.
 4. Reads the wall clock and mach_continuous_time together, then posts the profile's events on schedule with `mach_wait_until`, recording each one's time.
@@ -72,7 +72,7 @@ Each valid trial gets exactly one class, the first of these that holds. The page
 8. **refused**: the gesture fired but every call returned early, with the guard (`editing`, `dragging`, `noEvent`, `eventType`, `noView`).
 9. **no-gesture**: no gesture signpost between the press and the next trial.
 
-**invalid** trials (pre-state not reached, or the pointer left its path) are listed apart and excluded from N. A trial whose page saw the drag but whose source logged no session counts as a log gap in the data checks; the system log can drop lines.
+**invalid** trials (pre-state not reached, a person's mouse or keyboard event during the trial, or the pointer left its path) are listed apart and excluded from N; the bench plays another in their place. A trial whose page saw the drag but whose source logged no session counts as a log gap in the data checks; the system log can drop lines.
 
 ### Tables
 
@@ -84,5 +84,7 @@ Each valid trial gets exactly one class, the first of these that holds. The page
 - The bench runs the owner's MEMO settings (panel frame, shortcut), restored at `stop`. Chrome goes beside the panel, on the side with room.
 - The drag folder is filled with as many empty files as the temporary folder had entries when the run began, so the sweep lists as much as it would for the owner. `meta.txt` gives both counts.
 - The lazy list makes only the cards near the view; the bench finds cards by a piece of their label (`notes` in `cases.json`) and scrolls with the wheel to reach them.
+- The system's idle time (`HIDIdleTime`) cannot tell a person from the bench: a posted event sometimes resets it (probe, 2026-12-07). The event tap's source pid can, so the bench uses that.
+- A card's accessibility frame takes in the 6 pt gap below the card, where a click selects nothing; the bench and `drive click card N` click 12 pt inside the card's bottom-left corner.
 - A Chrome window that was never in front took no drag from another app (2026-12-07), so the bench brings it forward once before the first trial.
 - A run takes about 4 s a trial: 5 cases x 4 profiles x 2 sources x 20 is about 55 minutes.
