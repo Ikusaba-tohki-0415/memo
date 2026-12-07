@@ -207,8 +207,10 @@ func isFrontmost(_ pid: pid_t) -> Bool { (attr(AXUIElementCreateApplication(pid)
 func makeFrontmost(_ pid: pid_t) {
   AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
 }
+/// The front app by name and pid, as NSWorkspace has it. Asking each app's accessibility element named Notification
+/// Center while Chrome was in front (2026-12-07): it says it is frontmost too.
 func frontApp() -> String {
-  let front = NSWorkspace.shared.runningApplications.first { isFrontmost($0.processIdentifier) }
+  let front = NSWorkspace.shared.frontmostApplication
   return front.map { "\($0.localizedName ?? "?") \($0.processIdentifier)" } ?? "none"
 }
 
