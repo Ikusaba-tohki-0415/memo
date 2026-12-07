@@ -1,0 +1,43 @@
+# Attachment tiles
+
+A note's pictures and files show as tiles above its text. A click or a double click on a tile only selects its card and never opens the file. The tile's right-click menu holds the file actions: Edit opens the file in its default app, Copy Full Path puts the file's path on the clipboard with a "Copied path" notice, and Show in Finder reveals it.
+
+## Sub-features
+
+- `tile-show` shows a picture as a thumbnail, a large one for a picture-only card, and a file as its icon and name.
+- `tile-click` selects the tile's card and leaves the notes file unchanged.
+- `tile-double-click` selects the card and opens no note editor and no other app.
+- `tile-menu` offers Edit, Copy Full Path, and Show in Finder on right-click.
+- `tile-copy-path` puts the attachment's absolute path on the clipboard.
+- `tile-edit` opens the file in its default app (Preview for a PNG).
+- `tile-finder` opens a Finder window with the file selected.
+
+## How to get to it (user POV)
+
+- Show the panel with both Shifts and find a card that holds a picture or a file.
+- Click or double-click the tile.
+- Right-click the tile, or Control-click it, and choose a menu item.
+
+## Driving it with memo-drive
+
+Preconditions:
+
+- Baseline launch and a passing `$V doctor`. The seed gives tile 1 (picture-only card 2, `verify-red-square.png`), tiles 2 and 3 (pictures on card 3), and tile 4 (`verify-readme.txt` on card 3).
+
+- **Show the tiles.** Press both Shifts. Run `$V drive show-panel`, `$V drive tiles`, `$V drive state 1-start`, and `$V drive screenshot 1-panel`. `tiles` lists 4 tiles on cards 2 and 3. The state shows `selected: none` and the seed's notes hash.
+- **Open the tile menu.** Right-click tile 1. Run `$V drive right-click tile 1` and `$V drive screenshot 2-tile-menu`. The output reads `menu: Edit | Copy Full Path | Show in Finder | ()`. The `()` is a disabled separator.
+- **Copy Full Path.** Choose the item. Run `$V drive press-menu Copy Full Path`, `$V drive screenshot 3-copied-path`, and `$V drive state 3-path-on-clipboard`. The screenshot shows the "Copied path" notice over the panel's lower half. The state's clipboard line is `<run>/data/attachments/verify-red-square.png` and `menu: none open`.
+- **Prove the copied path.** Paste it into the composer. Run `$V drive click composer`, `$V drive paste`, `$V drive screenshot 4-path-pasted`, and `$V drive state 4-path-in-composer`. The focus line is `composer "<the same path>"`. Clear the draft with `$V drive key a cmd` and `$V drive key delete`. The focus line then reads `composer ""`.
+- **Click a tile.** Click tile 2. Run `$V drive click tile 2`, `$V drive state 5-after-click`, and `$V drive screenshot 5-after-click`. The state reads `selected: card 3` and `focus: list`, and the notes hash is unchanged.
+- **Double-click a tile.** Double-click tile 2. Run `$V drive double-click tile 2`, `$V drive state 6-after-double-click`, and `$V drive screenshot 6-after-double-click`. The state still reads `selected: card 3` and `focus: list`, not `note editor`. The front app is still MEMO, and no Preview window opened.
+- **Edit and Show in Finder.** Right-click a tile, then run `$V drive press-menu Edit` or `$V drive press-menu Show in Finder`. The state's front app line changes to Preview or Finder. Close that window yourself afterwards, because `stop` does not.
+- **Proof.** Run `$V drive tree tiles-final`, then `$V stop`. `<evidence>/final/notes.md` equals `<evidence>/seed-notes.md`, because no tile action changes notes.
+
+## Gotchas
+
+- A SwiftUI context menu runs the item's action only after the menu fades out. `press-menu` waits for that, so the "Copied path" notice, which lasts about 0.9 s, is on screen for the next `screenshot`. The clipboard line of `state` is the proof, and the notice only illustrates it.
+- `press-menu` takes the title as typed in the menu, with spaces, and with no quoting needed: `press-menu Copy Full Path`.
+- The pasted path is long and wraps the composer, and that moves card frames. Run `drive tiles` again before using coordinates.
+- A click on a tile selects its card, and the list may scroll to show it. The driver re-reads frames on every call, so use indices, not coordinates from an earlier listing.
+- Before this behavior, a double click opened the file in Preview. A double-click step that leaves Preview in front is that regression.
+- Edit and Show in Finder hand off to other apps that the run does not own or close. The proving run on 2026-12-07 did not drive them.
