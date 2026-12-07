@@ -85,10 +85,13 @@ final class ControlSource: NSView, NSDraggingSource {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) { pressed = event.locationInWindow }
   override func mouseDragged(with event: NSEvent) {
+    // The gesture is the first move 4 pt from the press, as for MEMO's DragGesture(minimumDistance: 4), so that
+    // gesture→session is the source's own time and not the pointer's slow start.
+    guard let pressed, hypot(event.locationInWindow.x - pressed.x, event.locationInWindow.y - pressed.y) >= 4 else { return }
     let age = (ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000
     controlSignposts.emitEvent(
       "gesture", "event=\(event.type.rawValue, privacy: .public) age=\(age, format: .fixed(precision: 1), privacy: .public) dragging=\(self.dragging, privacy: .public)")
-    guard !dragging, let pressed, hypot(event.locationInWindow.x - pressed.x, event.locationInWindow.y - pressed.y) >= 4 else { return }
+    guard !dragging else { return }
     let interval = controlSignposts.beginInterval("begin")
     let items = controlSignposts.withIntervalSignpost("dragItems") {
       files.enumerated().map { index, file -> NSPasteboardItem in

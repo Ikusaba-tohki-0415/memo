@@ -5,7 +5,7 @@ A person drags a card (pictures, a sketch, long text, several selected cards) on
 ## Sub-features
 
 - `bench-memo` drags a case's grabbed card out of the panel onto the page's drop zone, N times per speed profile.
-- `bench-control` drags the same files and text from a small nonactivating panel of the bench's own process (Finder's shape: one pasteboard item per file URL, the first with the text), placed over the same card, along the same path.
+- `bench-control` drags the same files and text from a small nonactivating panel of the bench's own process (Finder's shape: one pasteboard item per file URL, the first with the text), placed over the same card, along the same path. Like MEMO's `DragGesture(minimumDistance: 4)`, it marks the gesture at the first move 4 pt from the press, so down→gesture is the pointer's start and gesture→session the source's own time.
 - `bench-replay` replays a recorded human drag (mouselog JSONL) with its own timing and shape, turned and scaled to run from the card to the zone.
 - `bench-classes` gives every trial exactly one class from the page's record and the signposts (below), and prints the tables.
 
@@ -80,7 +80,8 @@ Each valid trial gets exactly one class, the first of these that holds. The page
 
 ## Gotchas
 
-- The operator's bar: no MEMO number is reported unless the control reached 19 of 20 at every profile in the same run.
+- The operator's bar: no MEMO number is reported unless the control reached 19 of 20 at every profile, on the same launch and layout as the MEMO trials.
+- `--only-profiles` keeps profiles already named, so it goes after `--mouselog` to keep only the recording.
 - The bench runs the owner's MEMO settings (panel frame, shortcut), restored at `stop`. Chrome goes beside the panel, on the side with room.
 - The drag folder is filled with as many empty files as the temporary folder had entries when the run began, so the sweep lists as much as it would for the owner. `meta.txt` gives both counts.
 - The lazy list makes only the cards near the view; the bench finds cards by a piece of their label (`notes` in `cases.json`) and scrolls with the wheel to reach them.
