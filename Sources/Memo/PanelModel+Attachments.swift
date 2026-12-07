@@ -187,7 +187,7 @@ extension PanelModel {
     let ids = Diagnostics.drag.withIntervalSignpost("beginDrag") { beginDrag(id) }
     let folder = store.attachments
     let content = Diagnostics.drag.withIntervalSignpost("dragContent") { board.dragContent(ids, hasFile: folder.exists) }
-    let files = content.files.compactMap { AttachmentIntake.dragCopy(of: folder.fileURL(for: $0)) }
+    let files = AttachmentIntake.dragCopies(of: content.files.map { folder.fileURL(for: $0) })
     Diagnostics.drop.notice(
       "drag out notes=\(ids.count, privacy: .public) text=\(content.text?.count ?? 0, privacy: .public) files=\(files.count, privacy: .public)")
     return NoteDrag.items(for: ids, text: content.text, files: files)

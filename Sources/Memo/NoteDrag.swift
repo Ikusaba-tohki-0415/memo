@@ -8,7 +8,7 @@ extension UTType {
 
 /// A card drag is AppKit's own drag of one pasteboard item per file, as Finder drags several files. The first item also
 /// holds the ids, as JSON under a type only MEMO understands, and the notes' text. Each file is the URL of a copy
-/// (`AttachmentIntake.dragCopy`).
+/// (`AttachmentIntake.dragCopies`).
 ///
 /// Measured with tests/probes/drop-files-lab.sh (2026-12-01): a page in Chrome takes every file, in order, and the text
 /// from such a drag, and SwiftUI drop targets for the notes type take it. One SwiftUI `NSItemProvider` holds one file

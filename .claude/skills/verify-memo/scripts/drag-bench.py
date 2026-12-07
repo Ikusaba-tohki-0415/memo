@@ -64,8 +64,8 @@ def signposts(paths, timebase):
 
 
 def intervals(marks):
-    """Begin and end marks paired by name in time order: every interval runs on one main thread, so none overlaps
-    another of its name. Events stay as they are."""
+    """Begin and end marks paired by name in time order: the intervals of one name run one at a time (on the main
+    thread, or the sweep on its serial queue), so none overlaps another of its name. Events stay as they are."""
     out, open_ = [], defaultdict(list)
     for m in marks:
         if m["kind"] == "begin":
@@ -289,7 +289,7 @@ def analyze(folder):
         valid = [r for r in groups[key] if r["class"] != "invalid"]
         print(f"| {key[0]} | {key[1]} | {key[2]} | " + " | ".join(cell(f(valid)) for _, f in PATH) + " |")
 
-    print(f"\n## Source steps on the main thread, ms (p50 / p95)\n")
+    print(f"\n## Source steps, ms (p50 / p95); the sweep runs on a queue of its own, the rest on the main thread\n")
     print("| source | case | profile | " + " | ".join(STEPS) + " |")
     print("|" + " --- |" * (3 + len(STEPS)))
     for key in keys:
