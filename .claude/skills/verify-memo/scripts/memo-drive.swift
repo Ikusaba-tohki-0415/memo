@@ -689,10 +689,7 @@ case ("paste", _):
   pause(0.6)
   print("pasted \(clipboardSummary()); focus: \(focus())")
 case ("drag", 3) where rest.first == "card":
-  requirePanel()
-  let all = cards()
-  let card = all[index(Array(rest)[1], of: all.count, "card")]
-  let start = CGPoint(x: card.frame.minX + 6, y: card.frame.maxY - 4)
+  let (start, _) = target(rest.prefix(2))
   let (end, _) = target(rest.dropFirst(2))
   guard owner(at: start) == memoPID else { die("refused the drag: MEMO does not own the card's point") }
   requireSafeInput()
