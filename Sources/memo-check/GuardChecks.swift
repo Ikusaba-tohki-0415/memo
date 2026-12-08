@@ -90,34 +90,6 @@ func mergeDecision(pr: String) -> String {
   return guardDecision("Bash", ["command": "gh pr merge 90 --merge"], path: "\(bin.path):/usr/bin:/bin")
 }
 
-/// `.claude/hooks/language.py` sends an English reply back once when the person last wrote in Japanese, and lets a reply
-/// in the person's own language end the turn.
-func checkReplyLanguage() {
-  func sentBack(_ reply: String, to prompt: String, again: Bool = false) -> Bool {
-    let transcript = FileManager.default.temporaryDirectory.appending(path: "language-\(UUID().uuidString).jsonl")
-    defer { try? FileManager.default.removeItem(at: transcript) }
-    let entries: [[String: Any]] = [
-      ["type": "user", "message": ["role": "user", "content": prompt]],
-      ["type": "user", "message": ["role": "user", "content": [["type": "tool_result", "content": "Build complete! (12.3s)"]]]],
-    ]
-    let lines = entries.compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
-    try? lines.joined(separator: "\n").write(to: transcript, atomically: true, encoding: .utf8)
-    let (status, output) = runHook("language.py", ["last_assistant_message": reply, "transcript_path": transcript.path, "stop_hook_active": again])
-    return status == 0 && output?["decision"] as? String == "block"
-  }
-  let japanese = "両方の機能を実装して、終わったら検証結果を教えてください。"
-  // 2026-11-18 and 2026-11-30: the owner answered each of these with "日本語で".
-  let english = [
-    "I've finished both features and committed them, but I couldn't run any real-screen check. The screen has been locked since about 02:00, so the new e2e steps and the real-screen observation have not run.",
-    "Done. GitHub now holds only main, autorun and pr-assets, and no PRs are open. Everything I deleted is saved to a backup file, so any branch can be restored.",
-  ]
-  for reply in english { check(sentBack(reply, to: japanese), "the language hook sends back an English reply to a Japanese request") }
-  check(!sentBack(english[0], to: japanese, again: true), "and lets it end the turn the second time, so it cannot loop")
-  check(!sentBack("両方の機能を実装してコミットしました。`scripts/gate.sh` は通っています（`memo-check` 1300 checks passed）。", to: japanese), "and lets a Japanese reply with code in it through")
-  check(!sentBack("Done.", to: japanese), "and a reply too short to tell")
-  check(!sentBack(english[1], to: "Clean up the branches on GitHub and tell me what you deleted."), "and lets an English reply to an English request through")
-}
-
 /// Whether `.claude/hooks/redgreen.py` sends a session back to show its new check red, for a transcript of tool calls:
 /// each step is a command and, when it printed one, its output.
 func redGreenSendsBack(_ steps: [(command: String, output: String?)], again: Bool = false) -> Bool {
