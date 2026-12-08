@@ -117,6 +117,7 @@ def content_problem(case, drop):
 def timeline(trial, following, marks, case):
     """The trial's steps in ms from its button down, and its class."""
     row = {k: trial[k] for k in ("trial", "index", "source", "case", "profile")}
+    row["panelKey"] = (trial.get("atPress") or {}).get("panelKey")
     if trial.get("invalid"):
         row["class"] = "invalid"
         row["detail"] = trial["invalid"]
@@ -269,8 +270,8 @@ def analyze(folder):
     keys = sorted(groups, key=order)
 
     print(f"## Reliability, from the page's record\n")
-    print("| source | case | profile | intact / N | 95% CI | slow | failures | invalid |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| source | case | profile | intact / N | 95% CI | slow | failures | invalid | panel key at press |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for key in keys:
         valid = [r for r in groups[key] if r["class"] != "invalid"]
         k = sum(r["class"] in ("success", "slow") for r in valid)
@@ -279,8 +280,11 @@ def analyze(folder):
         slow = sum(r["class"] == "slow" for r in valid)
         invalid = len(groups[key]) - len(valid)
         interval = f"{lo:.2f}–{hi:.2f}" if valid else "–"
+        # Runs from before the bench recorded it have no panelKey.
+        keyed = [r["panelKey"] for r in valid if r.get("panelKey") is not None]
         print(f"| {key[0]} | {key[1]} | {key[2]} | {k}/{len(valid)} | {interval} | {slow} | "
-              f"{', '.join(f'{c} {n}' for c, n in failures.items()) or '–'} | {invalid or '–'} |")
+              f"{', '.join(f'{c} {n}' for c, n in failures.items()) or '–'} | {invalid or '–'} | "
+              f"{f'{sum(keyed)}/{len(keyed)}' if keyed else '–'} |")
 
     print(f"\n## Path intervals, ms (p50 / p95)\n")
     print("| source | case | profile | " + " | ".join(name for name, _ in PATH) + " |")

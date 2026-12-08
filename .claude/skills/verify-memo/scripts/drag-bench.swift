@@ -353,6 +353,7 @@ struct Options {
   var chromePID: pid_t = 0
   var port = ""
   var repo = ""
+  /// source, target or click-target (features/drag-bench.md).
   var front = "source"
   var restMs = 1000.0
   var settleMs = 1200.0
@@ -378,9 +379,9 @@ func page(_ expression: String) -> Any? {
   else { return nil }
   return try? JSONSerialization.jsonObject(with: Data(outer.utf8))
 }
-/// The page's drop zone on screen, in points from the top left.
-func zoneRect() -> CGRect? {
-  let script = "JSON.stringify((() => { const r = document.getElementById('zone').getBoundingClientRect(); return {x: window.screenX + (window.outerWidth - window.innerWidth) / 2 + r.x, y: window.screenY + window.outerHeight - window.innerHeight + r.y, w: r.width, h: r.height}; })())"
+/// An element of the page on screen by its id, in points from the top left: the drop zone, or the chat box.
+func pageRect(_ id: String) -> CGRect? {
+  let script = "JSON.stringify((() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return {x: window.screenX + (window.outerWidth - window.innerWidth) / 2 + r.x, y: window.screenY + window.outerHeight - window.innerHeight + r.y, w: r.width, h: r.height}; })())"
   guard let box = page(script) as? [String: Double] else { return nil }
   return CGRect(x: box["x"]!, y: box["y"]!, width: box["w"]!, height: box["h"]!)
 }
@@ -654,8 +655,20 @@ func startControl(_ test: [String: Any], at start: CGPoint) -> (Process, pid_t)?
   return (process, process.processIdentifier)
 }
 
+/// Where `--front click-target` clicks: the middle of the page's chat box, read once before the first trial.
+var boxPoint = CGPoint.zero
+
 /// The front state the trial needs: the source app in front with its window key, or the page's Chrome in front.
 func establishFront(_ block: Block) -> Bool {
+  if options.front == "click-target" {
+    // A person clicks into the chat box to type, then grabs a card: the page's Chrome in front with the box focused,
+    // and MEMO's panel still on screen but no longer key. The click goes only to a point the page's Chrome owns.
+    guard owner(at: boxPoint) == options.chromePID else { return false }
+    click(boxPoint)
+    return wait(2) {
+      isFrontmost(options.chromePID) && (page("JSON.stringify({id: document.activeElement && document.activeElement.id})") as? [String: Any])?["id"] as? String == "box"
+    }
+  }
   if options.front == "target" {
     makeFrontmost(options.chromePID)
     return wait(2) { isFrontmost(options.chromePID) }
@@ -686,7 +699,9 @@ func parseOptions() {
     case "--chrome": options.chromePID = pid_t(value()) ?? 0
     case "--port": options.port = value()
     case "--repo": options.repo = value()
-    case "--front": options.front = value()
+    case "--front":
+      options.front = value()
+      guard ["source", "target", "click-target"].contains(options.front) else { die("--front source, target or click-target") }
     case "--rest-ms": options.restMs = Double(value()) ?? 1000
     case "--settle-ms": options.settleMs = Double(value()) ?? 1200
     case "--hands-off": options.handsOff = Double(value()) ?? 2
@@ -727,11 +742,15 @@ func runTrials() {
   guard wait(3, until: { isFrontmost(options.chromePID) }) else { die("the page's Chrome did not come to the front") }
   var zone: CGRect?
   _ = wait(10) {
-    zone = zoneRect()
+    zone = pageRect("zone")
     return zone != nil
   }
   guard let zone else { die("the page's drop zone was not found over CDP port \(options.port)") }
   let target = CGPoint(x: zone.midX.rounded(), y: zone.midY.rounded())
+  if options.front == "click-target" {
+    guard let box = pageRect("box") else { die("the page's chat box was not found") }
+    boxPoint = CGPoint(x: box.midX.rounded(), y: box.midY.rounded())
+  }
   FileManager.default.createFile(atPath: options.out + "/trials.jsonl", contents: nil)
   trialsFile = FileHandle(forWritingAtPath: options.out + "/trials.jsonl")
   let gestures = Dictionary(uniqueKeysWithValues: options.profiles.compactMap { profile -> (String, [[(String, CGPoint, Double)]])? in
@@ -739,7 +758,7 @@ func runTrials() {
   })
   let run: [String: Any] = [
     "timebase": ["numer": timebase.numer, "denom": timebase.denom], "clock": clockPair(), "zone": [zone.minX, zone.minY, zone.width, zone.height],
-    "target": [target.x, target.y], "panel": panelWindow().flatMap(frame).map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
+    "target": [target.x, target.y], "box": [boxPoint.x, boxPoint.y], "panel": panelWindow().flatMap(frame).map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
     "memoPID": memoPID, "chromePID": options.chromePID, "fixtures": options.fixtures, "front": options.front, "restMs": options.restMs, "settleMs": options.settleMs,
     "handsOffS": options.handsOff, "personWatch": person.listening,
     "n": options.n, "sources": options.sources, "cases": cases.map { $0["name"]! }, "profiles": options.profiles,
@@ -779,7 +798,7 @@ func runTrials() {
           }
           if !establishFront(block) { repairs.append("front"); _ = establishFront(block) }
           var startOwner = owner(at: block.start), targetOwner = owner(at: target)
-          let frontPID = options.front == "target" ? options.chromePID : block.sourcePID
+          let frontPID = options.front == "source" ? block.sourcePID : options.chromePID
           func holds() -> Bool { startOwner == block.sourcePID && targetOwner == options.chromePID && isFrontmost(frontPID) }
           // A window over the page (a person's System Settings, 2026-12-07) or a banner over the start is repaired by
           // bringing the page's Chrome forward again, or waited out, for up to 5 minutes, instead of spending trials.
@@ -825,6 +844,8 @@ func runTrials() {
             mouse(.mouseMoved, CGPoint(x: block.start.x + nudge, y: block.start.y))
             pause(0.1)
           }
+          // Whether the press meets a key panel: a click into the page takes that from it (--front click-target).
+          trial["atPress"] = ["panelKey": panelIsKey(), "front": frontApp()]
           var steps: [Step]
           if let recorded = gestures[profile["name"] as! String] {
             let played = replay(recorded[(index - 1) % recorded.count], from: block.start, to: target)
