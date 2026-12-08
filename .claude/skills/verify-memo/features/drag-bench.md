@@ -76,7 +76,7 @@ Each valid trial gets exactly one class, the first of these that holds. The page
 
 ### Tables
 
-`drag-bench.py analyze` prints, per source, case and profile: intact drops k/N with a Wilson 95% interval, slow count and failures by class; p50 / p95 of down→gesture, gesture→session, session→dragenter, in zone→dragenter, up→drop and down→up; p50 / p95 of each source step (begin, beginDrag, dragContent, sweep, copy, encode, dragItems, cacheDisplay, beginDraggingSession; copy summed over a drag's files; the sweep runs once per drag on a queue of its own, so it is not part of begin); and the clock and data checks. The control has only begin, dragItems and beginDraggingSession.
+`drag-bench.py analyze` prints, per source, case and profile: intact drops k/N with a Wilson 95% interval, slow count and failures by class; p50 / p95 of down→gesture, gesture→session, session→dragenter, in zone→dragenter, up→drop and down→up; p50 / p95 of each source step (begin, beginDrag, dragContent, sweep, copy, encode, dragItems, cacheDisplay, beginDraggingSession; copy summed over a drag's files; only steps on the thread that ran begin count, so since the sweep moved to a queue of its own (2026-12-07) its column is empty `–`, and a sweep in it means the sweep is back on the drag path); and the clock and data checks. The control has only begin, dragItems and beginDraggingSession.
 
 ## Gotchas
 
