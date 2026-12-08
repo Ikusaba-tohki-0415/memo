@@ -1,5 +1,6 @@
 // Records left mouse button presses, drags and releases, the way a drag of a MEMO card reaches the system, and nothing
-// else: no keys and no plain pointer moves. The drag bench replays what it records (verify.sh drag-bench --mouselog).
+// else: no keys, no plain pointer moves, and no event a program posted. The drag bench replays what it records
+// (verify.sh drag-bench --mouselog).
 //
 //   .claude/skills/verify-memo/scripts/verify.sh mouselog build/mouse/me.jsonl     # drag as you do, then Control-C
 //   python3 .claude/skills/verify-memo/scripts/drag-bench.py speeds build/mouse/me.jsonl
@@ -42,7 +43,9 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
     print("tap disabled by the system (\(type.rawValue)), turning it back on")
     return Unmanaged.passUnretained(event)
   }
-  guard let name = names[type] else { return Unmanaged.passUnretained(event) }
+  // A person's events carry source pid 0; a program's, such as the bench's or an e2e's, carry its own (probe,
+  // 2026-12-07). Only a person's drags belong in a recording.
+  guard let name = names[type], event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return Unmanaged.passUnretained(event) }
   let at = event.location
   let t = nanoseconds(event.timestamp)
   if first == 0 { first = t }
