@@ -41,6 +41,9 @@ memo_launch() {
     vars+=(MEMO_GEMINI_KEY="${MEMO_GEMINI_KEY- }")
   fi
   [[ -n "${MEMO_GEMINI_URL+set}" ]] && vars+=(MEMO_GEMINI_URL="$MEMO_GEMINI_URL")
+  # A card drag's file copies, and the sweep that removes old ones, go to the run's folder, not the temporary folder
+  # the owner's MEMO shares (AttachmentIntake.dragFolder).
+  [[ -n "${MEMO_DRAG_DIR+set}" ]] && vars+=(MEMO_DRAG_DIR="$MEMO_DRAG_DIR")
   if [[ "${MEMO_E2E_BORROW_GRANT:-}" == 1 ]]; then
     env "${vars[@]}" "$exe" "$@" >> "$log" 2>&1 &
     memo=$!

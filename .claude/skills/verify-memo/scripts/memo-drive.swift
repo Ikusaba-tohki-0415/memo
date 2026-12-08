@@ -496,8 +496,9 @@ func target(_ words: ArraySlice<String>) -> (point: CGPoint, name: String) {
     let all = cards()
     let card = all[index(parts[1], of: all.count, "card")]
     let box = visible(card.frame, "card \(parts[1])")
-    // The card's bottom-left padding: inside the card, clear of its done circle, text links and tiles.
-    return (CGPoint(x: box.minX + 6, y: box.maxY - 4), "card \(parts[1])")
+    // Inside the card near its bottom-left corner, clear of its done circle and text links. The card's frame takes in
+    // the row's 6 pt gap below it, where a click selects nothing.
+    return (CGPoint(x: box.minX + 12, y: box.maxY - 12), "card \(parts[1])")
   case "tile" where parts.count == 2:
     requirePanel()
     let all = tiles()
@@ -688,10 +689,7 @@ case ("paste", _):
   pause(0.6)
   print("pasted \(clipboardSummary()); focus: \(focus())")
 case ("drag", 3) where rest.first == "card":
-  requirePanel()
-  let all = cards()
-  let card = all[index(Array(rest)[1], of: all.count, "card")]
-  let start = CGPoint(x: card.frame.minX + 6, y: card.frame.maxY - 4)
+  let (start, _) = target(rest.prefix(2))
   let (end, _) = target(rest.dropFirst(2))
   guard owner(at: start) == memoPID else { die("refused the drag: MEMO does not own the card's point") }
   requireSafeInput()

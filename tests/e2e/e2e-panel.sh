@@ -37,6 +37,9 @@ if [[ "$(defaults read io.github.ikusaba-tohki-0415.memo showDone 2> /dev/null |
 fi
 
 work="$(mktemp -d)"
+# Card drags copy their files here, and MEMO's sweep of copies over an hour old lists only this folder, not the
+# temporary folder the owner's MEMO uses (a run on 2026-12-08 removed the owner's old drag copies).
+export MEMO_DRAG_DIR="$work/drag"
 # The Settings key steps save a key in the login keychain under this service, never the owner's; cleanup deletes it.
 keychain_service="io.github.ikusaba-tohki-0415.memo.e2e-gemini-$$"
 # What the run leaves to look at, pass or fail: each notes file and attachments folder as MEMO left them, MEMO's own

@@ -1,0 +1,6 @@
+[
+  {"name": "slow", "holdMs": 150, "moveMs": 1200, "dwellMs": 300, "hz": 120},
+  {"name": "normal", "holdMs": 80, "moveMs": 600, "dwellMs": 120, "hz": 120},
+  {"name": "fast", "holdMs": 40, "moveMs": 350, "dwellMs": 50, "hz": 120},
+  {"name": "flick", "holdMs": 15, "moveMs": 180, "dwellMs": 0, "hz": 120}
+]

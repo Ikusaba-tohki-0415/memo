@@ -213,29 +213,54 @@ enum AttachmentIntake {
     }
   }
 
-  /// A copy of an attachment for a drag out of the panel, in a folder of its own. An app that opens a dropped file in
+  /// Copies of attachments for a drag out of the panel, each in a folder of its own. An app that opens a dropped file in
   /// place, such as Preview from the Dock, gets the copy, so its autosave, Rename or Move To cannot change or take the
-  /// note's own file. On APFS the copy is a clone, so it is instant at any size. Copies from earlier drags that are over
-  /// an hour old are removed; a receiving app has read its copy by then.
-  static func dragCopy(of file: URL) -> URL? {
+  /// note's own file. On APFS a copy is a clone, so it is instant at any size. Each copy is a signpost
+  /// (`Diagnostics.drag`).
+  ///
+  /// Copies from earlier drags that are over an hour old are then removed, once per drag and off the main thread: a
+  /// receiving app has read its copy by then. On the main thread, once per file, listing a temporary folder of 8,800
+  /// entries put 100 ms or more between the gesture and the drag session, and a quick drag whose session began less than
+  /// 20 ms before the button came up almost never reached the page (drag bench, 2026-12-07).
+  static func dragCopies(of files: [URL]) -> [URL] {
+    let copies = files.compactMap(dragCopy(of:))
+    if !files.isEmpty { sweepQueue.async(execute: sweepDragCopies) }
+    return copies
+  }
+
+  private static func dragCopy(of file: URL) -> URL? {
     let fileManager = FileManager.default
-    let temporary = fileManager.temporaryDirectory
-    let old = (try? fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.creationDateKey])) ?? []
-    for folder in old where folder.lastPathComponent.hasPrefix("MEMO-drag-") {
-      let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-      if created < Date(timeIntervalSinceNow: -3600) { try? fileManager.removeItem(at: folder) }
-    }
-    let folder = temporary.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = dragFolder.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
     let copy = folder.appending(path: file.lastPathComponent)
     do {
-      try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-      try fileManager.copyItem(at: file, to: copy)
+      try Diagnostics.drag.withIntervalSignpost("copy") {
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fileManager.copyItem(at: file, to: copy)
+      }
       return copy
     } catch {
       Diagnostics.drop.error("drag copy failed: \(error.localizedDescription, privacy: .public)")
       return nil
     }
   }
+
+  nonisolated private static let sweepQueue = DispatchQueue(label: "io.github.ikusaba-tohki-0415.memo.drag-sweep", qos: .utility)
+
+  nonisolated private static func sweepDragCopies() {
+    let fileManager = FileManager.default
+    Diagnostics.drag.withIntervalSignpost("sweep") {
+      let old = (try? fileManager.contentsOfDirectory(at: dragFolder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+      for folder in old where folder.lastPathComponent.hasPrefix("MEMO-drag-") {
+        let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+        if created < Date(timeIntervalSinceNow: -3600) { try? fileManager.removeItem(at: folder) }
+      }
+    }
+  }
+
+  /// Where drag copies go: the temporary folder, or MEMO_DRAG_DIR when a test run gives one, so the run's copies and
+  /// the sweep above stay out of the temporary folder the owner's MEMO shares.
+  nonisolated static let dragFolder = ProcessInfo.processInfo.environment["MEMO_DRAG_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.temporaryDirectory
 
   // MARK: File picker
 
