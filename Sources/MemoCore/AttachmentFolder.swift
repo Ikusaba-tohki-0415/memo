@@ -2,7 +2,8 @@ import Foundation
 
 /// Where a file comes from when it is attached.
 public enum AttachmentSource: Sendable {
-  /// Copied into the folder. The original is never moved or changed.
+  /// Copied into the folder. The original is never moved or changed. A folder or a package such as `Doc.rtfd` is
+  /// copied whole, its symlinks as links.
   case file(URL)
   /// `name` is the file name with its extension. It is cleaned up, and made unique if the folder already has it.
   case data(Data, name: String)
@@ -21,7 +22,7 @@ public struct AttachResult: Equatable, Sendable {
 
 public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
   case tooLarge(name: String, bytes: Int)
-  case isFolder(name: String)
+  case holdsAttachments(name: String)
   case notFound(name: String)
   case unreadable(name: String, reason: String)
   case unwritable(reason: String)
@@ -30,7 +31,7 @@ public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
   public var errorDescription: String? {
     switch self {
     case .tooLarge(let name, _): "“\(name)” is over \(AttachmentFolder.maxBytes / 1_000_000) MB, so it was not attached"
-    case .isFolder(let name): "“\(name)” is a folder or a package, so it was not attached"
+    case .holdsAttachments(let name): "“\(name)” holds MEMO’s attachments folder, so it was not attached"
     case .notFound(let name): "“\(name)” was not found, so it was not attached"
     case .unreadable(let name, let reason): "Can’t read “\(name)”: \(reason)"
     case .unwritable(let reason): "Can’t save the attachment: \(reason)"
@@ -41,7 +42,7 @@ public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
 /// The `attachments` folder beside the notes file. A symlinked notes file keeps its attachments beside the file it
 /// points at, so a notes folder that is synced or versioned takes its attachments along.
 public struct AttachmentFolder: Sendable {
-  /// A file over this size is refused, so a stray drop of a video cannot fill the disk.
+  /// A file over this size is refused, so a stray drop of a video cannot fill the disk. A folder counts its files together.
   public static let maxBytes = 100_000_000
 
   public let url: URL
@@ -65,7 +66,7 @@ public struct AttachmentFolder: Sendable {
       let file = original.resolvingSymlinksInPath()
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else { throw AttachmentError.notFound(name: name) }
-      guard !isDirectory.boolValue else { throw AttachmentError.isFolder(name: name) }
+      if isDirectory.boolValue { return try addFolder(file, named: name) }
       let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
       guard values?.isRegularFile == true else { throw AttachmentError.unreadable(name: name, reason: "it is not an ordinary file") }
       let bytes = values?.fileSize ?? 0
@@ -75,6 +76,31 @@ public struct AttachmentFolder: Sendable {
     case .data(let data, let name):
       guard data.count <= Self.maxBytes else { throw AttachmentError.tooLarge(name: name, bytes: data.count) }
       return try place(named: name) { try data.write(to: $0, options: .withoutOverwriting) }
+    }
+  }
+
+  private func addFolder(_ folder: URL, named name: String) throws -> Attachment {
+    // Copied into itself, it would nest copies until the path got too long. The parent exists, so it resolves as `folder` did.
+    let attachments = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent).path
+    guard attachments != folder.path, !attachments.hasPrefix(folder.path + "/") else { throw AttachmentError.holdsAttachments(name: name) }
+    let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+    let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)
+    var bytes = 0
+    while bytes <= Self.maxBytes, let file = files?.nextObject() as? URL {
+      let values = try? file.resourceValues(forKeys: Set(keys))
+      if values?.isRegularFile == true { bytes += values?.fileSize ?? 0 }
+    }
+    guard bytes <= Self.maxBytes else { throw AttachmentError.tooLarge(name: name, bytes: bytes) }
+    return try place(named: name) { destination in
+      // A taken name is another attachment, which `place` numbers around. Any other failure may leave half a copy.
+      do {
+        try FileManager.default.copyItem(at: folder, to: destination)
+      } catch let error as CocoaError where error.code == .fileWriteFileExists {
+        throw error
+      } catch {
+        try? FileManager.default.removeItem(at: destination)
+        throw error
+      }
     }
   }
 

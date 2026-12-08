@@ -180,6 +180,77 @@ private func checkAttachmentFolder(in dir: URL) {
   check(!FileManager.default.fileExists(atPath: dir.appending(path: "custom/attachments").path), "looking up the folder does not create it")
 }
 
+/// The files under `folder` by their path inside it, with their bytes.
+private func files(in folder: URL) -> [String: Data] {
+  var files: [String: Data] = [:]
+  for path in (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [] {
+    let file = folder.appending(path: path)
+    if (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { files[path] = try? Data(contentsOf: file) }
+  }
+  return files
+}
+
+private func sparse(_ file: URL, bytes: Int) {
+  FileManager.default.createFile(atPath: file.path, contents: nil)
+  if let handle = try? FileHandle(forWritingTo: file) {
+    try? handle.truncate(atOffset: UInt64(bytes))
+    try? handle.close()
+  }
+}
+
+private func checkFolderSources(_ folder: AttachmentFolder, originals: URL) {
+  let trip = scratch(originals, "Trip Notes")
+  try? Data("plan".utf8).write(to: trip.appending(path: "plan.txt"))
+  try? Data("map".utf8).write(to: scratch(trip, "day 1").appending(path: "map.png"))
+  let tree = ["plan.txt": Data("plan".utf8), "day 1/map.png": Data("map".utf8)]
+  let first = try? folder.add(.file(trip))
+  expectEqual(first?.name, "Trip-Notes", "a dropped folder is copied under a clean name")
+  expectEqual(first.map { files(in: folder.fileURL(for: $0)) }, tree, "the copy has the folder's files, subfolders and bytes")
+  expectEqual(files(in: trip), tree, "the original folder is left as it was")
+  try? Data("later".utf8).write(to: trip.appending(path: "later.txt"))
+  let second = try? folder.add(.file(trip))
+  expectEqual(second?.name, "Trip-Notes-2", "the same folder twice gets a number, never a merge")
+  expectEqual(second.map { files(in: folder.fileURL(for: $0)).count }, 3, "the second copy has the folder as it is now")
+  expectEqual(first.map { files(in: folder.fileURL(for: $0)) }, tree, "the first copy is untouched by the second")
+  let note = first.map { Attachments.split(Attachments.append([$0], to: "Trip")) }
+  expectEqual(note.map { names($0.attachments) }, ["Trip-Notes"], "a folder's reference line reads back as its attachment")
+  expectEqual(note?.body, "Trip", "and leaves the note's text as it was")
+
+  let package = scratch(originals, "Doc.rtfd")
+  try? Data("rtf".utf8).write(to: package.appending(path: "TXT.rtf"))
+  let document = try? folder.add(.file(package))
+  expectEqual(document?.name, "Doc.rtfd", "a package attaches whole under its own name")
+  expectEqual(document.map { files(in: folder.fileURL(for: $0)) }, ["TXT.rtf": Data("rtf".utf8)], "the package keeps its contents")
+
+  var failure: AttachmentError?
+  let heavy = scratch(originals, "heavy")
+  sparse(heavy.appending(path: "a.bin"), bytes: AttachmentFolder.maxBytes / 2 + 1)
+  sparse(scratch(heavy, "inner").appending(path: "b.bin"), bytes: AttachmentFolder.maxBytes / 2 + 1)
+  let before = (try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count
+  do { try folder.add(.file(heavy)) } catch { failure = error as? AttachmentError }
+  expectEqual(failure, .tooLarge(name: "heavy", bytes: AttachmentFolder.maxBytes + 2), "a folder whose files together pass the cap is refused")
+  expectEqual((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count, before, "a refused folder leaves nothing behind")
+
+  let locked = scratch(originals, "locked")
+  try? Data("open".utf8).write(to: locked.appending(path: "a.txt"))
+  try? Data("shut".utf8).write(to: locked.appending(path: "b.txt"))
+  chmod(locked.appending(path: "b.txt").path, 0)
+  failure = nil
+  do { try folder.add(.file(locked)) } catch { failure = error as? AttachmentError }
+  chmod(locked.appending(path: "b.txt").path, 0o644)
+  check(failure.map { if case .unwritable = $0 { true } else { false } } == true, "a folder that cannot be copied whole is reported")
+  expectEqual((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count, before, "and leaves no half copy behind")
+
+  // The folder that holds the notes file holds attachments/ too, and copying it there would copy it into itself.
+  let home = originals.deletingLastPathComponent()
+  for dropped in [home, folder.url] {
+    failure = nil
+    do { try folder.add(.file(dropped)) } catch { failure = error as? AttachmentError }
+    expectEqual(failure, .holdsAttachments(name: dropped.lastPathComponent), "a folder that holds the attachments folder is refused: \(dropped.lastPathComponent)")
+    expectEqual((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count, before, "and nothing is copied: \(dropped.lastPathComponent)")
+  }
+}
+
 private func checkAttachmentSources(in dir: URL) {
   let folder = AttachmentFolder(notesFile: dir.appending(path: "notes.md"))
   let originals = scratch(dir, "originals")
@@ -218,12 +289,7 @@ private func checkAttachmentSources(in dir: URL) {
   check(stamped?.name.hasPrefix("Drawing-19") == true && stamped?.kind == .image, "an image source gets a time-stamped name")
 
   var failure: AttachmentError?
-  do { try folder.add(.file(originals)) } catch { failure = error as? AttachmentError }
-  expectEqual(failure, .isFolder(name: "originals"), "attaching a folder says it is a folder")
-  let package = scratch(originals, "Doc.rtfd")
-  try? bytes.write(to: package.appending(path: "TXT.rtf"))
-  do { try folder.add(.file(package)) } catch { failure = error as? AttachmentError }
-  expectEqual(failure, .isFolder(name: "Doc.rtfd"), "a package is a folder and is refused as one")
+  checkFolderSources(folder, originals: originals)
   do { try folder.add(.file(originals.appending(path: "gone.txt"))) } catch { failure = error as? AttachmentError }
   expectEqual(failure, .notFound(name: "gone.txt"), "attaching a missing file says so")
 
