@@ -240,6 +240,15 @@ private func checkFolderSources(_ folder: AttachmentFolder, originals: URL) {
   chmod(locked.appending(path: "b.txt").path, 0o644)
   check(failure.map { if case .unwritable = $0 { true } else { false } } == true, "a folder that cannot be copied whole is reported")
   expectEqual((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count, before, "and leaves no half copy behind")
+
+  // The folder that holds the notes file holds attachments/ too, and copying it there would copy it into itself.
+  let home = originals.deletingLastPathComponent()
+  for dropped in [home, folder.url] {
+    failure = nil
+    do { try folder.add(.file(dropped)) } catch { failure = error as? AttachmentError }
+    expectEqual(failure, .holdsAttachments(name: dropped.lastPathComponent), "a folder that holds the attachments folder is refused: \(dropped.lastPathComponent)")
+    expectEqual((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count, before, "and nothing is copied: \(dropped.lastPathComponent)")
+  }
 }
 
 private func checkAttachmentSources(in dir: URL) {

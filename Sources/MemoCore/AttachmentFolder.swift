@@ -22,6 +22,7 @@ public struct AttachResult: Equatable, Sendable {
 
 public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
   case tooLarge(name: String, bytes: Int)
+  case holdsAttachments(name: String)
   case notFound(name: String)
   case unreadable(name: String, reason: String)
   case unwritable(reason: String)
@@ -30,6 +31,7 @@ public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
   public var errorDescription: String? {
     switch self {
     case .tooLarge(let name, _): "“\(name)” is over \(AttachmentFolder.maxBytes / 1_000_000) MB, so it was not attached"
+    case .holdsAttachments(let name): "“\(name)” holds MEMO’s attachments folder, so it was not attached"
     case .notFound(let name): "“\(name)” was not found, so it was not attached"
     case .unreadable(let name, let reason): "Can’t read “\(name)”: \(reason)"
     case .unwritable(let reason): "Can’t save the attachment: \(reason)"
@@ -78,6 +80,9 @@ public struct AttachmentFolder: Sendable {
   }
 
   private func addFolder(_ folder: URL, named name: String) throws -> Attachment {
+    // Copied into itself, it would nest copies until the path got too long. The parent exists, so it resolves as `folder` did.
+    let attachments = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent).path
+    guard attachments != folder.path, !attachments.hasPrefix(folder.path + "/") else { throw AttachmentError.holdsAttachments(name: name) }
     let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
     let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)
     var bytes = 0
