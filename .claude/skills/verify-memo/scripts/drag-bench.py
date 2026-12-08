@@ -57,7 +57,8 @@ def signposts(paths, timebase):
                 continue
             seen.add(ident)
             marks[key].append({"name": entry["signpostName"], "kind": entry["signpostType"],
-                               "at": entry["machTimestamp"] * numer / denom, "message": entry.get("eventMessage", "")})
+                               "at": entry["machTimestamp"] * numer / denom, "message": entry.get("eventMessage", ""),
+                               "thread": entry.get("threadID")})
     for key in marks:
         marks[key].sort(key=lambda m: m["at"])
     return marks
@@ -72,9 +73,9 @@ def intervals(marks):
             open_[m["name"]].append(m)
         elif m["kind"] == "end" and open_[m["name"]]:
             begin = open_[m["name"]].pop()
-            out.append({"name": m["name"], "start": begin["at"], "end": m["at"]})
+            out.append({"name": m["name"], "start": begin["at"], "end": m["at"], "thread": begin["thread"]})
         elif m["kind"] == "event":
-            out.append({"name": m["name"], "start": m["at"], "end": m["at"], "message": m["message"]})
+            out.append({"name": m["name"], "start": m["at"], "end": m["at"], "message": m["message"], "thread": m["thread"]})
     return sorted(out, key=lambda m: m["start"])
 
 
@@ -140,7 +141,8 @@ def timeline(trial, following, marks, case):
     if begins:
         row["accepted"] = ms(begins[0]["start"])
         row["begin"] = (begins[0]["end"] - begins[0]["start"]) / 1e6
-        inside = [m for m in mine if begins[0]["start"] <= m["start"] <= begins[0]["end"]]
+        # Only steps on the thread that ran begin: a sweep on its own queue can overlap begin without delaying it.
+        inside = [m for m in mine if begins[0]["start"] <= m["start"] <= begins[0]["end"] and m["thread"] == begins[0]["thread"]]
         for name in ["cacheDisplay", "dragItems", "beginDrag", "dragContent", "sweep", "copy", "encode", "beginDraggingSession"]:
             found = [(m["end"] - m["start"]) / 1e6 for m in inside if m["name"] == name]
             if found:
@@ -184,7 +186,7 @@ def timeline(trial, following, marks, case):
 
 def classify(row, drops, case):
     if row["drop"] is not None and drops:
-        problem = content_problem(case, drops[0])
+        problem = f"{len(drops)} drops" if len(drops) != 1 else content_problem(case, drops[0])
         if problem:
             return "wrong-content", problem
         slow = []
