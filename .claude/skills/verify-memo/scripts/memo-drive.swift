@@ -205,9 +205,9 @@ func wait(_ seconds: Double, until condition: () -> Bool) -> Bool {
 }
 
 func windows() -> [AXUIElement] { attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
-/// The drawing window and the Ask panel float at the panel's level too, so they are told apart by title.
-/// The drawing window, titled "Drawing" for a sketch and "Edit <name>" for a picture drawn on. Builds before the
-/// picture editor gave it an identifier are found by their title.
+/// The drawing window and the Ask panel float at the panel's level too, so they are told apart by identifier or title.
+/// The drawing window is titled "Drawing" for a sketch and "Edit <name>" for a picture drawn on, so it is found by its
+/// identifier, or by its title in builds from before it had one.
 func drawingWindow() -> AXUIElement? { windows().first(where: isDrawingWindow) }
 func isDrawingWindow(_ window: AXUIElement) -> Bool {
   identifier(window) == "drawing-window" || attr(window, kAXTitleAttribute) as? String == "Drawing"
