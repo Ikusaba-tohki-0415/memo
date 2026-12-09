@@ -174,6 +174,24 @@ public enum Attachments {
     return lead + (Attachment(line: String(last)) == nil ? "\n\n" : "\n") + lines
   }
 
+  /// `text` with the first reference to `old` rewritten as one to `new`, or nil when no line references `old`. The same
+  /// lines count as for `split`: a line of its own, outside any code fence.
+  public static func replacing(_ old: Attachment, with new: Attachment, in text: String) -> String? {
+    var lines = text.normalizedNewlines.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var fence: Fence?
+    for index in lines.indices {
+      if let open = fence {
+        if open.isClosed(by: lines[index]) { fence = nil }
+      } else if let opening = Fence(opening: lines[index]) {
+        fence = opening
+      } else if Attachment(line: lines[index]) == old {
+        lines[index] = new.markdown
+        return lines.joined(separator: "\n")
+      }
+    }
+    return nil
+  }
+
   private static func endsInsideFence(_ text: String) -> Bool { openFence(at: text) != nil }
 
   /// The line that closes a code fence `text` opens and never closes, or nil. Text joined after such a note, as a merge
