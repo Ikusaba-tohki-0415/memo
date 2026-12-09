@@ -14,6 +14,11 @@ enum SelfCheck {
   /// Keys from the keyboard, not sent by a check, that reached an offscreen window: the owner's typing in another app.
   private static var foreignKeys = 0
 
+  /// Raised by an observation's onChange, which may run on any thread.
+  private final class Flag: @unchecked Sendable {
+    var raised = false
+  }
+
   private static func check(_ ok: Bool, _ label: String) {
     if ok { passed += 1 } else { failures.append(label); print("FAIL  \(label)") }
   }
@@ -883,6 +888,13 @@ enum SelfCheck {
         textDrag.count == 1 && NoteDrag.ids(from: textDrag[0].data(forType: notesType)) == [text.id] && files(textDrag).isEmpty
           && textDrag[0].string(forType: .string) == text.text,
         "a text note's card drags out as the note and its text, and no file: \(textDrag.map(\.types))")
+      // Every card reads `state`, so a write to it redraws them all, and AppKit's drag waited for that redraw before the
+      // session began (features/drag-bench.md, "Responsiveness"). A drag of the selected card from the list writes none.
+      model.setFocus(.list)
+      let redrawn = Flag()
+      withObservationTracking { _ = model.state } onChange: { redrawn.raised = true }
+      _ = model.dragItems(text.id)
+      check(!redrawn.raised, "a drag of the selected card leaves the state every card reads alone")
     }
     model.state.selection = Selection()
 

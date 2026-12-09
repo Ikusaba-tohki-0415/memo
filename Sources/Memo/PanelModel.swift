@@ -10,6 +10,10 @@ final class PanelModel {
       moveOn()
     }
   }
+  /// Where notes dragged over the panel would go, which an insertion line shows. Kept out of `state`, which every card
+  /// reads: a card drag sets this as it begins and on each card it crosses, and a write to `state` redrew every card
+  /// while the drag image waited (features/drag-bench.md, "Responsiveness").
+  private(set) var dropTarget: Placement?
   let store: BoardStore
   let prefs: Preferences
   let capturer: Capturer
@@ -144,8 +148,13 @@ final class PanelModel {
   func beginDrag(_ id: NoteID) -> [NoteID] {
     setFocus(.list)
     if !state.selection.contains(id) { select(id) }
-    state.dropTarget = nil
+    aim(nil)
     return visible.ordered(state.selection.ids)
+  }
+
+  /// Written only when it changes: an unchanged write still redraws what reads it.
+  func aim(_ target: Placement?) {
+    if dropTarget != target { dropTarget = target }
   }
 
   func drop(_ ids: [NoteID], at placement: Placement) {

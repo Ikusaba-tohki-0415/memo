@@ -149,9 +149,9 @@ final class Demo {
     {
       model.click(moving.id, modifiers: [])
       hold(0.5)
-      model.state.dropTarget = .before(anchor.id)
+      model.aim(.before(anchor.id))
       hold(1.0)
-      model.state.dropTarget = nil
+      model.aim(nil)
       model.store.update { $0.move([moving.id], to: .before(anchor.id)) }
       hold(1.6)
     }

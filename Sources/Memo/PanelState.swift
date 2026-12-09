@@ -26,7 +26,6 @@ struct PanelState {
   var draft = ""
   var expanded: Set<NoteID> = []
   var target: SectionID?
-  var dropTarget: Placement?
   /// Attachments added in the composer that its note does not hold yet.
   var pending: [Attachment] = []
   /// What a file being dragged over the panel would attach to.

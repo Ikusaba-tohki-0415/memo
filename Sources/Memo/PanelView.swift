@@ -222,11 +222,9 @@ struct NoteRow: View {
       .padding(.bottom, Self.gap)
       .contentShape(Rectangle())
       .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
-      .overlay(alignment: .top) {
-        if model.state.dropTarget == .before(note.id) { InsertionLine().offset(y: -Self.gap / 2 - 1) }
-      }
+      .overlay(alignment: .top) { InsertionMark(model: model, placement: .before(note.id)).offset(y: -Self.gap / 2 - 1) }
       .overlay(alignment: .bottom) {
-        if isLast, model.state.dropTarget == .end(of: section) { InsertionLine().offset(y: -Self.gap / 2 + 1) }
+        if isLast { InsertionMark(model: model, placement: .end(of: section)).offset(y: -Self.gap / 2 + 1) }
       }
       .onDrop(
         of: UTType.notesOrAttachable,
@@ -242,7 +240,7 @@ struct SectionHeader: View {
 
   var body: some View {
     let isTarget = model.targetSection.id == section.id
-    let isDropTarget = model.state.dropTarget == .end(of: section.id)
+    let isDropTarget = model.dropTarget == .end(of: section.id)
     HStack(spacing: 8) {
       if model.state.renamingSection == section.id {
         DraftField(model: model, prompt: "Section name")
