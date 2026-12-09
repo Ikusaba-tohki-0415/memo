@@ -168,6 +168,13 @@ if [[ -z "$only" || "$only" == dragout ]]; then
   launch
   E2E_CHROME_PID="$chrome_pid" E2E_CDP_PORT=$cdp_port E2E_ROOT="$root" "$helper" run-dragout "$notes" "$memo" || status=$?
   stop
+  # The drags' copies, and the sweep of old ones, stay in the run's folder, never the owner's temporary folder.
+  if compgen -G "${MEMO_DRAG_DIR:-/nonexistent}/MEMO-drag-*" > /dev/null; then
+    echo "ok: the drag-out's copies are in the run's MEMO_DRAG_DIR"
+  else
+    echo "FAIL: the drag-out left no copy in the run's MEMO_DRAG_DIR (${MEMO_DRAG_DIR:-unset})"
+    status=1
+  fi
   pkill -f -- "--user-data-dir=$work/chrome" 2> /dev/null || true
   echo "--- attachments folder after the run"
   ls -la "$work/dragout/attachments" 2> /dev/null || echo "(none)"
