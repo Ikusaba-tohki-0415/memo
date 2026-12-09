@@ -10,11 +10,13 @@ Holding Command and pressing both Shift keys opens a drawing window titled "Draw
 - `draw-save` writes `attachments/Drawing-<date>-<time>.png` and adds a card `![](attachments/Drawing-….png)`.
 - `draw-copy-save` saves and also puts the PNG on the clipboard.
 - `draw-cancel` closes the window without a card when nothing was saved.
+- `draw-edit-picture` opens a picture in a note in the same window, titled "Edit <name>", with the picture under the canvas and the area outside it shaded. Save writes `attachments/<name>-edited.png` at the picture's pixel size and swaps the note's reference to it as one undo step. The original file is never changed.
 
 ## How to get to it (user POV)
 
 - Hold Command and press left and right Shift together, in any app.
 - Use the shortcut for a new drawing from inside the panel.
+- Right-click a picture tile in a note and choose Edit.
 
 ## Driving it with memo-drive
 
@@ -27,6 +29,7 @@ Preconditions:
 - **Save.** Press Save. Run `$V drive press save`. The window closes, `ls <run>/data/attachments` shows a new `Drawing-*.png`, and `<run>/data/notes.md` ends with a card that references it.
 - **See the card.** Run `$V drive show-panel` and `$V drive cards`. The new picture-only card is listed with one tile.
 - **Copy and Save.** Open the window again, draw, and run `$V drive press copy-and-save`. `$V drive clipboard` reports PNG types instead of text.
+- **Edit a picture.** Right-click a picture tile in a card and choose Edit. Run `$V drive right-click tile 1` and `$V drive press-menu Edit`. `$V drive state` shows the drawing window, and `$V drive tree drawing` names it `Edit <name>`. Run `$V drive draw` and `$V drive press save`. The card's reference becomes `![](attachments/<name>-edited.png)`, the original file's `shasum -a 256` is unchanged, and `$V drive key z cmd` in the panel brings the old reference back.
 - **Proof.** After `$V stop`, `<evidence>/final/attachments/` holds the Drawing PNGs. Open one to see the stroke.
 
 ## Gotchas

@@ -72,7 +72,7 @@ struct NoteCard: View {
   /// A note's pictures and files sit above its text, as thumbnails.
   private func content(_ blocks: [MarkdownBlock], attachments: [Attachment]) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !attachments.isEmpty { AttachmentStrip(model: model, attachments: attachments, isOnlyContent: blocks.isEmpty) }
+      if !attachments.isEmpty { AttachmentStrip(model: model, attachments: attachments, note: note.id, isOnlyContent: blocks.isEmpty) }
       if !blocks.isEmpty { text(blocks) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

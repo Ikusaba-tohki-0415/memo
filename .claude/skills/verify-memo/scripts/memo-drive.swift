@@ -206,9 +206,14 @@ func wait(_ seconds: Double, until condition: () -> Bool) -> Bool {
 
 func windows() -> [AXUIElement] { attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 /// The drawing window and the Ask panel float at the panel's level too, so they are told apart by title.
-func drawingWindow() -> AXUIElement? { windows().first { attr($0, kAXTitleAttribute) as? String == "Drawing" } }
+/// The drawing window, titled "Drawing" for a sketch and "Edit <name>" for a picture drawn on. Builds before the
+/// picture editor gave it an identifier are found by their title.
+func drawingWindow() -> AXUIElement? { windows().first(where: isDrawingWindow) }
+func isDrawingWindow(_ window: AXUIElement) -> Bool {
+  identifier(window) == "drawing-window" || attr(window, kAXTitleAttribute) as? String == "Drawing"
+}
 func isSideWindow(_ window: AXUIElement) -> Bool {
-  ["Drawing", "Ask"].contains(attr(window, kAXTitleAttribute) as? String ?? "") || identifier(window) == "ask-panel"
+  isDrawingWindow(window) || attr(window, kAXTitleAttribute) as? String == "Ask" || identifier(window) == "ask-panel"
 }
 
 /// The panel: MEMO's on-screen window at the floating level that is not the drawing or Ask window. The "Copied" HUD
