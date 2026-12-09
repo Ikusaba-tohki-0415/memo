@@ -14,7 +14,8 @@ let usage = """
     seed DIR                         write the seed notes.md and attachments/ into DIR (used by verify.sh launch)
     ready [SECONDS]                  wait until MEMO answers accessibility
     show-panel | hide-panel          press both Shifts unless the panel is already in that state
-    shifts | cmd-shifts | shift-double   the raw chords: both Shifts, Command with both Shifts, a Shift double tap
+    shifts | cmd-shifts | shift-double | cmd-double   the raw chords: both Shifts, Command with both Shifts (drawing),
+                                     a Shift double tap (capture), a Command double tap (Ask)
     cards | tiles | menu             list cards, attachment tiles, or the items of the open context menu
     tree [NAME]                      accessibility dump of MEMO's windows; NAME also saves it as evidence
     state [NAME]                     panel, focus, selection, menu, clipboard, notes file; NAME also saves it
@@ -24,6 +25,7 @@ let usage = """
     key NAME [cmd] [shift] [opt] [ctrl]   NAME: return escape delete tab space up down left right, or one character
     type TEXT | paste [TEXT]         type into MEMO's focused field, or paste (TEXT replaces the clipboard first)
     drag card N X,Y                  press on card N and drag to the screen point X,Y
+    scroll up|down [LINES]           scroll the notes list (default 20 lines, about 200 pt) to bring a card into view
     draw                             draw one stroke across the open drawing canvas
     screenshot NAME [--full]         MEMO's windows (or the whole screen) into the evidence shots/ folder
     clipboard [save FILE | restore FILE]   print the clipboard, or keep and put back every item and type; restore
@@ -212,9 +214,11 @@ func drawingWindow() -> AXUIElement? { windows().first(where: isDrawingWindow) }
 func isDrawingWindow(_ window: AXUIElement) -> Bool {
   identifier(window) == "drawing-window" || attr(window, kAXTitleAttribute) as? String == "Drawing"
 }
-func isSideWindow(_ window: AXUIElement) -> Bool {
-  isDrawingWindow(window) || attr(window, kAXTitleAttribute) as? String == "Ask" || identifier(window) == "ask-panel"
+func isAskWindow(_ window: AXUIElement) -> Bool {
+  identifier(window) == "ask-panel" || attr(window, kAXTitleAttribute) as? String == "Ask"
 }
+func askWindow() -> AXUIElement? { windows().first(where: isAskWindow) }
+func isSideWindow(_ window: AXUIElement) -> Bool { isDrawingWindow(window) || isAskWindow(window) }
 
 /// The panel: MEMO's on-screen window at the floating level that is not the drawing or Ask window. The "Copied" HUD
 /// floats too, so the panel is the one that holds the notes list.
@@ -284,8 +288,14 @@ func fields() -> [AXUIElement] {
 }
 
 func focus() -> String {
-  guard let window = panelWindow(), let focusedValue = attr(app, kAXFocusedUIElementAttribute) else { return "none" }
+  guard let focusedValue = attr(app, kAXFocusedUIElementAttribute) else { return "none" }
   let focused = focusedValue as! AXUIElement
+  if let ask = askWindow(), let owner = attr(focused, kAXWindowAttribute), CFEqual(owner, ask) {
+    // The Ask panel's one text field is its composer; it reports its identifier only once it holds text.
+    let isField = ["AXTextField", "AXTextArea"].contains(role(focused))
+    return isField ? "ask composer \((attr(focused, kAXValueAttribute) as? String ?? "").debugDescription)" : "ask \(role(focused))"
+  }
+  guard let window = panelWindow() else { return "none" }
   if CFEqual(focused, window) { return "list" }
   let all = fields()
   guard let index = all.firstIndex(where: { CFEqual($0, focused) }) else { return "\(role(focused)) \(label(focused).debugDescription)" }
@@ -467,6 +477,14 @@ func commandBothShifts() {
     $0 != 0 && $0 != command
   }
 }
+/// Left Command down and up twice, the way a keyboard sends it (0x8 is the left Command device bit).
+func commandDoubleTap() {
+  let command = CGEventFlags.maskCommand.rawValue | 0x8
+  for _ in 0..<2 {
+    modifierChord([(55, command), (55, 0)]) { $0 != 0 }
+    pause(0.08)
+  }
+}
 func shiftDoubleTap() {
   for _ in 0..<2 {
     modifierChord([(56, shiftMask | 0x2), (56, 0)]) { $0 != 0 }
@@ -483,14 +501,22 @@ func index(_ text: String, of count: Int, _ what: String) -> Int {
   return number - 1
 }
 
+/// Where a card is pressed: near its right edge at half height, inside the rounded background that takes the click,
+/// clear of the done circle and of the list's scroll bar over the card's last 6 pt. A card's accessibility frame also
+/// holds the gap below it, which takes no click, so a point near its bottom edge selects nothing (2026-12-09).
+func cardPoint(_ box: CGRect) -> CGPoint { CGPoint(x: box.maxX - 16, y: box.midY) }
+
 func requirePanel() {
   guard panelShown() else { die("the panel is not on screen; run `drive show-panel` first") }
 }
 
-/// A point inside the visible list, so a card scrolled out of view is refused instead of clicked through.
+/// The part of a card or tile that shows in the list, so a point in it is not under the search field or the composer
+/// when the list has scrolled it partly out of view. A card or tile scrolled out of view is refused, not clicked through.
 func visible(_ rect: CGRect, _ what: String) -> CGRect {
-  if let list = listArea().flatMap(frame), !list.intersects(rect) { die("\(what) is scrolled out of the list's view") }
-  return rect
+  guard let list = listArea().flatMap(frame) else { return rect }
+  let shown = list.intersection(rect)
+  if shown.isNull || shown.height < 12 { die("\(what) is scrolled out of the list's view") }
+  return shown
 }
 
 func target(_ words: ArraySlice<String>) -> (point: CGPoint, name: String) {
@@ -501,8 +527,7 @@ func target(_ words: ArraySlice<String>) -> (point: CGPoint, name: String) {
     let all = cards()
     let card = all[index(parts[1], of: all.count, "card")]
     let box = visible(card.frame, "card \(parts[1])")
-    // The card's bottom-left padding: inside the card, clear of its done circle, text links and tiles.
-    return (CGPoint(x: box.minX + 6, y: box.maxY - 4), "card \(parts[1])")
+    return (cardPoint(box), "card \(parts[1])")
   case "tile" where parts.count == 2:
     requirePanel()
     let all = tiles()
@@ -560,6 +585,7 @@ func stateReport() -> String {
     "front app: \(frontApp())",
     "panel: \(panelFrame().map { "shown @" + short($0) } ?? "hidden")",
     "drawing window: \(drawingWindow().flatMap(frame).map { "shown @" + short($0) } ?? "none")",
+    "ask window: \(askWindow().flatMap(frame).map { "shown @" + short($0) } ?? "none")",
     "focus: \(focus())",
     "selected: \(selected.isEmpty ? "none" : selected.joined(separator: ", "))",
     "cards: \(cards().count), tiles: \(tiles().count)",
@@ -629,6 +655,10 @@ case ("cmd-shifts", 0):
   commandBothShifts()
   _ = wait(3) { drawingWindow() != nil }
   print("pressed Command with both Shifts; drawing window: \(drawingWindow().flatMap(frame).map(short) ?? "none")")
+case ("cmd-double", 0):
+  commandDoubleTap()
+  _ = wait(3) { askWindow() != nil }
+  print("double-tapped Command; ask window: \(askWindow().flatMap(frame).map(short) ?? "none"); front app: \(frontApp())")
 case ("shift-double", 0):
   shiftDoubleTap()
   pause(1)
@@ -696,7 +726,7 @@ case ("drag", 3) where rest.first == "card":
   requirePanel()
   let all = cards()
   let card = all[index(Array(rest)[1], of: all.count, "card")]
-  let start = CGPoint(x: card.frame.minX + 6, y: card.frame.maxY - 4)
+  let start = cardPoint(visible(card.frame, "card \(Array(rest)[1])"))
   let (end, _) = target(rest.dropFirst(2))
   guard owner(at: start) == memoPID else { die("refused the drag: MEMO does not own the card's point") }
   requireSafeInput()
@@ -718,6 +748,22 @@ case ("drag", 3) where rest.first == "card":
   mouse(.leftMouseUp, end)
   pause(1)
   print("dragged card \(Array(rest)[1]) to \(Int(end.x)),\(Int(end.y))")
+case ("scroll", 1...2) where ["up", "down"].contains(rest.first!):
+  guard let list = listArea().flatMap(frame) else { die("the panel is not on screen; run `drive show-panel` first") }
+  let center = CGPoint(x: list.midX, y: list.midY)
+  guard owner(at: center) == memoPID else { die("refused the scroll: MEMO does not own the list's middle") }
+  requireSafeInput()
+  mouse(.mouseMoved, center)
+  pause(0.2)
+  let lines = Int32(rest.dropFirst().first.flatMap(Int.init) ?? 20)
+  for _ in 0..<lines {
+    CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: rest.first == "up" ? 1 : -1, wheel2: 0, wheel3: 0)?
+      .post(tap: .cghidEventTap)
+    pause(0.03)
+  }
+  pause(0.5)
+  print("scrolled the list \(rest.first!) \(lines) lines")
+  print(cardsReport())
 case ("draw", 0):
   guard let canvas = drawingWindow().flatMap({ find($0) { identifier($0) == "drawing-canvas" } }).flatMap(frame) else {
     die("no drawing canvas; run `drive cmd-shifts` first")

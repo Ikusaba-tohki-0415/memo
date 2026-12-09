@@ -1,6 +1,6 @@
 ---
 name: verify-memo
-description: Drive the real MEMO app (the macOS floating notes panel in this repo) the way a person does, with Shift chords, clicks, context menus, keys, and paste, and capture screenshots, accessibility state, and notes-file side effects as proof. Use it to confirm that a change to the panel, cards, attachment tiles, capture, drawing, or drag works on screen, or to reproduce a UI bug. It covers macOS only and needs a signed build/MEMO.app with its own Accessibility grant.
+description: Drive the real MEMO app (the macOS floating notes panel in this repo) the way a person does, with Shift and Command chords, clicks, context menus, keys, and paste, and capture screenshots, accessibility state, and notes-file side effects as proof. Use it to confirm that a change to the panel, cards, attachment tiles, capture, drawing, drag, or the Ask panel works on screen, or to reproduce a UI bug. It covers macOS only and needs a signed build/MEMO.app with its own Accessibility grant.
 ---
 
 # Verify MEMO on screen
@@ -29,6 +29,8 @@ In order, `launch` does the following.
 5. It starts the app through LaunchServices (`memo_launch`), so the app runs on its own Accessibility grant and not the terminal's.
 6. It waits for the key tap line (`memo_require_own_trust`) and for MEMO to answer accessibility.
 
+`launch` passes its environment on to MEMO through `memo_launch`, so `MEMO_GEMINI_URL` and `MEMO_GEMINI_KEY` set in front of `$V launch` point Ask at a fake Gemini ([features/ask.md](features/ask.md)). Without them, MEMO gets a blank key and never reads the owner's.
+
 Ready means the last lines read `READY: MEMO <pid> from <app>`, `notes: …`, and `evidence: …`, with exit 0. Any failure undoes everything: it stops the run's MEMO, puts settings and the clipboard back, and reopens the owner's MEMO.
 
 ## Doctor
@@ -46,12 +48,13 @@ Doctor is read only and exits 1 if any line is `FAIL`. With a run active, it che
 | Command | What it does |
 | --- | --- |
 | `drive show-panel` / `drive hide-panel` | Press both Shifts unless the panel is already in that state, then print its frame |
-| `drive shifts` / `drive cmd-shifts` / `drive shift-double` | Send the raw chords: both Shifts, Command with both Shifts (drawing), and a Shift double tap (capture) |
+| `drive shifts` / `drive cmd-shifts` / `drive shift-double` / `drive cmd-double` | Send the raw chords: both Shifts, Command with both Shifts (drawing), a Shift double tap (capture), and a Command double tap (Ask) |
 | `drive cards` | List each card: `[selected]`, `[done]`, tile count, frame, and spoken label |
 | `drive tiles` | List each attachment tile (`#attachment`): its card, or the composer, plus frame and label |
 | `drive tree [NAME]` | Dump MEMO's windows and any open menu (role, `#identifier`, label, `[selected]`, `[focused]`, and frame) |
-| `drive state [NAME]` | Print the front app, panel, drawing window, focus (`list`, `search`, `composer "…"`, or `note editor "…"`), selected cards, open menu, clipboard, and notes file lines and hash |
-| `drive click\|right-click\|double-click TARGET` | Use the real pointer on `card N`, `tile N`, `composer`, or `X,Y`. A point MEMO does not own is refused |
+| `drive state [NAME]` | Print the front app, panel, drawing window, Ask window, focus (`list`, `search`, `composer "…"`, `note editor "…"`, or `ask composer "…"`), selected cards, open menu, clipboard, and notes file lines and hash |
+| `drive click\|right-click\|double-click TARGET` | Use the real pointer on `card N` (near its right edge at half height), `tile N` (its middle), `composer`, or `X,Y`. Only the part of a card or tile that shows in the list is used. A point MEMO does not own is refused |
+| `drive scroll up\|down [LINES]` | Scroll the notes list, 20 lines (about 200 pt) by default, and print the cards |
 | `drive menu` | List the open context menu's items. A disabled item shows in parentheses |
 | `drive press-menu TITLE` / `drive close-menu` | Press an open menu item by title (`press-menu Copy Full Path`), or dismiss the menu |
 | `drive press ID` | Press any element by accessibility identifier, such as `save` or `copy-and-save` in the drawing window |
@@ -62,7 +65,7 @@ Doctor is read only and exits 1 if any line is `FAIL`. With a run active, it che
 | `drive screenshot NAME [--full]` | Save the bounding box of MEMO's windows, or the whole screen, to `<evidence>/shots/NN-NAME.png` |
 | `drive clipboard` | Print the clipboard's text, or its types when it holds no text |
 
-Stable handles: done circles `#circle` and `#checkmark.circle.fill`, which the driver uses to find cards; tiles `#attachment`; the composer's `#attach-files` button; drawing `#drawing-canvas`, `#save`, `#copy-and-save`, `#tool-<name>`, and `#color-<name>`. Menu items are matched by title. Prefer these over coordinates. When you need a point (a card's text, a done circle), read it from `drive tree` in the same state.
+Stable handles: done circles `#circle` and `#checkmark.circle.fill`, which the driver uses to find cards; tiles `#attachment`; the composer's `#attach-files` button; drawing `#drawing-window`, `#drawing-canvas`, `#save`, `#copy-and-save`, `#tool-<name>`, `#undo`, `#redo`, and `#color-dot`, which opens the popover that holds `#color-<name>`; Ask `#ask-panel`, `#ask-composer`, `#ask-quote`, `#ask-new`, `#ask-close`, `#ask-retry`, and `#ask-open-settings`. `drive press circle` presses the first card's done circle. Menu items are matched by title. Prefer these over coordinates. When you need a point (a card's text, a done circle), read it from `drive tree` in the same state.
 
 Feature recipes live in [features/README.md](features/README.md). Start there, then open the feature's file.
 
@@ -104,7 +107,9 @@ It never deletes the evidence. If anything was not put back, it keeps `run/` and
 - The run shares the Mac's keyboard and pointer with whoever is using it. A key held or typed during a chord cancels it: on 2026-12-07 one proving run's both-Shifts chord never reached MEMO's tap while the Mac was in use. `show-panel` retries once. Each chord MEMO takes shows as `gesture bothShifts` in `log show --predicate 'subsystem == "io.github.ikusaba-tohki-0415.memo"'`. Ask for hands off the keyboard while a run drives it, and stop the journey at the first `FAIL`.
 - One MEMO at a time. Every MEMO's key tap hears the synthetic Shift chords, so `launch` quits the owner's copy and refuses to start beside another test run.
 - The run uses the owner's settings (capture modifier, panel shortcut, and `showDone`) and restores them afterwards. A setting that changes a recipe is reported, not edited.
+- The notes list builds its rows lazily. A card scrolled far out of view is missing from `drive cards`, `drive tiles`, and `drive tree`, and a click on a card scrolled out of view is refused. Run `drive scroll up` or `drive scroll down` first.
+- Escape with the list focused hides the panel, and later steps then fail with `the panel is not on screen`. Leave a note editor with Escape only after `drive state` shows `note editor`.
 - `drive type` goes through the active input method. With a Japanese input source on, it may compose instead of typing, so use `drive paste TEXT` for text.
-- Proven on 2026-12-07 on the owner's Mac (macOS 26, signed build, own grant) by the attachment-tiles recipe. The other feature files were written from source and the e2e suites, and have not been driven through this skill yet.
+- Proven on 2026-12-09 on the owner's Mac (macOS 26, signed build, own grant): every feature file was driven through this skill. The menu bar icon, the panel shortcut, Open, Show in Finder, Copy and Save, multi-card drags, and drops into Finder or into the panel were not driven. Each feature file says which of its steps were.
 
 To keep the feature map honest as the app changes, use `/pstack:maintain-verification-skill`.
