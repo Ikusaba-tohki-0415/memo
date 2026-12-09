@@ -115,7 +115,7 @@ def content_problem(case, drop):
     return None
 
 
-def timeline(trial, following, marks, case):
+def timeline(trial, following, marks, case, screen_height):
     """The trial's steps in ms from its button down, and its class."""
     row = {k: trial[k] for k in ("trial", "index", "source", "case", "profile")}
     row["panelKey"] = (trial.get("atPress") or {}).get("panelKey")
@@ -154,6 +154,7 @@ def timeline(trial, following, marks, case):
             row[name] = ms(event["start"])
             if name == "sessionEnded":
                 row["operation"] = int(fields(event["message"]).get("operation", -1))
+    follow(row, trial, mine, screen_height)
 
     page = trial.get("page") or {}
     drags = page.get("drags") or []
@@ -182,6 +183,110 @@ def timeline(trial, following, marks, case):
     row["class"], row["detail"] = classify(row, drops, case)
     row["logGap"] = row["zoneEnter"] is not None and row.get("sessionBegan") is None
     return row
+
+
+# A display frame at 60 Hz. AppKit's drag loop moves the drag image once per frame, to the newest pointer position.
+FRAME_MS = 1000 / 60
+# A wait between two moves of the drag image longer than one and a half frames: at least one frame went by without
+# a move. A callback that comes a few ms late (22 ms after the last) still makes its frame.
+GAP_MS = 25
+
+
+def follow(row, trial, mine, screen_height):
+    """R1 and R2 (features/drag-bench.md, "Responsiveness"): when the drag loop first moved the drag image, and how long
+    each pointer event posted during the session waited until a move showed it or a later one."""
+    began = trial["down"] + row["sessionBegan"] * 1e6 if row.get("sessionBegan") is not None else None
+    if began is None:
+        return
+    # The moves of this session, each with the posted event it showed: the newest posted event at its point.
+    posted = [(i, e[1], e[2], e[3]) for i, e in enumerate(trial["events"]) if e[0] == 6]
+    moves = []
+    for m in mine:
+        if m["name"] != "moved" or m["start"] < began or m["start"] > trial["up"]:
+            continue
+        f = fields(m["message"])
+        x, y = float(f["x"]), screen_height - float(f["y"])
+        candidates = [(math.hypot(px - x, py - y), i) for i, px, py, t in posted if t <= m["start"]]
+        if not candidates:
+            continue
+        nearest = min(d for d, _ in candidates)
+        if nearest > 1.5:
+            continue
+        moves.append((m["start"], max(i for d, i in candidates if d <= nearest + 0.3)))
+    if not moves:
+        return
+    row["firstMoved"] = (moves[0][0] - trial["down"]) / 1e6
+    row["moves"] = len(moves)
+    lags, unshown = [], 0
+    for i, px, py, t in posted:
+        if t < began:
+            continue
+        shown = next((at for at, index in moves if index >= i and at >= t), None)
+        if shown is None:
+            unshown += 1
+        else:
+            lags.append(round((shown - t) / 1e6, 2))
+    row["lags"] = lags
+    row["unshown"] = unshown
+    times = [p[3] for p in posted]
+    gaps = []
+    for (a, _), (b, _) in zip(moves, moves[1:]):
+        waited = any(a < t < b - FRAME_MS * 1e6 for t in times)
+        if (b - a) / 1e6 > GAP_MS and waited:
+            gaps.append(round((b - a) / 1e6, 1))
+    row["gaps"] = gaps
+    row["droppedFrames"] = sum(round(g / FRAME_MS) - 1 for g in gaps)
+
+
+def frames_check(rows, trials, frames):
+    """What the screen showed of each drag image (`--frames`) beside what the signposts say: R1 against the first frame
+    that shows the drag image, and each frame's lag behind the pointer against R2."""
+    by_trial = defaultdict(list)
+    for f in frames:
+        by_trial[f["trial"]].append(f)
+    out = []
+    for row, trial in zip(rows, trials):
+        if row["class"] == "invalid" or not by_trial.get(row["trial"]) or row.get("firstMoved") is None:
+            continue
+        down = trial["down"]
+        shown = sorted((f for f in by_trial[row["trial"]] if f["n"] > 0 and f["t"] >= down), key=lambda f: f["t"])
+        if not shown:
+            continue
+        sx, sy = trial["start"]
+        tx, ty = trial["target"]
+        dx, dy = tx - sx, ty - sy
+        length2 = dx * dx + dy * dy
+        centre = lambda f: ((f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2)
+        cx0, cy0 = centre(shown[0])
+        # Where along the path the pointer is: 0 at the press, 1 over the target.
+        along = lambda x, y: ((x - sx) * dx + (y - sy) * dy) / length2
+        events = [(along(e[1], e[2]), e[3]) for e in trial["events"] if e[0] == 6]
+        def reached(s):
+            for (s0, t0), (s1, t1) in zip(events, events[1:]):
+                if s0 <= s <= s1 and s1 > s0:
+                    return t0 + (t1 - t0) * (s - s0) / (s1 - s0)
+            return None
+        lags = []
+        for f in shown:
+            x, y = centre(f)
+            s = along(x - cx0 + sx, y - cy0 + sy)
+            if 0.05 <= s <= 0.95:
+                at = reached(s)
+                if at is not None:
+                    lags.append((f["t"] - at) / 1e6)
+        # A frame where the drag image stood still while the pointer moved on by more than 6 points (a frame is 2 points).
+        still = 0
+        for a, b in zip(shown, shown[1:]):
+            moved_pointer = [e for e in trial["events"] if e[0] == 6 and a["t"] - 40e6 <= e[3] <= b["t"] - 40e6]
+            if len(moved_pointer) >= 2 and math.hypot(moved_pointer[-1][1] - moved_pointer[0][1], moved_pointer[-1][2] - moved_pointer[0][2]) > 6 \
+                    and centre(a) == centre(b):
+                still += 1
+        out.append({"trial": row["trial"], "source": row["source"], "case": row["case"], "profile": row["profile"],
+                    "R1": row["firstMoved"], "R1screen": (shown[0]["t"] - down) / 1e6,
+                    "R2p50": quantile(row.get("lags") or [], 0.5), "R2max": max(row.get("lags") or [0]),
+                    "screenLagP50": quantile(lags, 0.5), "screenLagMax": max(lags, default=None),
+                    "gaps": len(row.get("gaps") or []), "stillFrames": still, "frames": len(shown)})
+    return out
 
 
 def classify(row, drops, case):
@@ -260,7 +365,7 @@ def analyze(folder):
     rows = []
     for index, trial in enumerate(trials):
         following = next((t for t in trials[index + 1:] if t.get("clock")), None)
-        rows.append(timeline(trial, following, timed[trial["source"]], cases[trial["case"]]))
+        rows.append(timeline(trial, following, timed[trial["source"]], cases[trial["case"]], run["screen"][0][1]))
     with open(f"{folder}/timeline.jsonl", "w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
@@ -294,6 +399,44 @@ def analyze(folder):
     for key in keys:
         valid = [r for r in groups[key] if r["class"] != "invalid"]
         print(f"| {key[0]} | {key[1]} | {key[2]} | " + " | ".join(cell(f(valid)) for _, f in PATH) + " |")
+
+    print(f"\n## Responsiveness, ms (features/drag-bench.md, \"Responsiveness\")\n")
+    print("| source | case | profile | R1 press→image moves p50 / p95 | R2 event→shown p50 / p95 / max | events | "
+          "gaps > 16 ms (drags with one) | frames dropped | unshown |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for key in keys:
+        valid = [r for r in groups[key] if r["class"] != "invalid"]
+        lags = [lag for r in valid for lag in r.get("lags") or []]
+        gaps = [len(r.get("gaps") or []) for r in valid if r.get("lags") is not None]
+        r2 = f"{quantile(lags, 0.5):.1f} / {quantile(lags, 0.95):.1f} / {max(lags):.0f}" if lags else "–"
+        print(f"| {key[0]} | {key[1]} | {key[2]} | {cell([r.get('firstMoved') for r in valid])} | {r2} | {len(lags)} | "
+              f"{sum(gaps)} ({sum(g > 0 for g in gaps)}/{len(gaps)}) | {sum(r.get('droppedFrames', 0) for r in valid)} | "
+              f"{sum(r.get('unshown', 0) for r in valid)} |")
+
+    try:
+        frames = load(f"{folder}/frames.jsonl")
+    except OSError:
+        frames = []
+    if frames:
+        checks = frames_check(rows, trials, frames)
+        with open(f"{folder}/frames-check.jsonl", "w") as f:
+            for c in checks:
+                f.write(json.dumps(c) + "\n")
+        print(f"\n## The screen against the signposts (--frames), ms\n")
+        print("| source | case | profile | trials | R1 p50 | first frame with the image p50 | R1 to that frame p50 (min–max) | "
+              "R2 p50 | the image's lag behind the pointer on screen p50 | gaps | frames the image stood still |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        by = defaultdict(list)
+        for c in checks:
+            by[(c["source"], c["case"], c["profile"])].append(c)
+        for key in [k for k in keys if k in by]:
+            cs = by[key]
+            d = [c["R1screen"] - c["R1"] for c in cs]
+            q = lambda name: quantile([c[name] for c in cs if c[name] is not None], 0.5)
+            fmt = lambda v: "–" if v is None else f"{v:.1f}"
+            print(f"| {key[0]} | {key[1]} | {key[2]} | {len(cs)} | {fmt(q('R1'))} | {fmt(q('R1screen'))} | "
+                  f"{fmt(quantile(d, 0.5))} ({min(d):.1f}–{max(d):.1f}) | {fmt(q('R2p50'))} | {fmt(q('screenLagP50'))} | "
+                  f"{sum(c['gaps'] for c in cs)} | {sum(c['stillFrames'] for c in cs)} |")
 
     print(f"\n## Source steps, ms (p50 / p95); the sweep runs on a queue of its own, the rest on the main thread\n")
     print("| source | case | profile | " + " | ".join(STEPS) + " |")

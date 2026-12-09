@@ -90,6 +90,13 @@ enum NoteDrag {
       Diagnostics.drag.emitEvent("sessionBegan")
     }
 
+    /// Each pointer move the drag loop handles, where the drag image goes: the drag bench times how far it trails the
+    /// pointer.
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+      Diagnostics.drag.emitEvent(
+        "moved", "x=\(screenPoint.x, format: .fixed(precision: 1), privacy: .public) y=\(screenPoint.y, format: .fixed(precision: 1), privacy: .public)")
+    }
+
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
       Diagnostics.drag.emitEvent("sessionEnded", "operation=\(operation.rawValue, privacy: .public)")
       dragging = false

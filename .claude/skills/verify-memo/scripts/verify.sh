@@ -12,6 +12,8 @@
 #   verify.sh evidence          print the evidence folder of the current (or last) run
 #   verify.sh launch --drag-fixtures [APP]
 #                               launch on the drag bench's notes (drag-fixtures.swift) instead of the four-card seed
+#   verify.sh launch --drag-board [APP]
+#                               the same with a board the size of a real one: 80 notes, 50 of them screenshots
 #   verify.sh drag-bench [OPTION ...]
 #                               timed card drags onto a page in a throwaway Chrome, from MEMO and from a control
 #                               source, with MEMO's signposts and a table (features/drag-bench.md)
@@ -48,15 +50,17 @@ build_driver() {
   fi
 }
 
-# The drag bench's notes, made once by drag-fixtures.swift with MemoCore's own parser, and again when either changes.
+# The drag bench's notes, made once by drag-fixtures.swift with MemoCore's own parser, and again when either changes:
+# drag-fixtures/ (five notes) and drag-board/ (80 notes, --board).
 build_drag_fixtures() {
-  local src="$skill/scripts/drag-fixtures.swift" bin="$base/make-drag-fixtures" out="$base/drag-fixtures"
+  local src="$skill/scripts/drag-fixtures.swift" bin="$base/make-drag-fixtures" name="$1"
+  local out="$base/$name"
   mkdir -p "$base"
   if [[ ! -x "$bin" || "$src" -nt "$bin" || -n "$(find "$root/Sources/MemoCore" -name '*.swift' -newer "$bin" | head -1)" ]]; then
     swiftc -O -parse-as-library "$root"/Sources/MemoCore/*.swift "$src" -o "$bin" || { fail "drag-fixtures.swift did not build"; return 1; }
-    rm -rf "$out"
+    rm -rf "$base/drag-fixtures" "$base/drag-board"
   fi
-  [[ -f "$out/cases.json" ]] || "$bin" "$out" > "$base/drag-fixtures.log" || { fail "drag-fixtures did not finish; see $base/drag-fixtures.log"; return 1; }
+  [[ -f "$out/cases.json" ]] || "$bin" ${2:+"$2"} "$out" > "$base/$name.log" || { fail "drag-fixtures did not finish; see $base/$name.log"; return 1; }
 }
 
 # The run's state, one KEY=value per line in run/state.env.
@@ -119,9 +123,13 @@ stop_cmd() {
 }
 
 launch_cmd() {
-  local fixtures=""
+  local fixtures="" board=""
   if [[ "${1:-}" == --drag-fixtures ]]; then
-    fixtures=1
+    fixtures=drag-fixtures
+    shift
+  elif [[ "${1:-}" == --drag-board ]]; then
+    fixtures=drag-board
+    board=--board
     shift
   fi
   local app="${1:-$root/build/MEMO.app}"
@@ -141,7 +149,7 @@ launch_cmd() {
   fi
   [[ -x "$exe" ]] || { fail "no MEMO at $app"; return 1; }
   build_driver || return 1
-  if [[ -n "$fixtures" ]]; then build_drag_fixtures || return 1; fi
+  if [[ -n "$fixtures" ]]; then build_drag_fixtures "$fixtures" "$board" || return 1; fi
 
   # Every MEMO now running: one started with MEMO_NOTES_PATH is another test run and is left alone; the run waits for
   # it. The owner's (no MEMO_NOTES_PATH) is quit, which saves its notes, and reopened at stop.
@@ -167,7 +175,7 @@ launch_cmd() {
   # A drag's file copies go here, not to the temporary folder the owner's MEMO sweeps too (AttachmentIntake.dragFolder).
   mkdir -p "$run/drag-tmp"
   remember MEMO_DRAG_DIR "$run/drag-tmp"
-  [[ -n "$fixtures" ]] && remember DRAG_FIXTURES "$base/drag-fixtures"
+  [[ -n "$fixtures" ]] && remember DRAG_FIXTURES "$base/$fixtures"
 
   for pid in ${owners[@]+"${owners[@]}"}; do
     ps -ww -o comm= -p "$pid" | sed 's#/Contents/MacOS/MEMO$##' >> "$run/owner-apps"
@@ -183,7 +191,7 @@ launch_cmd() {
   memo_settings_save "$run/settings.plist" || { stop_cmd > /dev/null; return 1; }
   VERIFY_RUN="$run" "$drive_bin" clipboard save "$run/clipboard.plist" > /dev/null || { stop_cmd > /dev/null; return 1; }
   if [[ -n "$fixtures" ]]; then
-    cp -c -R "$base/drag-fixtures/notes.md" "$base/drag-fixtures/attachments" "$run/data/" || { stop_cmd > /dev/null; return 1; }
+    cp -c -R "$base/$fixtures/notes.md" "$base/$fixtures/attachments" "$run/data/" || { stop_cmd > /dev/null; return 1; }
   else
     "$drive_bin" seed "$run/data" || { stop_cmd > /dev/null; return 1; }
   fi
@@ -291,7 +299,7 @@ stop_bench_chrome() {
 
 drag_bench_cmd() {
   load_state || { fail "no run is active; run verify.sh launch --drag-fixtures first"; return 1; }
-  [[ -n "${DRAG_FIXTURES:-}" && -n "${MEMO_PID:-}" ]] || { fail "this run was not launched with --drag-fixtures"; return 1; }
+  [[ -n "${DRAG_FIXTURES:-}" && -n "${MEMO_PID:-}" ]] || { fail "this run was not launched with --drag-fixtures or --drag-board"; return 1; }
   mkdir -p "$base"
   if [[ ! -x "$bench_bin" || "$bench_src" -nt "$bench_bin" ]]; then
     swiftc -O "$bench_src" -o "$bench_bin" || { fail "drag-bench.swift did not build"; return 1; }

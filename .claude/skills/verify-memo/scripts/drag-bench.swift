@@ -13,6 +13,8 @@
 // read together, to bring the page's wall-clock times onto it.
 import AppKit
 import ApplicationServices
+import CoreMedia
+import ScreenCaptureKit
 import os
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -125,6 +127,10 @@ final class ControlSource: NSView, NSDraggingSource {
 
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
   func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) { controlSignposts.emitEvent("sessionBegan") }
+  func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+    controlSignposts.emitEvent(
+      "moved", "x=\(screenPoint.x, format: .fixed(precision: 1), privacy: .public) y=\(screenPoint.y, format: .fixed(precision: 1), privacy: .public)")
+  }
   func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
     controlSignposts.emitEvent("sessionEnded", "operation=\(operation.rawValue, privacy: .public)")
     dragging = false
@@ -311,18 +317,21 @@ var scrollSign: Int32 = -1
 /// Scrolls the list until note `index`'s card is wholly in view, or as much of it as the list shows.
 func reveal(_ index: Int) -> Card? {
   guard let list = listFrame() else { return nil }
-  for _ in 0..<40 {
+  for _ in 0..<120 {
     let shown = cards()
     let below: Bool
+    // A card not made yet may be far off: on the 80-note board, 40 cards down.
+    var step: Int32 = 400
     if let found = shown.first(where: { $0.label.contains(noteMatches[index]) }) {
       if found.frame.intersection(list).height >= min(found.frame.height, list.height) - 2 { return found }
       below = found.frame.midY > list.midY
+      step = 60
     } else {
       // Not made yet: it is below if a card above it is on screen.
       below = shown.contains { card in noteMatches.prefix(index).contains { card.label.contains($0) } }
     }
     let marker = shown.first.map { ($0.label, $0.frame.minY) }
-    scroll(at: CGPoint(x: list.midX, y: list.midY), by: (below ? 60 : -60) * scrollSign)
+    scroll(at: CGPoint(x: list.midX, y: list.midY), by: (below ? step : -step) * scrollSign)
     if let marker, let moved = cards().first(where: { $0.label == marker.0 })?.frame.minY, moved != marker.1 {
       // Showing what is below moves the cards up.
       if (moved < marker.1) != below { scrollSign = -scrollSign }
@@ -358,6 +367,8 @@ struct Options {
   var restMs = 1000.0
   var settleMs = 1200.0
   var handsOff = 2.0
+  /// Record what the screen shows of each drag image (FrameRecorder), to check the signposts against.
+  var frames = false
 }
 var options = Options()
 
@@ -466,6 +477,86 @@ func replay(_ gesture: [(String, CGPoint, Double)], from start: CGPoint, to end:
   return (steps, scale, turn * 180 / .pi)
 }
 
+// MARK: Frames
+
+/// What the screen shows of the drag image, for `--frames`: the source app's windows that were not on screen when the
+/// recording began (its panel was, the drag image's window was not), captured by ScreenCaptureKit at half the display's
+/// size. Each complete frame becomes one line in OUT/frames.jsonl: the trial, when the frame reached the display (ns of
+/// mach_continuous_time), and the box in screen points from the top left, and count, of its non-black pixels.
+final class FrameRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
+  static let scale = 0.5
+  let trial: Int
+  let file: FileHandle
+  /// mach_continuous_time minus mach_absolute_time, both in ns: the display time is on the absolute clock.
+  let offset = Int64(now()) - Int64(absoluteNow())
+  private var stream: SCStream?
+
+  init(trial: Int, file: FileHandle) {
+    self.trial = trial
+    self.file = file
+  }
+
+  /// Starts recording `pid`'s new windows; false when ScreenCaptureKit refused (no Screen Recording grant).
+  func start(pid: pid_t) -> Bool {
+    var started: Bool?
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+      guard let content, let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }),
+        let app = content.applications.first(where: { $0.processID == pid })
+      else { started = false; return }
+      let existing = content.windows.filter { $0.owningApplication?.processID == pid }
+      let config = SCStreamConfiguration()
+      config.width = Int(Double(display.width) * Self.scale)
+      config.height = Int(Double(display.height) * Self.scale)
+      config.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+      config.pixelFormat = kCVPixelFormatType_32BGRA
+      config.showsCursor = false
+      config.queueDepth = 8
+      let stream = SCStream(filter: SCContentFilter(display: display, including: [app], exceptingWindows: existing), configuration: config, delegate: nil)
+      do {
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "frames"))
+      } catch { started = false; return }
+      stream.startCapture { error in
+        self.stream = stream
+        started = error == nil
+      }
+    }
+    _ = wait(5) { started != nil }
+    return started == true
+  }
+
+  func stop() {
+    var stopped = false
+    stream?.stopCapture { _ in stopped = true }
+    _ = wait(2) { stopped }
+  }
+
+  func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .screen,
+      let infos = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+      let info = infos.first, info[.status] as? Int == SCFrameStatus.complete.rawValue,
+      let display = info[.displayTime] as? UInt64, let pixels = CMSampleBufferGetImageBuffer(buffer)
+    else { return }
+    CVPixelBufferLockBaseAddress(pixels, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+    let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels), row = CVPixelBufferGetBytesPerRow(pixels)
+    let base = CVPixelBufferGetBaseAddress(pixels)!.assumingMemoryBound(to: UInt8.self)
+    var minX = width, minY = height, maxX = -1, maxY = -1, count = 0
+    for y in 0..<height {
+      let line = base + y * row
+      for x in 0..<width where line[x * 4] > 10 || line[x * 4 + 1] > 10 || line[x * 4 + 2] > 10 {
+        count += 1
+        minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+      }
+    }
+    var line: [String: Any] = ["trial": trial, "t": Int64(ns(display)) + offset, "n": count]
+    if count > 0 {
+      line["box"] = [Double(minX) / Self.scale, Double(minY) / Self.scale, Double(maxX + 1) / Self.scale, Double(maxY + 1) / Self.scale]
+    }
+    let data = try! JSONSerialization.data(withJSONObject: line, options: [.sortedKeys])
+    file.write(data + Data("\n".utf8))
+  }
+}
+
 // MARK: Trials
 
 struct Interrupted: Error {}
@@ -562,6 +653,7 @@ func waitForHandsOff() {
 }
 
 var trialsFile: FileHandle!
+var framesFile: FileHandle!
 func write(_ object: [String: Any]) {
   let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
   trialsFile.write(data + Data("\n".utf8))
@@ -705,6 +797,7 @@ func parseOptions() {
     case "--rest-ms": options.restMs = Double(value()) ?? 1000
     case "--settle-ms": options.settleMs = Double(value()) ?? 1200
     case "--hands-off": options.handsOff = Double(value()) ?? 2
+    case "--frames": options.frames = true
     case "--profiles":
       // A JSON file of synthetic profiles, then NAME,NAME to keep some of them.
       let path = value()
@@ -753,6 +846,10 @@ func runTrials() {
   }
   FileManager.default.createFile(atPath: options.out + "/trials.jsonl", contents: nil)
   trialsFile = FileHandle(forWritingAtPath: options.out + "/trials.jsonl")
+  if options.frames {
+    FileManager.default.createFile(atPath: options.out + "/frames.jsonl", contents: nil)
+    framesFile = FileHandle(forWritingAtPath: options.out + "/frames.jsonl")
+  }
   let gestures = Dictionary(uniqueKeysWithValues: options.profiles.compactMap { profile -> (String, [[(String, CGPoint, Double)]])? in
     (profile["mouselog"] as? String).map { (profile["name"] as! String, recordedGestures($0)) }
   })
@@ -760,7 +857,7 @@ func runTrials() {
     "timebase": ["numer": timebase.numer, "denom": timebase.denom], "clock": clockPair(), "zone": [zone.minX, zone.minY, zone.width, zone.height],
     "target": [target.x, target.y], "box": [boxPoint.x, boxPoint.y], "panel": panelWindow().flatMap(frame).map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
     "memoPID": memoPID, "chromePID": options.chromePID, "fixtures": options.fixtures, "front": options.front, "restMs": options.restMs, "settleMs": options.settleMs,
-    "handsOffS": options.handsOff, "personWatch": person.listening,
+    "handsOffS": options.handsOff, "personWatch": person.listening, "frames": options.frames,
     "n": options.n, "sources": options.sources, "cases": cases.map { $0["name"]! }, "profiles": options.profiles,
     "screen": NSScreen.screens.map { [$0.frame.width, $0.frame.height, $0.backingScaleFactor] },
   ]
@@ -854,6 +951,11 @@ func runTrials() {
           } else {
             steps = synthetic(profile, from: block.start, to: target)
           }
+          var recorder: FrameRecorder?
+          if options.frames {
+            recorder = FrameRecorder(trial: number, file: framesFile)
+            if recorder?.start(pid: block.sourcePID) != true { die("ScreenCaptureKit did not record the screen (--frames needs Screen Recording)") }
+          }
           trial["clock"] = clockPair()
           do {
             let posted = try play(steps)
@@ -865,6 +967,7 @@ func runTrials() {
             trial["invalid"] = "interrupted: the pointer left the path"
           }
           pause(options.settleMs / 1000)
+          recorder?.stop()
           var seen: [String: Any] = [:]
           for _ in 0..<30 {
             seen = page(readPage) as? [String: Any] ?? [:]

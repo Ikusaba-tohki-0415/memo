@@ -4,13 +4,13 @@
 //
 //   swiftc -O -parse-as-library Sources/MemoCore/*.swift .claude/skills/verify-memo/scripts/drag-fixtures.swift \
 //     -o build/verify-memo/drag-fixtures
-//   build/verify-memo/drag-fixtures DIR
+//   build/verify-memo/drag-fixtures [--board] DIR
 //
 // DIR gets notes.md, attachments/, texts/ (each case's expected text) and cases.json, replacing earlier copies. The
 // expectations come from MEMO's own code: the notes file is parsed with MarkdownFile, must serialize back to the same
 // bytes, and each case's files and text are Board.dragContent's. The screenshots are 3 to 8 MB, like a Retina
-// screenshot, because a drag's cost grows with the bytes it carries. Notes, top to bottom: (1) one screenshot, (2) a
-// caption and two screenshots, (3) a sketch, (4) about 4 KB of text, (5) one screenshot.
+// screenshot, because a drag's cost grows with the bytes it carries. Without --board, five notes (smallBoard); with it,
+// 80 notes the size of a real board (realBoard).
 import AppKit
 import CryptoKit
 
@@ -199,13 +199,104 @@ struct Case {
   var select: [String]
 }
 
+/// A board of notes: its notes top to bottom, the pictures they refer to, the cases, and a piece of each card's accessibility
+/// label, which is how the bench finds a card in MEMO's lazy list.
+struct Fixture {
+  var notes: [String] = []
+  var pictures: [(String, () -> Data)] = []
+  var matches: [String] = []
+  var cases: [Case] = []
+}
+
+/// The five notes the bench started with: (1) one screenshot, (2) a caption and two screenshots, (3) a sketch, (4)
+/// about 4 KB of text, (5) one screenshot.
+func smallBoard() -> Fixture {
+  let date = "2026-12-07"
+  let a = "Screenshot-\(date)-101500.png", d1 = "Screenshot-\(date)-102010.png", d2 = "Screenshot-\(date)-102011.png"
+  let drawing = "Drawing-\(date)-101630.png", e = "Screenshot-\(date)-103245.png"
+  return Fixture(
+    notes: [
+      "![](attachments/\(a))",
+      "Two windows side by side before the layout fix\n\n![](attachments/\(d1))\n![](attachments/\(d2))",
+      "![](attachments/\(drawing))",
+      longText(seed: 6),
+      "![](attachments/\(e))",
+    ],
+    pictures: [
+      (a, { screenshot(width: 2880, height: 1800, seed: 1, noise: 15) }),
+      (d1, { screenshot(width: 2880, height: 1800, seed: 3, noise: 6) }),
+      (d2, { screenshot(width: 2880, height: 1800, seed: 4, noise: 30) }),
+      (drawing, { sketch(seed: 2) }),
+      (e, { screenshot(width: 3024, height: 1964, seed: 5, noise: 20) }),
+    ],
+    matches: [a, "Two windows side by side", drawing, "Long note for the drag bench", e],
+    cases: [
+      Case(name: "picture", selected: [0], grab: 0, select: ["click 0"]),
+      Case(name: "few", selected: [0, 1, 2], grab: 0, select: ["click 0", "shift-click 2"]),
+      Case(name: "all", selected: [0, 1, 2, 3, 4], grab: 0, select: ["click 0", "select-all"]),
+      Case(name: "sketch", selected: [2], grab: 2, select: ["click 2"]),
+      Case(name: "long-text", selected: [3], grab: 3, select: ["click 3"]),
+    ])
+}
+
+/// A board the size of a real one: 80 notes, 50 of them Retina screenshots (a third of the whole screen, the rest of a
+/// region, every fourth with a caption), 10 sketches, 17 short texts and 3 long ones. The cases grab cards in the
+/// middle of the list, which the bench scrolls into view.
+func realBoard() -> Fixture {
+  var board = Fixture()
+  var random = Random(state: 80)
+  var shots = 0, sketches = 0, texts = 0
+  let longAt: Set<Int> = [14, 39, 62]
+  for index in 0..<80 {
+    let time = String(format: "%02d%02d%02d", 9 + index * 37 / 3600, index * 37 / 60 % 60, index * 37 % 60)
+    if longAt.contains(index) {
+      board.notes.append(longText(seed: UInt64(100 + index)).replacingOccurrences(of: "Long note for the drag bench", with: "Long note \(index) for the drag bench"))
+      board.matches.append("Long note \(index) for the drag bench")
+      texts += 1
+    } else if index % 8 == 5 {
+      let name = "Drawing-2026-12-07-\(time).png"
+      let seed = UInt64(200 + index)
+      board.pictures.append((name, { sketch(seed: seed) }))
+      board.notes.append("![](attachments/\(name))")
+      board.matches.append(name)
+      sketches += 1
+    } else if index % 8 == 6 || index % 8 == 7 {
+      let lines = 1 + Int(random.next() % 3)
+      board.notes.append((["Text note \(String(format: "%02d", index)):"] + (0..<lines).map { _ in "a line of a short note" }).joined(separator: "\n"))
+      board.matches.append("Text note \(String(format: "%02d", index)):")
+      texts += 1
+    } else {
+      let name = "Screenshot-2026-12-07-\(time).png"
+      let seed = UInt64(300 + index), noise = 5 + Int(random.next() % 20)
+      let (width, height) = shots % 3 == 1 ? (2940, 1912) : (800 + Int(random.next() % 1600), 500 + Int(random.next() % 1100))
+      board.pictures.append((name, { screenshot(width: width, height: height, seed: seed, noise: noise) }))
+      board.notes.append(shots % 4 == 3 ? "Shot \(index), what the page showed\n\n![](attachments/\(name))" : "![](attachments/\(name))")
+      board.matches.append(name)
+      shots += 1
+    }
+  }
+  guard shots == 50, sketches == 10, texts == 20 else { DragFixtures.fail("the board holds \(shots) shots, \(sketches) sketches, \(texts) texts") }
+  board.cases = [
+    Case(name: "picture", selected: [40], grab: 40, select: ["click 40"]),
+    Case(name: "few", selected: [42, 43, 44], grab: 42, select: ["click 42", "shift-click 44"]),
+    Case(name: "sketch", selected: [45], grab: 45, select: ["click 45"]),
+    Case(name: "long-text", selected: [39], grab: 39, select: ["click 39"]),
+    Case(name: "all", selected: Array(0..<80), grab: 40, select: ["click 40", "select-all"]),
+  ]
+  return board
+}
+
 @main
 struct DragFixtures {
   static func main() throws {
-    guard let path = CommandLine.arguments.dropFirst().first else {
-      print("usage: drag-fixtures DIR")
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    let real = arguments.first == "--board"
+    if real { arguments.removeFirst() }
+    guard let path = arguments.first else {
+      print("usage: drag-fixtures [--board] DIR")
       exit(2)
     }
+    let board = real ? realBoard() : smallBoard()
     let out = URL(fileURLWithPath: path)
     let fm = FileManager.default
     for name in ["notes.md", "attachments", "texts", "cases.json"] { try? fm.removeItem(at: out.appending(path: name)) }
@@ -213,46 +304,22 @@ struct DragFixtures {
     try fm.createDirectory(at: attachments, withIntermediateDirectories: true)
     try fm.createDirectory(at: out.appending(path: "texts"), withIntermediateDirectories: true)
 
-    let date = "2026-12-07"
-    let a = "Screenshot-\(date)-101500.png", d1 = "Screenshot-\(date)-102010.png", d2 = "Screenshot-\(date)-102011.png"
-    let drawing = "Drawing-\(date)-101630.png", e = "Screenshot-\(date)-103245.png"
-    let pictures: [(String, () -> Data)] = [
-      (a, { screenshot(width: 2880, height: 1800, seed: 1, noise: 15) }),
-      (d1, { screenshot(width: 2880, height: 1800, seed: 3, noise: 6) }),
-      (d2, { screenshot(width: 2880, height: 1800, seed: 4, noise: 30) }),
-      (drawing, { sketch(seed: 2) }),
-      (e, { screenshot(width: 3024, height: 1964, seed: 5, noise: 20) }),
-    ]
-    for (name, make) in pictures {
+    for (name, make) in board.pictures {
       let data = make()
       try data.write(to: attachments.appending(path: name))
       print(String(format: "%@  %.2f MB", name, Double(data.count) / 1e6))
     }
-    let notes = [
-      "![](attachments/\(a))",
-      "Two windows side by side before the layout fix\n\n![](attachments/\(d1))\n![](attachments/\(d2))",
-      "![](attachments/\(drawing))",
-      longText(seed: 6),
-      "![](attachments/\(e))",
-    ]
-    let text = "## Drag\n" + notes.map(item).joined(separator: "\n") + "\n"
+    let text = "## Drag\n" + board.notes.map(item).joined(separator: "\n") + "\n"
     try text.write(to: out.appending(path: "notes.md"), atomically: true, encoding: .utf8)
 
     // The expectations, from MEMO's own parser and drag content.
-    let board = MarkdownFile.parse(text)
-    guard MarkdownFile.serialize(board) == text else { fail("notes.md is not in the form MEMO writes") }
-    let parsed = board.sections.first { $0.title == "Drag" }?.notes ?? []
-    guard parsed.count == notes.count else { fail("## Drag holds \(parsed.count) notes, not \(notes.count)") }
-    let cases = [
-      Case(name: "picture", selected: [0], grab: 0, select: ["click 0"]),
-      Case(name: "few", selected: [0, 1, 2], grab: 0, select: ["click 0", "shift-click 2"]),
-      Case(name: "all", selected: [0, 1, 2, 3, 4], grab: 0, select: ["click 0", "select-all"]),
-      Case(name: "sketch", selected: [2], grab: 2, select: ["click 2"]),
-      Case(name: "long-text", selected: [3], grab: 3, select: ["click 3"]),
-    ]
+    let parsed = MarkdownFile.parse(text)
+    guard MarkdownFile.serialize(parsed) == text else { fail("notes.md is not in the form MEMO writes") }
+    let notes = parsed.sections.first { $0.title == "Drag" }?.notes ?? []
+    guard notes.count == board.notes.count else { fail("## Drag holds \(notes.count) notes, not \(board.notes.count)") }
     var json: [[String: Any]] = []
-    for test in cases {
-      let content = board.dragContent(test.selected.map { parsed[$0].id }) { fm.fileExists(atPath: attachments.appending(path: $0.name).path) }
+    for test in board.cases {
+      let content = parsed.dragContent(test.selected.map { notes[$0].id }) { fm.fileExists(atPath: attachments.appending(path: $0.name).path) }
       let files = try content.files.map { file -> [String: Any] in
         let data = try Data(contentsOf: attachments.appending(path: file.name))
         return ["name": file.name, "size": data.count, "sha256": sha(data), "path": "attachments/\(file.name)"]
@@ -266,9 +333,7 @@ struct DragFixtures {
       json.append(entry)
       print("\(test.name): \(files.count) files, text \(content.text.map { "\($0.utf8.count) bytes" } ?? "none")")
     }
-    // A piece of each card's accessibility label, which is how the bench finds a card in MEMO's lazy list.
-    let matches = [a, "Two windows side by side", drawing, "Long note for the drag bench", e]
-    let data = try JSONSerialization.data(withJSONObject: ["section": "Drag", "notes": matches, "cases": json], options: [.prettyPrinted, .sortedKeys])
+    let data = try JSONSerialization.data(withJSONObject: ["section": "Drag", "notes": board.matches, "cases": json], options: [.prettyPrinted, .sortedKeys])
     try data.write(to: out.appending(path: "cases.json"))
     print("wrote \(out.path)")
   }
