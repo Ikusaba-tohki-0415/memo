@@ -18,6 +18,7 @@ final class PanelModel {
   @ObservationIgnored var openEditor: (NoteID) -> Void = { _ in }
   @ObservationIgnored var openSettings: () -> Void = {}
   @ObservationIgnored var openDrawing: () -> Void = {}
+  @ObservationIgnored var openPicture: (Attachment, NoteID, DrawingBackdrop) -> Void = { _, _, _ in }
   @ObservationIgnored var close: () -> Void = {}
   @ObservationIgnored var notify: (String) -> Void = { _ in }
   @ObservationIgnored var focusPanel: () -> Void = {}

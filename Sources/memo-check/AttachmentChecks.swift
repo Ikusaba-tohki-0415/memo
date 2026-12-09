@@ -15,6 +15,7 @@ func checkAttachments() {
   checkAttachmentCopy()
   checkAttachmentFile()
   checkAttachmentStore(in: scratch(root, "store"))
+  checkPictureEditStore(in: scratch(root, "edit"))
   checkPasteContents()
 }
 
@@ -443,4 +444,52 @@ private func checkPasteContents() {
   expectEqual(contents(), .paste, "an empty clipboard pastes")
   expectEqual(contents(files: [finderFile], types: [PasteboardPolicy.concealedType]), .paste, "a concealed clipboard never becomes an attachment")
   expectEqual(contents(image: true, types: [png, PasteboardPolicy.transientType]), .paste, "a transient clipboard never becomes an attachment")
+}
+
+/// Saving an edited picture: the edit is a new file, the note's reference moves to it as one undo step, and the
+/// original file is never written, moved or deleted.
+@MainActor
+private func checkPictureEditStore(in dir: URL) {
+  expectEqual(AttachmentName.edited("Screen Shot 1.png"), "Screen-Shot-1-edited.png", "an edited picture is named after the original")
+  expectEqual(AttachmentName.edited("photo.JPG"), "photo-edited.png", "and is a PNG whatever the original was")
+  expectEqual(AttachmentName.edited("Shot-edited.png"), "Shot-edited.png", "an edit of an edit asks for the same name, not -edited-edited")
+  expectEqual(AttachmentName.edited("Shot-edited-3.png"), "Shot-edited.png", "and so does an edit of a numbered edit")
+
+  let shot = Attachment(name: "shot.png")!, edit = Attachment(name: "shot-edited.png")!
+  expectEqual(Attachments.replacing(shot, with: edit, in: "words\n\n![](attachments/shot.png)\n[a.pdf](attachments/a.pdf)"),
+    "words\n\n![](attachments/shot-edited.png)\n[a.pdf](attachments/a.pdf)", "the reference line is rewritten and the rest of the note kept")
+  expectEqual(Attachments.replacing(shot, with: edit, in: "```\n![](attachments/shot.png)\n```\n![](attachments/shot.png)"),
+    "```\n![](attachments/shot.png)\n```\n![](attachments/shot-edited.png)", "a reference quoted in a code fence is left alone")
+  check(Attachments.replacing(shot, with: edit, in: "```\n![](attachments/shot.png)\n```") == nil, "a note that only quotes it has no reference to swap")
+  check(Attachments.replacing(shot, with: edit, in: "see ![](attachments/shot.png) here") == nil, "nor does one that names it inside a sentence")
+
+  let url = dir.appending(path: "notes.md")
+  write("- [ ] other\n- [ ] a screenshot\n", to: url)
+  let store = BoardStore(fileURL: url)
+  let id = store.board.allNotes[1].id
+  let png = Data([0x89, 0x50, 0x4E, 0x47, 9, 9, 9])
+  guard let original = store.attach([.data(png, name: "Screen Shot.png")], to: id).added.first else {
+    return check(false, "a screenshot attaches")
+  }
+  let originalFile = store.attachments.fileURL(for: original)
+  let referenced = store.board.note(id)?.text
+  guard let edited = try? store.attachments.add(.data(Data([0x89, 0x50, 0x4E, 0x47, 7]), name: AttachmentName.edited(original.name)))
+  else { return check(false, "an edited picture is added beside the original") }
+  check(store.replaceReference(original, with: edited, in: id), "the note's reference moves to the edited picture")
+  expectEqual(store.board.note(id)?.text, "a screenshot\n\n![](attachments/Screen-Shot-edited.png)", "and the note now shows the edit")
+  expectEqual(try? Data(contentsOf: originalFile), png, "the original file is still there with the same bytes")
+  store.undo()
+  expectEqual(store.board.note(id)?.text, referenced, "one undo brings back the original reference")
+  check(store.attachments.exists(edited) && (try? Data(contentsOf: originalFile)) == png, "and both files stay in the folder")
+  store.redo()
+  store.undo()
+  store.undo()
+  expectEqual(store.board.note(id)?.text, "a screenshot", "and the step before it is the attach, so the swap was one step")
+  store.redo()
+
+  let before = store.board
+  check(!store.replaceReference(edited, with: original, in: id), "a note that no longer references the picture gives false")
+  check(!store.replaceReference(original, with: edited, in: NoteID()), "a note that is gone gives false")
+  check(store.board == before, "and neither changes the board")
+  store.flush()
 }

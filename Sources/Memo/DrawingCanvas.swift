@@ -74,7 +74,25 @@ final class CanvasView: NSView, NSTextViewDelegate {
     NSColor.white.setFill()
     bounds.fill()
     guard let context = NSGraphicsContext.current?.cgContext else { return }
+    let backdrop = session.target.backdrop
+    if let backdrop {
+      // The view's y axis points down, so the picture is flipped about its own middle to stand upright.
+      context.saveGState()
+      context.translateBy(x: 0, y: backdrop.frame.minY + backdrop.frame.maxY)
+      context.scaleBy(x: 1, y: -1)
+      context.interpolationQuality = .high
+      context.draw(backdrop.image, in: backdrop.frame)
+      context.restoreGState()
+    }
     DrawingRenderer.draw(session.editor.visibleShapes, in: context)
+    if let backdrop {
+      // Shaded outside the picture, over any shape there, since the saved picture holds only what is inside.
+      let outside = NSBezierPath(rect: bounds)
+      outside.append(NSBezierPath(rect: backdrop.frame))
+      outside.windingRule = .evenOdd
+      NSColor.black.withAlphaComponent(0.18).setFill()
+      outside.fill()
+    }
     let accent = NSColor(Color.memoAccent)
     if let selected = session.editor.selected {
       outline(selected.bounds.insetBy(dx: -4, dy: -4), accent)

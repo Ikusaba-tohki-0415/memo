@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import MemoCore
@@ -146,6 +147,7 @@ func checkDrawingRender() {
 
   checkDrawingText()
   checkDrawingOrder()
+  checkSketchGolden()
 }
 
 private func checkDrawingText() {
@@ -209,4 +211,17 @@ private func checkDrawingOrder() {
   let (onTop, underneath) = (pixel(point(50, 0), in: [box, line]), pixel(point(50, 0), in: [line, box]))
   check(stacked.isInk(onTop.x, onTop.y, .blue), "a shape drawn later covers one drawn earlier")
   check(reversed.isInk(underneath.x, underneath.y, .red), "and the other way round when the order is swapped")
+}
+
+/// The sketch picture as Save writes it, pinned byte for byte, so a change to drawing pictures over images cannot change
+/// what a new drawing saves. The hash was taken from the renderer before pictures could be edited.
+func checkSketchGolden() {
+  let shapes = [
+    DrawingShape(kind: .stroke([point(20, 30), point(60, 50), point(110, 40), point(150, 80)]), color: .blue),
+    DrawingShape(kind: .rectangle(CGRect(x: 40, y: 100, width: 120, height: 70)), color: .red),
+    DrawingShape(kind: .arrow(from: point(200, 60), to: point(300, 150)), color: .green),
+    DrawingShape(kind: .text("Golden", at: point(180, 180))),
+  ]
+  let digest = DrawingRenderer.pngData(of: shapes).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+  expectEqual(digest, "9e94fa972c3e3a54722107b9cf6eb1f66cd883df3b2a23b11b2610115f07cb97", "a new drawing saves the same PNG bytes it always did")
 }

@@ -24,6 +24,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     model.openEditor = { [weak self] id in self?.windows.openEditor(for: id) }
     model.openSettings = { [weak self] in self?.windows.openSettings() }
     model.openDrawing = { [weak self] in self?.drawings.show() }
+    model.openPicture = { [weak self] attachment, id, picture in self?.drawings.edit(attachment, in: id, picture: picture) }
     model.close = { [weak self] in self?.panel.hide() }
     model.focusPanel = { [weak self] in self?.panel.show(focus: true) }
     model.willOpenPicker = { [weak self] in self?.panel.rememberFrontApp() }
