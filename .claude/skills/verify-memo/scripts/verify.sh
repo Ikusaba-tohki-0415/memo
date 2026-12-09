@@ -109,7 +109,7 @@ launch_cmd() {
     local stale=""
     [[ -x "$exe" ]] && stale="$(cd "$root" && find Sources scripts/bundle.sh -newer "$exe" \( -name '*.swift' -o -name bundle.sh \) | head -1)"
     if [[ ! -x "$exe" || -n "$stale" ]]; then
-      say "building $app (${stale:+older than $stale}${stale:-missing})"
+      say "building $app (${stale:+older than }${stale:-missing})"
       "$root/scripts/bundle.sh" > "$base.bundle.log" 2>&1 || { fail "scripts/bundle.sh failed; see $base.bundle.log"; return 1; }
     fi
   fi

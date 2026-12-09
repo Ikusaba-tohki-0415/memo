@@ -7,13 +7,13 @@ This directory is the maintained source for verifying what a person does with ME
 - `$V launch` printed `READY: MEMO <pid>`. It quit the owner's MEMO, seeded `build/verify-memo/run/data/notes.md`, and started `build/MEMO.app` on that file.
 - `$V doctor` prints only `OK` lines.
 - The seed holds four cards in this order: card 1 `Plain text card for verify-memo`, card 2 a picture only (`verify-red-square.png`), card 3 text with two pictures and a file (`verify-blue-wide.png`, `verify-green-tall.png`, `verify-readme.txt`), and card 4 `A finished card`, done, under `## Done`.
-- On a 500 pt tall panel, card 4 sits below the list's visible area. `drive cards` still lists it. `click card 4` is refused as scrolled out of view.
+- The panel keeps the owner's saved size, 340x495 on 2026-12-09. At that size card 4 sits below the list's visible area, and `click card 4` is refused as scrolled out of view until `drive scroll down`.
 - Never drive a MEMO this run did not start. `launch` refuses while another test MEMO runs.
 
 ## Driving conventions
 
 - Start each recipe from the baseline. After a recipe that changes notes, run `$V stop` and `$V launch` again for a fresh seed.
-- Cards and tiles are numbered from 1, top to bottom, as `drive cards` and `drive tiles` print them. List them again after any change that moves cards.
+- Cards and tiles are numbered from 1, top to bottom, as `drive cards` and `drive tiles` print them. List them again after any change that moves cards. The list builds rows lazily, so a card scrolled far out of view is not listed at all. Scroll it back with `drive scroll up` or `drive scroll down`.
 - Find elements by their accessibility handles: done circles `#circle` and `#checkmark.circle.fill`, tiles `#attachment`, the drawing window's `#drawing-canvas`, `#save` and `#copy-and-save`, and menu items by title.
 - Keys go to MEMO's process only (`drive key`, `type`, `paste`). Clicks go through the real pointer, so the driver refuses a click on a point MEMO does not own.
 - Modifier chords (`shifts`, `cmd-shifts`, `shift-double`) go through the HID stream, the way MEMO's key tap hears a keyboard.
@@ -37,7 +37,16 @@ Each feature file starts with an H1 title and one paragraph describing what the 
 ## Features
 
 - [Show the panel](./show-panel.md) covers both Shifts, the panel's fields, card selection, and hiding it again.
-- [Attachment tiles](./attachment-tiles.md) covers clicking and double-clicking a picture or file tile, and its Edit, Copy Full Path, and Show in Finder menu.
+- [Attachment tiles](./attachment-tiles.md) covers clicking and double-clicking a picture or file tile, and its Edit, Open, Copy Full Path, and Show in Finder menu.
 - [Capture a selection](./capture.md) covers the Shift double tap that saves another app's selected text as a Markdown note.
-- [Drag a card out](./card-drag-out.md) covers dragging a card's picture or text from the panel into a web page.
-- [Draw a sketch](./drawing.md) covers Command with both Shifts, the drawing window, and the PNG note it saves.
+- [Drag a card out](./card-drag-out.md) covers dragging a card's picture or text from the panel into a web page, and moving a card within the panel.
+- [Draw a sketch](./drawing.md) covers Command with both Shifts, the drawing window, the PNG note it saves, and drawing on a picture from its tile's Edit.
+- [Ask Gemini](./ask.md) covers the Command double tap that opens the Ask panel, with a fake Gemini in place of the real one.
+
+## Not mapped yet
+
+These surfaces exist in source but have no recipe, because memo-drive cannot reach them yet. Report them as not covered.
+
+- Dropping files, pictures, or text from another app onto the composer, the list, or a card (`Sources/Memo/NoteDrop.swift`, `Sources/MemoCore/AttachmentFolder.swift` for folders).
+- The composer's `#attach-files` button, which opens a file dialog (`Sources/Memo/PanelModel+Attachments.swift`, `chooseFiles`).
+- The menu bar icon's menu and the Settings window (`Sources/Memo/AppController.swift` `menuNeedsUpdate`, `Sources/Memo/SettingsView.swift`).

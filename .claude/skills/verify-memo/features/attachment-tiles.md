@@ -4,7 +4,7 @@ A note's pictures and files show as tiles above its text. A click or a double cl
 
 ## Sub-features
 
-- `tile-show` shows a picture as a thumbnail, a large one for a picture-only card, and a file as its icon and name.
+- `tile-show` shows a picture as a 72 pt thumbnail, or whole at the card's width for a card that holds one picture and no text. A file shows as its icon and name, a folder too, and a missing file as a warning triangle with "Missing".
 - `tile-click` selects the tile's card and leaves the notes file unchanged.
 - `tile-double-click` selects the card and opens no note editor and no other app.
 - `tile-menu` offers Edit, Open, Copy Full Path, and Show in Finder on a picture in a note, and Edit, Copy Full Path, and Show in Finder on a file.
@@ -12,6 +12,7 @@ A note's pictures and files show as tiles above its text. A click or a double cl
 - `tile-edit` opens a picture in a note in the drawing window (see [Draw a sketch](./drawing.md), `draw-edit-picture`), and a file in its default app.
 - `tile-open` opens a picture in its default app (Preview for a PNG).
 - `tile-finder` opens a Finder window with the file selected.
+- `tile-composer` shows a picture or file attached to the draft in the composer, with a remove button (`#remove-attachment`). Its menu is Edit, Copy Full Path, Show in Finder, and Remove, and Edit opens it in its default app.
 
 ## How to get to it (user POV)
 
@@ -31,6 +32,7 @@ Preconditions:
 - **Prove the copied path.** Paste it into the composer. Run `$V drive click composer`, `$V drive paste`, `$V drive screenshot 4-path-pasted`, and `$V drive state 4-path-in-composer`. The focus line is `composer "<the same path>"`. Clear the draft with `$V drive key a cmd` and `$V drive key delete`. The focus line then reads `composer ""`.
 - **Click a tile.** Click tile 2. Run `$V drive click tile 2`, `$V drive state 5-after-click`, and `$V drive screenshot 5-after-click`. The state reads `selected: card 3` and `focus: list`, and the notes hash is unchanged.
 - **Double-click a tile.** Double-click tile 2. Run `$V drive double-click tile 2`, `$V drive state 6-after-double-click`, and `$V drive screenshot 6-after-double-click`. The state still reads `selected: card 3` and `focus: list`, not `note editor`. The front app is still MEMO, and no Preview window opened.
+- **Edit.** Right-click tile 1 and run `$V drive press-menu Edit`. `$V drive state` shows `drawing window: shown`. The rest is in [Draw a sketch](./drawing.md).
 - **Open and Show in Finder.** Right-click a tile, then run `$V drive press-menu Open` or `$V drive press-menu Show in Finder`. The state's front app line changes to Preview or Finder. Close that window yourself afterwards, because `stop` does not.
 - **Proof.** Run `$V drive tree tiles-final`, then `$V stop`. `<evidence>/final/notes.md` equals `<evidence>/seed-notes.md`, because no tile action changes notes.
 
@@ -41,4 +43,6 @@ Preconditions:
 - The pasted path is long and wraps the composer, and that moves card frames. Run `drive tiles` again before using coordinates.
 - A click on a tile selects its card, and the list may scroll to show it. The driver re-reads frames on every call, so use indices, not coordinates from an earlier listing.
 - Before this behavior, a double click opened the file in Preview. A double-click step that leaves Preview in front is that regression.
-- Open and Show in Finder hand off to other apps that the run does not own or close. The proving run on 2026-12-07 did not drive them.
+- Never run `drive paste` with no TEXT before the clipboard holds what the step needs. If Copy Full Path did not run, it pastes the owner's own clipboard into the run's composer and into `drive.log`.
+- A tile partly scrolled out of the list is pressed in its visible part. A tile entirely out of view is refused; run `drive scroll up` or `drive scroll down`.
+- Open and Show in Finder hand off to other apps that the run does not own or close. The proving runs on 2026-12-07 and 2026-12-09 did not drive them. Composer tiles, missing files, and folder tiles were written from source (`Sources/Memo/AttachmentViews.swift`) and were not driven either.
