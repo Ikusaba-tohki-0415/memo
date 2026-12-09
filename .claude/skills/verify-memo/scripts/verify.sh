@@ -85,7 +85,7 @@ stop_cmd() {
   local app
   while IFS= read -r app; do
     [[ -n "$app" ]] || continue
-    open "$app" && say "reopened the owner's MEMO: $app" || code=1
+    memo_open "$app" && say "reopened the owner's MEMO: $app" || code=1
   done < "$run/owner-apps"
   if [[ "$code" == 0 ]]; then
     rm -rf "$run"
