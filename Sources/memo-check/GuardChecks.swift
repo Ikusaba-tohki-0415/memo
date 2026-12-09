@@ -59,7 +59,10 @@ func checkGuard() {
   // A MEMO started from the shell ran on the shell's grant, and every check passed while nothing worked for the owner.
   expectEqual(bash("cd /tmp/m && ./build/MEMO.app/Contents/MacOS/MEMO &"), "deny", "the guard stops a MEMO started from the shell")
   expectEqual(bash("build/MEMO.app/Contents/MacOS/MEMO --selfcheck"), "allow", "and lets --selfcheck through")
-  expectEqual(bash("open /Users/owner/dev/memo/build/MEMO.app; sleep 2"), "allow", "and lets the owner's MEMO be opened again after a run")
+  // 2026-12-09: a MEMO an agent opened inherited T3 Code's marker, and T3 Code killed it when the agent's process exited.
+  expectEqual(bash("open /Users/owner/dev/memo/build/MEMO.app; sleep 2"), "deny", "the guard stops an open of MEMO from an agent's shell")
+  expectEqual(bash("scripts/open-memo.sh"), "allow", "and lets scripts/open-memo.sh start it")
+  expectEqual(bash("open -na \"Google Chrome\" --args --no-first-run"), "allow", "and lets other apps be opened")
   // Agents quit or killed the owner's MEMO, once to the owner's "私の本物のmacで行うのは避けたいです".
   expectEqual(bash("osascript -e 'tell application id \"io.github.ikusaba-tohki-0415.memo\" to quit' 2>&1"), "ask", "the guard asks before quitting a MEMO")
   expectEqual(bash("pkill -TERM -f 'build/MEMO.app/Contents/MacOS/MEMO'"), "ask", "and before a kill by name")

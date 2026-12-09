@@ -18,6 +18,11 @@
 # MEMO's key tap sees, so another one would act on them too, on its own notes file.
 memo_rivals() { pgrep -x MEMO || true; }
 
+# open with launchd's own environment, as from Spotlight; --env still passes a variable. open hands the caller's
+# environment to the app, and an agent's shell carries T3 Code's T3CODE_CLAUDE_CLI marker: when that agent's process
+# exited, T3 Code sent SIGKILL to every process started since that carried it, MEMO included (2026-12-09).
+memo_open() { env -i /usr/bin/open "$@"; }
+
 memo_launch() {
   local notes="$1" log="$2"
   shift 2
@@ -49,7 +54,7 @@ memo_launch() {
   fi
   local env=() var
   for var in "${vars[@]}"; do env+=(--env "$var"); done
-  open -n -g "${env[@]}" --stdout "$log" --stderr "$log" "$memo_app" --args "$@"
+  memo_open -n -g "${env[@]}" --stdout "$log" --stderr "$log" "$memo_app" --args "$@"
   memo=""
   for _ in $(seq 1 50); do
     memo="$(comm -13 <(echo "$before") <(pgrep -f "^$exe" | sort || true) | head -1)"
