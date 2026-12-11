@@ -64,6 +64,7 @@ enum SelfCheck {
     checkDrawingHistoryButtons()
     checkPanelClicks(dir)
     checkDeleteDone(dir)
+    checkDragRedraws(dir)
     checkLongMessage()
     checkTurnedPhotoTile(dir)
     checkHighlightDuringCapture()
@@ -888,13 +889,13 @@ enum SelfCheck {
         textDrag.count == 1 && NoteDrag.ids(from: textDrag[0].data(forType: notesType)) == [text.id] && files(textDrag).isEmpty
           && textDrag[0].string(forType: .string) == text.text,
         "a text note's card drags out as the note and its text, and no file: \(textDrag.map(\.types))")
-      // Every card reads `state`, so a write to it redraws them all, and AppKit's drag waited for that redraw before the
-      // session began (features/drag-bench.md, "Responsiveness"). A drag of the selected card from the list writes none.
+      // A write to `state` redraws the list, and AppKit's drag waits for that redraw before the session begins
+      // (features/drag-bench.md, "Responsiveness"). A drag of the selected card from the list writes none.
       model.setFocus(.list)
       let redrawn = Flag()
       withObservationTracking { _ = model.state } onChange: { redrawn.raised = true }
       _ = model.dragItems(text.id)
-      check(!redrawn.raised, "a drag of the selected card leaves the state every card reads alone")
+      check(!redrawn.raised, "a drag of the selected card leaves the panel's state alone")
     }
     model.state.selection = Selection()
 
@@ -1562,6 +1563,32 @@ enum SelfCheck {
     check(!model.state.confirmingDeleteDone, "with no done notes the button asks nothing")
   }
 
+  /// The common drag: both Shifts open the panel with the keyboard in the composer, and the card grabbed is not the one
+  /// selected.
+  private static func checkDragRedraws(_ dir: URL) {
+    let notes = dir.appendingPathComponent("redraws.md")
+    try? ("## Inbox\n" + (1...12).map { "- [ ] card \($0)" }.joined(separator: "\n") + "\n").write(to: notes, atomically: true, encoding: .utf8)
+    let store = BoardStore(fileURL: notes)
+    let model = PanelModel(store: store, prefs: Preferences(defaults: Snapshot.defaults), capturer: Capturer())
+    NoteCard.bodies = 0
+    let controller = PanelController(model: model, remembersFrame: false)
+    let window = controller.window
+    window.setFrame(NSRect(x: -20000, y: -20000, width: 340, height: 900), display: true)
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    func pump() { spin(timeout: 0.3) { false } }
+    let cards = store.board.allNotes.map(\.id)
+    pump()
+    check(NoteCard.bodies >= cards.count, "the redraw check's panel draws all \(cards.count) cards (\(NoteCard.bodies) drawn)")
+    model.click(cards[1], modifiers: [])
+    model.setFocus(.composer)
+    pump()
+    NoteCard.bodies = 0
+    _ = model.dragItems(cards[4])
+    pump()
+    check(model.state.selection.ids == [cards[4]] && model.state.focus == .list, "a drag of a card not selected selects it and takes the keyboard to the list")
+    check((1...2).contains(NoteCard.bodies), "that drag redraws the two cards whose look it changed, not all \(cards.count) (\(NoteCard.bodies) redrawn)")
+  }
 
   /// A message that says what a drop carried and why it was refused is long. The HUD shows all of it, long enough to read.
   /// Measured by the label at the size the HUD gives it, with the types a Chrome drag carries.

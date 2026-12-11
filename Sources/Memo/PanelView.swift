@@ -104,7 +104,8 @@ struct PanelView: View {
               .id(section.id)
             ForEach(section.notes) { note in
               NoteRow(
-                model: model, note: note, section: section.id, isLast: note.id == section.notes.last?.id)
+                model: model, note: note, look: model.state.look(of: note.id), section: section.id,
+                isLast: note.id == section.notes.last?.id)
               .id(note.id)
             }
           }
@@ -205,16 +206,17 @@ struct NoteRow: View {
 
   let model: PanelModel
   let note: Note
+  let look: CardLook
   let section: SectionID
   let isLast: Bool
   @State private var size: CGSize = .zero
 
   var body: some View {
-    NoteCard(model: model, note: note)
+    NoteCard(model: model, note: note, look: look)
       .simultaneousGesture(
         DragGesture(minimumDistance: 4).onChanged { drag in
           NoteDrag.begin(
-            event: NSApp.currentEvent, editing: model.state.editingNote == note.id, pointer: drag.location,
+            event: NSApp.currentEvent, editing: look.isEditing, pointer: drag.location,
             size: CGSize(width: size.width, height: size.height - Self.gap)
           ) { model.dragItems(note.id) }
         }

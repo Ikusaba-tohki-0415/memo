@@ -10,9 +10,9 @@ final class PanelModel {
       moveOn()
     }
   }
-  /// Where notes dragged over the panel would go, which an insertion line shows. Kept out of `state`, which every card
-  /// reads: a card drag sets this as it begins and on each card it crosses, and a write to `state` redrew every card
-  /// while the drag image waited (features/drag-bench.md, "Responsiveness").
+  /// Where notes dragged over the panel would go, which an insertion line shows. Kept out of `state`, which the list
+  /// reads: a card drag sets this as it begins and on each card it crosses, and a write to `state` rebuilds the list
+  /// while the drag image waits (features/drag-bench.md, "Responsiveness").
   private(set) var dropTarget: Placement?
   let store: BoardStore
   let prefs: Preferences
