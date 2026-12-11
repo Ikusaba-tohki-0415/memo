@@ -890,7 +890,7 @@ enum SelfCheck {
           && textDrag[0].string(forType: .string) == text.text,
         "a text note's card drags out as the note and its text, and no file: \(textDrag.map(\.types))")
       // A write to `state` redraws the list, and AppKit's drag waits for that redraw before the session begins
-      // (features/drag-bench.md, "Responsiveness"). A drag of the selected card from the list writes none.
+      // (features/drag-bench.md, "Responsiveness").
       model.setFocus(.list)
       let redrawn = Flag()
       withObservationTracking { _ = model.state } onChange: { redrawn.raised = true }
@@ -1584,10 +1584,15 @@ enum SelfCheck {
     model.setFocus(.composer)
     pump()
     NoteCard.bodies = 0
+    let changed = Flag()
+    withObservationTracking { _ = model.state } onChange: { changed.raised = true }
     _ = model.dragItems(cards[4])
     pump()
-    check(model.state.selection.ids == [cards[4]] && model.state.focus == .list, "a drag of a card not selected selects it and takes the keyboard to the list")
-    check((1...2).contains(NoteCard.bodies), "that drag redraws the two cards whose look it changed, not all \(cards.count) (\(NoteCard.bodies) redrawn)")
+    check(!changed.raised && NoteCard.bodies == 0, "the start of a drag of a card not selected changes nothing the panel shows (\(NoteCard.bodies) cards redrawn)")
+    model.endDrag(cards[4])
+    pump()
+    check(model.state.selection.ids == [cards[4]] && model.state.focus == .list, "the drag's end selects its card and takes the keyboard to the list")
+    check((1...2).contains(NoteCard.bodies), "the drag's end redraws the two cards whose look it changed, not all \(cards.count) (\(NoteCard.bodies) redrawn)")
   }
 
   /// A message that says what a drop carried and why it was refused is long. The HUD shows all of it, long enough to read.

@@ -218,7 +218,7 @@ struct NoteRow: View {
           NoteDrag.begin(
             event: NSApp.currentEvent, editing: look.isEditing, pointer: drag.location,
             size: CGSize(width: size.width, height: size.height - Self.gap)
-          ) { model.dragItems(note.id) }
+          ) { model.dragItems(note.id) } ended: { model.endDrag(note.id) }
         }
       )
       .padding(.bottom, Self.gap)

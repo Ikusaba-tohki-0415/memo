@@ -39,7 +39,9 @@ enum NoteDrag {
   /// The drag shows the card's own pixels. Nothing starts while the card is being edited, or while another card drag is
   /// under way: AppKit's drag loop takes the mouse, so the gesture that started it never ends. Each call, and each
   /// refusal with its reason, is a signpost (`Diagnostics.drag`).
-  @MainActor static func begin(event: NSEvent?, editing: Bool, pointer: CGPoint, size: CGSize, items: () -> [NSPasteboardItem]) {
+  @MainActor static func begin(
+    event: NSEvent?, editing: Bool, pointer: CGPoint, size: CGSize, items: () -> [NSPasteboardItem], ended: @escaping () -> Void
+  ) {
     let signposter = Diagnostics.drag
     let age = event.map { (ProcessInfo.processInfo.systemUptime - $0.timestamp) * 1000 } ?? -1
     signposter.emitEvent(
@@ -70,7 +72,7 @@ enum NoteDrag {
       dragging.setDraggingFrame(card, contents: index == 0 ? picture : nil)
       return dragging
     }
-    Source.shared.dragging = true
+    Source.shared.ended = ended
     signposter.withIntervalSignpost("beginDraggingSession") {
       _ = view.beginDraggingSession(with: dragging, event: event, source: Source.shared)
     }
@@ -80,7 +82,9 @@ enum NoteDrag {
   /// A card moves within the panel and is copied anywhere else, so a Finder folder copies its file.
   @MainActor final class Source: NSObject, NSDraggingSource {
     static let shared = Source()
-    var dragging = false
+    /// Called when the drag under way ends; nil while none is.
+    var ended: (() -> Void)?
+    var dragging: Bool { ended != nil }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
       context == .withinApplication ? .move : .copy
@@ -99,7 +103,9 @@ enum NoteDrag {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
       Diagnostics.drag.emitEvent("sessionEnded", "operation=\(operation.rawValue, privacy: .public)")
-      dragging = false
+      let ended = self.ended
+      self.ended = nil
+      ended?()
     }
   }
 }

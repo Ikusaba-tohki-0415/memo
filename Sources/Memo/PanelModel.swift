@@ -144,12 +144,18 @@ final class PanelModel {
     store.update { $0.move(ids, to: section) }
   }
 
-  /// Dragging a note outside the selection selects it alone, like a click. Dragging one inside takes the whole selection.
+  /// Dragging a note outside the selection drags it alone. Dragging one inside takes the whole selection. The drag
+  /// changes nothing the panel shows until it ends (`endDrag`): SwiftUI redraws what a change touches on the thread
+  /// that starts AppKit's drag session and moves its image (features/drag-bench.md, "Responsiveness").
   func beginDrag(_ id: NoteID) -> [NoteID] {
+    aim(nil)
+    return state.selection.contains(id) ? visible.ordered(state.selection.ids) : [id]
+  }
+
+  /// A dragged card ends up selected alone, like a clicked one, with the keyboard on the list.
+  func endDrag(_ id: NoteID) {
     setFocus(.list)
     if !state.selection.contains(id) { select(id) }
-    aim(nil)
-    return visible.ordered(state.selection.ids)
   }
 
   /// Written only when it changes: an unchanged write still redraws what reads it.
