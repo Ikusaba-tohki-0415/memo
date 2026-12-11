@@ -118,7 +118,10 @@ def content_problem(case, drop):
 def timeline(trial, following, marks, case, screen_height):
     """The trial's steps in ms from its button down, and its class."""
     row = {k: trial[k] for k in ("trial", "index", "source", "case", "profile")}
-    row["panelKey"] = (trial.get("atPress") or {}).get("panelKey")
+    at_press = trial.get("atPress") or {}
+    row["panelKey"] = at_press.get("panelKey")
+    # MEMO's keyboard and selection as the press met them (`--grab`); runs from before the bench read them have none.
+    row["focus"], row["grabSelected"] = at_press.get("focus"), at_press.get("grabSelected")
     if trial.get("invalid"):
         row["class"] = "invalid"
         row["detail"] = trial["invalid"]
@@ -376,9 +379,11 @@ def analyze(folder):
     order = lambda key: (run["cases"].index(key[1]), [p["name"] for p in run["profiles"]].index(key[2]), run["sources"].index(key[0]))
     keys = sorted(groups, key=order)
 
+    print(f"Grab: {run.get('grab', 'warm')}; front: {run.get('front')}\n")
     print(f"## Reliability, from the page's record\n")
-    print("| source | case | profile | intact / N | 95% CI | slow | failures | invalid | panel key at press |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| source | case | profile | intact / N | 95% CI | slow | failures | invalid | panel key at press | "
+          "keyboard at press | grabbed card selected at press |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for key in keys:
         valid = [r for r in groups[key] if r["class"] != "invalid"]
         k = sum(r["class"] in ("success", "slow") for r in valid)
@@ -389,9 +394,13 @@ def analyze(folder):
         interval = f"{lo:.2f}–{hi:.2f}" if valid else "–"
         # Runs from before the bench recorded it have no panelKey.
         keyed = [r["panelKey"] for r in valid if r.get("panelKey") is not None]
+        focus = Counter(r["focus"] for r in valid if r.get("focus") is not None)
+        grabbed = [r["grabSelected"] for r in valid if r.get("grabSelected") is not None]
         print(f"| {key[0]} | {key[1]} | {key[2]} | {k}/{len(valid)} | {interval} | {slow} | "
               f"{', '.join(f'{c} {n}' for c, n in failures.items()) or '–'} | {invalid or '–'} | "
-              f"{f'{sum(keyed)}/{len(keyed)}' if keyed else '–'} |")
+              f"{f'{sum(keyed)}/{len(keyed)}' if keyed else '–'} | "
+              f"{', '.join(f'{f} {n}' for f, n in focus.most_common()) or '–'} | "
+              f"{f'{sum(grabbed)}/{len(grabbed)}' if grabbed else '–'} |")
 
     print(f"\n## Path intervals, ms (p50 / p95)\n")
     print("| source | case | profile | " + " | ".join(name for name, _ in PATH) + " |")

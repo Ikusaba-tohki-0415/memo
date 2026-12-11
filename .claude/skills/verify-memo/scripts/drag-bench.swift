@@ -166,8 +166,10 @@ func runSource(_ options: [String]) -> Never {
   let panel = ControlPanel(
     contentRect: NSRect(x: frame.minX, y: screenHeight - frame.maxY, width: frame.width, height: frame.height),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-  panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+  // isFloatingPanel sets the floating level, MEMO's panel's, so it goes first: above it, the control stays over the
+  // card when both Shifts bring MEMO's panel forward (`--grab cold`).
   panel.isFloatingPanel = true
+  panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
   panel.hidesOnDeactivate = false
   panel.contentView = ControlSource(frame: NSRect(origin: .zero, size: frame.size), files: files, text: text)
   panel.makeKeyAndOrderFront(nil)
@@ -364,6 +366,10 @@ struct Options {
   var repo = ""
   /// source, target or click-target (features/drag-bench.md).
   var front = "source"
+  /// warm: the case's cards selected by clicks, so the press meets the state a drag leaves. cold: before each drag a
+  /// click into the page, then both Shifts, so the keyboard is in the composer, and a case that drags one card has its
+  /// neighbour selected instead (features/drag-bench.md).
+  var grab = "warm"
   var restMs = 1000.0
   var settleMs = 1200.0
   var handsOff = 2.0
@@ -675,7 +681,7 @@ struct Block {
 /// card in view. Returns the point the drag starts from.
 func prepareMemo(_ test: [String: Any]) -> CGPoint? {
   guard showPanel() else { print("the panel did not show"); return nil }
-  let selected = test["selected"] as! [Int], grab = test["grab"] as! Int
+  let (clicks, selected) = selection(test), grab = test["grab"] as! Int
   if !selectionHolds(test) {
     // A person clicks in a panel they just opened, which is key. A first click into a panel that is not key made it
     // key and selected nothing (pilot, 2026-12-07).
@@ -683,7 +689,7 @@ func prepareMemo(_ test: [String: Any]) -> CGPoint? {
       makeFrontmost(memoPID)
       _ = wait(2) { panelIsKey() }
     }
-    for step in test["select"] as! [String] {
+    for step in clicks {
       let parts = step.split(separator: " ")
       if parts[0] == "select-all" {
         key(0, .maskCommand, to: memoPID)
@@ -717,9 +723,19 @@ func setUp(_ test: [String: Any]) -> CGPoint? {
   return nil
 }
 
+/// The clicks that select the case's cards and the notes they leave selected. A cold grab of a case that drags one card
+/// selects the next note instead (the one before for the last), so the press meets a card that is not selected and the
+/// drag has to select it. A case that drags several cards needs them selected, so a cold grab keeps its selection.
+func selection(_ test: [String: Any]) -> (clicks: [String], selected: [Int]) {
+  let selected = test["selected"] as! [Int], grab = test["grab"] as! Int
+  guard options.grab == "cold", selected == [grab] else { return (test["select"] as! [String], selected) }
+  let other = grab + 1 < noteMatches.count ? grab + 1 : grab - 1
+  return (["click \(other)"], [other])
+}
+
 /// The cards on screen are selected exactly as the case says. A card the lazy list has not made is not checked.
 func selectionHolds(_ test: [String: Any]) -> Bool {
-  let selected = Set(test["selected"] as! [Int])
+  let selected = Set(selection(test).selected)
   let shown = cards()
   var checked = 0
   for (index, match) in noteMatches.enumerated() {
@@ -728,6 +744,27 @@ func selectionHolds(_ test: [String: Any]) -> Bool {
     if found.selected != selected.contains(index) { return false }
   }
   return checked > 0
+}
+
+/// Which of the panel's places has MEMO's keyboard, as memo-drive reads it: the list when the window itself has focus,
+/// else the focused text field, the search box being the panel's first and the composer its last.
+func focusedField() -> String {
+  guard let window = panelWindow(), let value = attr(memo, kAXFocusedUIElementAttribute) else { return "none" }
+  let focused = value as! AXUIElement
+  if CFEqual(focused, window) { return "list" }
+  var fields: [AXUIElement] = []
+  walk(window) { if ["AXTextField", "AXTextArea"].contains(role($0)) { fields.append($0) } }
+  fields.sort { (frame($0)?.minY ?? 0) < (frame($1)?.minY ?? 0) }
+  guard let index = fields.firstIndex(where: { CFEqual($0, focused) }) else { return role(focused) }
+  return index == 0 ? "search" : index == fields.count - 1 ? "composer" : "note editor"
+}
+
+/// MEMO's keyboard and selection as the press meets them, from accessibility, so the analysis can show what a drag had
+/// to change: the focused place, the notes whose cards on screen are selected, and whether the grabbed one is.
+func memoState(_ test: [String: Any]) -> [String: Any] {
+  let shown = cards(), grab = test["grab"] as! Int
+  let selected = noteMatches.indices.filter { index in shown.first { $0.label.contains(noteMatches[index]) }?.selected == true }
+  return ["focus": focusedField(), "selected": selected, "grabSelected": selected.contains(grab)]
 }
 
 /// Starts the control source over the start point, offering the case's fixture files and text.
@@ -747,18 +784,42 @@ func startControl(_ test: [String: Any], at start: CGPoint) -> (Process, pid_t)?
   return (process, process.processIdentifier)
 }
 
-/// Where `--front click-target` clicks: the middle of the page's chat box, read once before the first trial.
+/// The id of the page's focused element.
+func pageFocus() -> String? {
+  (page("JSON.stringify({id: document.activeElement && document.activeElement.id})") as? [String: Any])?["id"] as? String
+}
+
+/// Where `--front click-target` and `--grab cold` click: the middle of the page's chat box, read once before the first
+/// trial.
 var boxPoint = CGPoint.zero
 
 /// The front state the trial needs: the source app in front with its window key, or the page's Chrome in front.
 func establishFront(_ block: Block) -> Bool {
+  if options.grab == "cold" {
+    // A person types in a chat, opens the panel with both Shifts and grabs a card. So the panel goes away (both Shifts
+    // hide a key panel), the page's chat box takes a real click, and both Shifts bring the panel back: MEMO in front,
+    // the panel key, the keyboard in the composer (PanelController.show).
+    if panelWindow() != nil {
+      if !panelIsKey() {
+        makeFrontmost(memoPID)
+        _ = wait(2) { panelIsKey() }
+      }
+      bothShifts()
+      guard wait(3, until: { panelWindow() == nil }) else { return false }
+    }
+    guard owner(at: boxPoint) == options.chromePID else { return false }
+    click(boxPoint)
+    guard wait(2, until: { isFrontmost(options.chromePID) && pageFocus() == "box" }) else { return false }
+    bothShifts()
+    return wait(3) { panelWindow() != nil && panelIsKey() && focusedField() == "composer" }
+  }
   if options.front == "click-target" {
     // A person clicks into the chat box to type, then grabs a card: the page's Chrome in front with the box focused,
     // and MEMO's panel still on screen but no longer key. The click goes only to a point the page's Chrome owns.
     guard owner(at: boxPoint) == options.chromePID else { return false }
     click(boxPoint)
     return wait(2) {
-      isFrontmost(options.chromePID) && (page("JSON.stringify({id: document.activeElement && document.activeElement.id})") as? [String: Any])?["id"] as? String == "box"
+      isFrontmost(options.chromePID) && pageFocus() == "box"
     }
   }
   if options.front == "target" {
@@ -794,6 +855,9 @@ func parseOptions() {
     case "--front":
       options.front = value()
       guard ["source", "target", "click-target"].contains(options.front) else { die("--front source, target or click-target") }
+    case "--grab":
+      options.grab = value()
+      guard ["warm", "cold"].contains(options.grab) else { die("--grab warm or cold") }
     case "--rest-ms": options.restMs = Double(value()) ?? 1000
     case "--settle-ms": options.settleMs = Double(value()) ?? 1200
     case "--hands-off": options.handsOff = Double(value()) ?? 2
@@ -840,7 +904,7 @@ func runTrials() {
   }
   guard let zone else { die("the page's drop zone was not found over CDP port \(options.port)") }
   let target = CGPoint(x: zone.midX.rounded(), y: zone.midY.rounded())
-  if options.front == "click-target" {
+  if options.front == "click-target" || options.grab == "cold" {
     guard let box = pageRect("box") else { die("the page's chat box was not found") }
     boxPoint = CGPoint(x: box.midX.rounded(), y: box.midY.rounded())
   }
@@ -856,7 +920,7 @@ func runTrials() {
   let run: [String: Any] = [
     "timebase": ["numer": timebase.numer, "denom": timebase.denom], "clock": clockPair(), "zone": [zone.minX, zone.minY, zone.width, zone.height],
     "target": [target.x, target.y], "box": [boxPoint.x, boxPoint.y], "panel": panelWindow().flatMap(frame).map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [],
-    "memoPID": memoPID, "chromePID": options.chromePID, "fixtures": options.fixtures, "front": options.front, "restMs": options.restMs, "settleMs": options.settleMs,
+    "memoPID": memoPID, "chromePID": options.chromePID, "fixtures": options.fixtures, "front": options.front, "grab": options.grab, "restMs": options.restMs, "settleMs": options.settleMs,
     "handsOffS": options.handsOff, "personWatch": person.listening, "frames": options.frames,
     "n": options.n, "sources": options.sources, "cases": cases.map { $0["name"]! }, "profiles": options.profiles,
     "screen": NSScreen.screens.map { [$0.frame.width, $0.frame.height, $0.backingScaleFactor] },
@@ -894,8 +958,15 @@ func runTrials() {
             block.start = again
           }
           if !establishFront(block) { repairs.append("front"); _ = establishFront(block) }
+          // A cold grab hid and showed the panel after the selection clicks: the grabbed card is found again, so the
+          // press cannot land on its neighbour. The control's panel stays where its block put it.
+          if sourceName == "memo", options.grab == "cold", let list = listFrame(), let grabbed = shown(test["grab"] as! Int) {
+            let visible = grabbed.frame.intersection(list)
+            let start = CGPoint(x: visible.midX.rounded(), y: visible.midY.rounded())
+            if start != block.start { repairs.append("start"); block.start = start }
+          }
           var startOwner = owner(at: block.start), targetOwner = owner(at: target)
-          let frontPID = options.front == "source" ? block.sourcePID : options.chromePID
+          let frontPID = options.grab == "cold" ? memoPID : options.front == "source" ? block.sourcePID : options.chromePID
           func holds() -> Bool { startOwner == block.sourcePID && targetOwner == options.chromePID && isFrontmost(frontPID) }
           // A window over the page (a person's System Settings, 2026-12-07) or a banner over the start is repaired by
           // bringing the page's Chrome forward again, or waited out, for up to 5 minutes, instead of spending trials.
@@ -937,12 +1008,15 @@ func runTrials() {
           // did not start without it (2026-11-19).
           mouse(.mouseMoved, block.start)
           pause(options.restMs / 1000)
+          // Read before the nudges, so the accessibility calls MEMO answers are 0.4 s behind it when the press comes;
+          // only pointer moves follow, and they change neither the keyboard nor the selection.
+          let state = memoState(test)
           for nudge in [CGFloat(-4), 0, 4, 0] {
             mouse(.mouseMoved, CGPoint(x: block.start.x + nudge, y: block.start.y))
             pause(0.1)
           }
           // Whether the press meets a key panel: a click into the page takes that from it (--front click-target).
-          trial["atPress"] = ["panelKey": panelIsKey(), "front": frontApp()]
+          trial["atPress"] = state.merging(["panelKey": panelIsKey(), "front": frontApp()]) { $1 }
           var steps: [Step]
           if let recorded = gestures[profile["name"] as! String] {
             let played = replay(recorded[(index - 1) % recorded.count], from: block.start, to: target)
