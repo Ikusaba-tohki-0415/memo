@@ -35,10 +35,33 @@ enum NoteDrag {
     data.flatMap { try? JSONDecoder().decode([NoteID].self, from: $0) } ?? []
   }
 
+  /// The widest a drag image gets, in points. The card's snapshot is drawn on the main thread before the session can
+  /// begin, in about 6 ms plus time in proportion to its pixels: 17 ms for a 316 pt picture card on a Retina screen,
+  /// 8 ms at 160 pt. At 160 pt a cold grab of a picture or sketch card moved its image 17 to 19 ms sooner, about one
+  /// frame (image-size ablation, 2026-12-13).
+  static let imageWidth: CGFloat = 160
+
+  /// The card's own pixels as a drag image, scaled down to `imageWidth` when the card is wider, and the frame to show
+  /// it in: the card's rect scaled about `point`, so the spot the pointer grabbed stays under the pointer.
+  @MainActor static func picture(of view: NSView, card: CGRect, at point: CGPoint) -> (frame: CGRect, image: NSImage)? {
+    let scale = min(1, imageWidth / card.width)
+    let frame = CGRect(
+      x: point.x - (point.x - card.minX) * scale, y: point.y - (point.y - card.minY) * scale,
+      width: card.width * scale, height: card.height * scale)
+    // A bitmap of the frame's size in the view's own color space, drawn with the card's whole rect.
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: frame) else { return nil }
+    bitmap.size = card.size
+    view.cacheDisplay(in: card, to: bitmap)
+    bitmap.size = frame.size
+    let image = NSImage(size: frame.size)
+    image.addRepresentation(bitmap)
+    return (frame, image)
+  }
+
   /// Starts the drag of `items` from the card under `event`'s pointer, which sits at `pointer` within a card of `size`.
-  /// The drag shows the card's own pixels. Nothing starts while the card is being edited, or while another card drag is
-  /// under way: AppKit's drag loop takes the mouse, so the gesture that started it never ends. Each call, and each
-  /// refusal with its reason, is a signpost (`Diagnostics.drag`).
+  /// The drag shows the card's own pixels (`picture`). Nothing starts while the card is being edited, or while another
+  /// card drag is under way: AppKit's drag loop takes the mouse, so the gesture that started it never ends. Each call,
+  /// and each refusal with its reason, is a signpost (`Diagnostics.drag`).
   @MainActor static func begin(
     event: NSEvent?, editing: Bool, pointer: CGPoint, size: CGSize, items: () -> [NSPasteboardItem], ended: @escaping () -> Void
   ) {
@@ -59,17 +82,10 @@ enum NoteDrag {
     let card = CGRect(
       x: point.x - pointer.x, y: view.isFlipped ? point.y - pointer.y : point.y - (size.height - pointer.y),
       width: size.width, height: size.height)
-    let picture = signposter.withIntervalSignpost("cacheDisplay") {
-      view.bitmapImageRepForCachingDisplay(in: card).map { bitmap in
-        view.cacheDisplay(in: card, to: bitmap)
-        let image = NSImage(size: card.size)
-        image.addRepresentation(bitmap)
-        return image
-      }
-    }
+    let picture = signposter.withIntervalSignpost("cacheDisplay") { Self.picture(of: view, card: card, at: point) }
     let dragging = signposter.withIntervalSignpost("dragItems") { items() }.enumerated().map { index, item in
       let dragging = NSDraggingItem(pasteboardWriter: item)
-      dragging.setDraggingFrame(card, contents: index == 0 ? picture : nil)
+      dragging.setDraggingFrame(picture?.frame ?? card, contents: index == 0 ? picture?.image : nil)
       return dragging
     }
     Source.shared.ended = ended

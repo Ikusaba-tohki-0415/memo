@@ -65,6 +65,7 @@ enum SelfCheck {
     checkPanelClicks(dir)
     checkDeleteDone(dir)
     checkDragRedraws(dir)
+    checkDragImage()
     checkLongMessage()
     checkTurnedPhotoTile(dir)
     checkHighlightDuringCapture()
@@ -1593,6 +1594,47 @@ enum SelfCheck {
     pump()
     check(model.state.selection.ids == [cards[4]] && model.state.focus == .list, "the drag's end selects its card and takes the keyboard to the list")
     check((1...2).contains(NoteCard.bodies), "the drag's end redraws the two cards whose look it changed, not all \(cards.count) (\(NoteCard.bodies) redrawn)")
+  }
+
+  /// A card wider than `NoteDrag.imageWidth` drags as its own pixels at that width, in its own shape, with the spot the
+  /// pointer grabbed still under the pointer. A narrower card drags at its own size.
+  private static func checkDragImage() {
+    final class Card: NSView {
+      override var isFlipped: Bool { true }
+      override func draw(_ dirtyRect: NSRect) {
+        NSColor.systemRed.setFill()
+        bounds.fill()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height / 2).fill()
+      }
+    }
+    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+    let view = Card(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    window.contentView = view
+    let card = CGRect(x: 40, y: 20, width: 316, height: 236)
+    let point = CGPoint(x: 40 + 79, y: 20 + 177)
+    guard let (frame, image) = NoteDrag.picture(of: view, card: card, at: point),
+      let bitmap = image.representations.first as? NSBitmapImageRep
+    else { return check(false, "a card's drag image is made") }
+    let width = NoteDrag.imageWidth
+    check(abs(frame.width - width) < 0.01, "a 316 pt card drags as an image \(Int(width)) pt wide (\(frame.width) pt)")
+    check(abs(frame.height / frame.width - card.height / card.width) < 0.01, "the drag image keeps the card's shape (\(frame.size))")
+    check(
+      abs((point.x - frame.minX) / frame.width - 0.25) < 0.01 && abs((point.y - frame.minY) / frame.height - 0.75) < 0.01,
+      "the spot the pointer grabbed stays under the pointer (frame \(frame), pointer \(point))")
+    check(
+      bitmap.pixelsWide == Int((width * window.backingScaleFactor).rounded()),
+      "the drag image has the pixels of its own size (\(bitmap.pixelsWide) wide at scale \(window.backingScaleFactor))")
+    func color(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+      bitmap.colorAt(x: Int(x * CGFloat(bitmap.pixelsWide)), y: Int(y * CGFloat(bitmap.pixelsHigh)))?.usingColorSpace(.sRGB)
+    }
+    let corner = color(0.25, 0.25), rest = color(0.75, 0.75)
+    check(
+      (corner?.blueComponent ?? 0) > 0.6 && (corner?.redComponent ?? 1) < 0.4 && (rest?.redComponent ?? 0) > 0.6 && (rest?.blueComponent ?? 1) < 0.4,
+      "the drag image shows the card's own pixels, scaled (corner \(String(describing: corner)), rest \(String(describing: rest)))")
+    let narrow = CGRect(x: 10, y: 10, width: 120, height: 80)
+    let small = NoteDrag.picture(of: view, card: narrow, at: CGPoint(x: 50, y: 50))
+    check(small?.frame == narrow, "a card narrower than \(Int(width)) pt drags at its own size (\(String(describing: small?.frame)))")
   }
 
   /// A message that says what a drop carried and why it was refused is long. The HUD shows all of it, long enough to read.
