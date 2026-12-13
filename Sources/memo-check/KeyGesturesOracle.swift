@@ -1,7 +1,6 @@
 import Foundation
 import MemoCore
 
-/// A key the key tap reports with flagsChanged.
 enum Key: CaseIterable {
   case leftShift, rightShift, leftCommand, rightCommand, leftOption, rightOption, leftControl, rightControl
   /// Toggles: each press turns the lock on or off.
@@ -41,7 +40,6 @@ enum Key: CaseIterable {
     }
   }
 
-  /// The other key of the same modifier.
   var twin: Key? {
     switch self {
     case .leftShift: .rightShift
@@ -56,7 +54,6 @@ enum Key: CaseIterable {
     }
   }
 
-  /// nil for keys the gestures do not know.
   var modifier: Modifier? {
     switch self {
     case .leftShift, .rightShift: .shift
@@ -72,7 +69,6 @@ enum Key: CaseIterable {
 enum KeyEvent {
   case press(Key, at: UInt64)
   case release(Key, at: UInt64)
-  /// A key press, click or scroll.
   case other(at: UInt64)
 
   var time: UInt64 {
@@ -83,7 +79,6 @@ enum KeyEvent {
 }
 
 struct KeySetup {
-  /// The stored captureModifier setting.
   var captureSetting: String?
   /// Real key events carry NX_NONCOALSESCEDMASK (0x100); the events the e2e helpers post do not.
   var nonCoalesced: Bool
@@ -122,7 +117,6 @@ private func press(_ key: Key, _ ms: UInt64) -> KeyEvent { .press(key, at: 1_000
 private func release(_ key: Key, _ ms: UInt64) -> KeyEvent { .release(key, at: 1_000_000_000 + ms * 1_000_000) }
 private func other(_ ms: UInt64) -> KeyEvent { .other(at: 1_000_000_000 + ms * 1_000_000) }
 
-/// The router as MEMO's key tap drives it: raw key codes and flags in, gestures out, live and from a recording.
 enum KeyGesturesOracle: Oracle {
   typealias Setup = KeySetup
   typealias Action = KeyEvent
@@ -134,18 +128,15 @@ enum KeyGesturesOracle: Oracle {
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 400
 
-  /// The capture modifier a stored setting names: Shift, Option or Control; anything else, Command included, is Shift.
   static func capture(_ setting: String?) -> Modifier {
     ["shift": .shift, "option": .option, "control": .control][setting ?? ""] ?? .shift
   }
 
-  /// What each detector makes of one event.
   struct EventView {
     let capture: TapView
     let command: TapView
     let chord: ChordView
-    /// A Shift change made while the other Shift is down.
-    let inChord: Bool
+    let shiftWhileOtherShiftDown: Bool
   }
 
   static func views(_ history: Run) -> [EventView] {
@@ -154,24 +145,24 @@ enum KeyGesturesOracle: Oracle {
     return history.actions.map { event in
       let (key, isPress): (Key, Bool)
       switch event {
-      case .other: return EventView(capture: .interruption, command: .interruption, chord: .interruption, inChord: false)
+      case .other: return EventView(capture: .interruption, command: .interruption, chord: .interruption, shiftWhileOtherShiftDown: false)
       case .press(let pressed, _): (key, isPress) = (pressed, true)
       case .release(let released, _): (key, isPress) = (released, false)
       }
-      guard let modifier = key.modifier else { return EventView(capture: .unseen, command: .unseen, chord: .unseen, inChord: false) }
+      guard let modifier = key.modifier else { return EventView(capture: .ignored, command: .ignored, chord: .ignored, shiftWhileOtherShiftDown: false) }
       let time = TimeInterval(event.time) / 1e9
-      let inChord = modifier == .shift && key.twin.map(held.contains) == true
+      let shiftWhileOtherShiftDown = modifier == .shift && key.twin.map(held.contains) == true
       if isPress { held.insert(key) } else { held.remove(key) }
       let down = Set(held.compactMap(\.modifier))
       func tap(_ watched: Modifier) -> TapView {
-        if inChord { return .interruption }
-        guard modifier == watched else { return isPress ? .interruption : .unseen }
+        if shiftWhileOtherShiftDown { return .interruption }
+        guard modifier == watched else { return isPress ? .interruption : .ignored }
         return isPress ? .press(at: time, alone: down.subtracting([watched]).isEmpty) : .release(at: time)
       }
       return EventView(
         capture: tap(capture), command: tap(.command),
         chord: .shifts(left: held.contains(.leftShift), right: held.contains(.rightShift), at: time, others: down.subtracting([.shift])),
-        inChord: inChord)
+        shiftWhileOtherShiftDown: shiftWhileOtherShiftDown)
     }
   }
 
@@ -225,13 +216,11 @@ enum KeyGesturesOracle: Oracle {
     return live + live.indices.map { Expected(checkpoint: "replay \($0)", value: live[$0].value, law: .replay) }
   }
 
-  /// A difference breaks the law of the gesture involved: the one expected, or else the one observed.
   static func broken(_ expected: Expected<KeyGesture?, KeyGesturesLaw>, observed: KeyGesture?) -> KeyGesturesLaw {
     guard expected.law != .replay, let involved = expected.value ?? observed else { return expected.law }
     return law(of: involved)
   }
 
-  /// Each event as the key tap receives it: key code, the flags after the change, and the timestamp. nil for other input.
   static func recording(_ history: Run) -> [RecordedKey?] {
     var held = Set<Key>()
     var locked = false
@@ -314,18 +303,18 @@ enum KeyGesturesOracle: Oracle {
       }
     }
     for _ in 0..<(2 + random.next(10)) {
-      ms += UInt64(keyDelay(&random, limits: limits))
+      ms += UInt64(delayMilliseconds(&random, nearLimits: limits))
       switch random.next(20) {
       case 0..<7:
         let key = tapped[random.next(tapped.count)]
         toggle(key)
-        ms += UInt64(keyDelay(&random, limits: limits))
+        ms += UInt64(delayMilliseconds(&random, nearLimits: limits))
         toggle(key)
       case 7..<10:
         let order: [Key] = random.next(2) == 0 ? [.leftShift, .rightShift] : [.rightShift, .leftShift]
         for key in order + (random.next(2) == 0 ? order : order.reversed()) {
           toggle(key)
-          ms += UInt64(random.next(4) == 0 ? keyDelay(&random, limits: limits) : 5 + random.next(60))
+          ms += UInt64(random.next(4) == 0 ? delayMilliseconds(&random, nearLimits: limits) : 5 + random.next(60))
         }
       case 10..<15: toggle(moved[random.next(moved.count)])
       case 15..<18: if !quiet { events.append(.other(at: 1_000_000_000 + ms * 1_000_000)) }
@@ -339,13 +328,11 @@ enum KeyGesturesOracle: Oracle {
     func named(_ name: String, _ events: [KeyEvent], setting: String? = nil, nonCoalesced: Bool = false) -> FixedHistory<KeySetup, KeyEvent> {
       FixedHistory(name: name, history: History(setup: KeySetup(captureSetting: setting, nonCoalesced: nonCoalesced), actions: events))
     }
-    /// Events 40 ms apart from 1 s, as the e2e helpers post them.
     func posted(_ events: [(Key, Bool)], every gap: UInt64 = 40) -> [KeyEvent] {
       events.enumerated().map { index, event in event.1 ? press(event.0, UInt64(index) * gap) : release(event.0, UInt64(index) * gap) }
     }
     let shiftTwice = [press(.leftShift, 0), release(.leftShift, 80), press(.leftShift, 200), release(.leftShift, 280)]
     return [
-      // What tests/e2e/e2e-panel-helper.swift posts for both Shifts.
       named(
         "the e2e's both-Shift events make one bothShifts, on the second press",
         posted([(.leftShift, true), (.rightShift, true), (.leftShift, false), (.rightShift, false)])),
@@ -497,7 +484,6 @@ enum KeyGesturesOracle: Oracle {
         }
       }
     }
-    /// Whether something in `range` of the history passes `test`.
     func within(_ history: Run, _ range: ClosedRange<Int>, _ test: (KeyEvent) -> Bool) -> Bool { history.actions[range].contains(where: test) }
     let lockOrFunction = { (event: KeyEvent) -> Bool in
       switch event {
@@ -532,7 +518,7 @@ enum KeyGesturesOracle: Oracle {
       some("a Shift change made while the other Shift is down is all that breaks a capture pair") { judged, history in
         judged.capture.contains { index, judgement in
           guard judgement.misses == [.interrupted], let pair = judgement.pair else { return false }
-          return judged.views[pair.firstDown...index].contains(where: \.inChord)
+          return judged.views[pair.firstDown...index].contains(where: \.shiftWhileOtherShiftDown)
             && !within(history, pair.firstDown...index) { if case .other = $0 { true } else { false } }
         }
       },
@@ -586,7 +572,6 @@ enum KeyGesturesOracle: Oracle {
   static func show(_ value: KeyGesture?) -> String { value.map { "\($0)" } ?? "nothing" }
 }
 
-/// Facts with no history to vary, so no oracle: the choices the settings window offers, and a keylog file's format.
 func checkKeyGestureExamples() {
   expectEqual(Modifier.captureChoices.contains(.command), false, "Command is not offered as the capture modifier")
   let text = "{\"keyCode\":56,\"flags\":131330,\"t\":5}\nnot an event\n{\"keyCode\":60,\"flags\":131334,\"t\":6}\n"

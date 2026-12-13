@@ -1,17 +1,14 @@
 import Foundation
 import MemoCore
 
-/// What the chord makes of an event.
 enum ChordView {
   case shifts(left: Bool, right: Bool, at: TimeInterval, others: Set<Modifier>)
   case interruption
-  case unseen
+  case ignored
 }
 
-/// Why an event that has both Shifts held does not fire.
 enum ChordMiss: Hashable { case late, interrupted, otherModifier, again }
 
-/// An event after which both Shifts are held, and the first Shift press of the chord it belongs to.
 struct ChordJudgement {
   let firstPress: Int
   let misses: Set<ChordMiss>
@@ -19,10 +16,6 @@ struct ChordJudgement {
   var fires: Bool { misses.isEmpty }
 }
 
-/// Judges every event after which both Shifts are held. A chord runs from a Shift press with neither held until both
-/// are up again. It fires once, on the press that first has both held, when that press is at most `maxSkew` after the
-/// chord's first press, no other input came between them, and from the first press through the second no modifier
-/// but Command was held. It carries Command when Command is held at the second press.
 func judgeChords(_ views: [ChordView], maxSkew: TimeInterval) -> [Int: ChordJudgement] {
   var first: (index: Int, time: TimeInterval)?
   var spoiled = Set<ChordMiss>()
@@ -30,7 +23,7 @@ func judgeChords(_ views: [ChordView], maxSkew: TimeInterval) -> [Int: ChordJudg
   var judged: [Int: ChordJudgement] = [:]
   for (index, view) in views.enumerated() {
     switch view {
-    case .unseen: continue
+    case .ignored: continue
     case .interruption: if first != nil && !bothSeen { spoiled.insert(.interrupted) }
     case .shifts(let left, let right, let time, let others):
       guard left || right else {
@@ -147,7 +140,7 @@ enum ShiftChordOracle: Oracle {
     var held = Set<Modifier>()
     var actions: [ShiftChordInput] = []
     for _ in 0..<(2 + random.next(12)) {
-      ms += keyDelay(&random, limits: [maxSkew ?? OwnerTiming.maxSkew])
+      ms += delayMilliseconds(&random, nearLimits: [maxSkew ?? OwnerTiming.maxSkew])
       let time = Double(ms) / 1000
       switch random.next(20) {
       case 0..<6: keys.left.toggle()
@@ -158,8 +151,8 @@ enum ShiftChordOracle: Oracle {
       default:
         let modifier = [Modifier.command, .command, .option, .control][random.next(4)]
         if held.remove(modifier) == nil { held.insert(modifier) }
-        // A caller may feed only Shift changes, so the detector can see Command appear with the next Shift change.
-        if random.next(4) == 0 { continue }
+        let seenOnlyWithTheNextShiftChange = random.next(4) == 0
+        if seenOnlyWithTheNextShiftChange { continue }
       }
       actions.append(.shifts(keys, at: time, alongside: held))
     }

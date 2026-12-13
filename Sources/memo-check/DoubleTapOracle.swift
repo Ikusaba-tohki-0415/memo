@@ -1,37 +1,27 @@
 import Foundation
 import MemoCore
 
-/// The owner's timing, as MemoCore's detectors default to it. A change there must change these too, on purpose.
 enum OwnerTiming {
   static let maxHold: TimeInterval = 0.25
   static let maxGap: TimeInterval = 0.35
   static let maxSkew: TimeInterval = 0.3
 }
 
-/// What a double tap of one watched modifier makes of an event.
 enum TapView {
   case press(at: TimeInterval, alone: Bool)
   case release(at: TimeInterval)
-  /// A key, click or scroll, or another modifier going down.
   case interruption
-  /// Another modifier going up.
-  case unseen
+  case ignored
 }
 
-/// Why a release does not complete a double tap.
 enum TapMiss: Hashable { case interrupted, notAlone, slowHold, lateSecond, tapUsed, noPair }
 
-/// A release of the watched modifier, and the press, release and press before it that it would complete.
 struct TapJudgement {
   let pair: (firstDown: Int, firstUp: Int, secondDown: Int)?
   let misses: Set<TapMiss>
   var fires: Bool { misses.isEmpty }
 }
 
-/// Judges every release. It completes a double tap when the watched events before it, other input set aside, are a
-/// press, a release and a press; each tap is held at most `maxHold`; the second press starts at most `maxGap` after the
-/// first release; nothing interrupts them; neither press has another modifier held; and the first tap did not already
-/// finish a double tap.
 func judgeTaps(_ views: [TapView], maxHold: TimeInterval, maxGap: TimeInterval) -> [Int: TapJudgement] {
   func watchedBefore(_ index: Int) -> (index: Int, interrupted: Bool)? {
     var interrupted = false
@@ -39,7 +29,7 @@ func judgeTaps(_ views: [TapView], maxHold: TimeInterval, maxGap: TimeInterval) 
       switch views[earlier] {
       case .press, .release: return (earlier, interrupted)
       case .interruption: interrupted = true
-      case .unseen: continue
+      case .ignored: continue
       }
     }
     return nil
@@ -65,8 +55,7 @@ func judgeTaps(_ views: [TapView], maxHold: TimeInterval, maxGap: TimeInterval) 
   return judged
 }
 
-/// A delay in milliseconds: mostly quick, and often at or just past one of `limits`, where the laws change answer.
-func keyDelay(_ random: inout Lcg, limits: [TimeInterval]) -> Int {
+func delayMilliseconds(_ random: inout Lcg, nearLimits limits: [TimeInterval]) -> Int {
   switch random.next(10) {
   case 0..<4: return 5 + random.next(120)
   case 4..<7:
@@ -118,7 +107,6 @@ enum DoubleTapLaw: OracleLaw {
 
 struct DoubleTapSetup {
   var modifier: Modifier
-  /// nil keeps the detector's defaults, which the model reads as the owner's timing.
   var timing: (maxHold: TimeInterval, maxGap: TimeInterval)?
 }
 
@@ -149,7 +137,7 @@ enum DoubleTapOracle: Oracle {
       switch input {
       case .otherInput: .interruption
       case .modifierDown(let key, let time, let alongside): key == watched ? .press(at: time, alone: alongside.isEmpty) : .interruption
-      case .modifierUp(let key, let time): key == watched ? .release(at: time) : .unseen
+      case .modifierUp(let key, let time): key == watched ? .release(at: time) : .ignored
       }
     }
   }
@@ -225,20 +213,19 @@ enum DoubleTapOracle: Oracle {
       }
     }
     for _ in 0..<(2 + random.next(10)) {
-      ms += keyDelay(&random, limits: [limit.maxHold, limit.maxGap])
+      ms += delayMilliseconds(&random, nearLimits: [limit.maxHold, limit.maxGap])
       let extra = random.next(10) == 0 ? others[random.next(others.count)] : nil
       switch random.next(20) {
       case 0..<8 where !held.contains(watched):
         move(watched, at: Double(ms) / 1000, extra: extra)
-        ms += keyDelay(&random, limits: [limit.maxHold, limit.maxGap])
+        ms += delayMilliseconds(&random, nearLimits: [limit.maxHold, limit.maxGap])
         move(watched, at: Double(ms) / 1000)
       case 0..<11: move(watched, at: Double(ms) / 1000, extra: extra)
       case 11..<14: actions.append(.otherInput(at: Double(ms) / 1000))
       case 14..<18: move(others[random.next(others.count)], at: Double(ms) / 1000)
       default:
-        // A release whose press the detector never saw, as when MEMO starts with a key held.
-        let key = Modifier.allCases[random.next(4)]
-        if !held.contains(key) { actions.append(.modifierUp(key, at: Double(ms) / 1000)) }
+        let neverPressed = Modifier.allCases[random.next(4)]
+        if !held.contains(neverPressed) { actions.append(.modifierUp(neverPressed, at: Double(ms) / 1000)) }
       }
     }
     return History(setup: setup, actions: actions)
@@ -287,7 +274,6 @@ enum DoubleTapOracle: Oracle {
     ]
   }
 
-  /// The holds and the gap of a judged pair, in seconds.
   static func spans(_ judgement: TapJudgement, release: Int, _ history: Run) -> (firstHold: TimeInterval, gap: TimeInterval, secondHold: TimeInterval)? {
     guard let pair = judgement.pair else { return nil }
     let time = { (index: Int) -> TimeInterval in
