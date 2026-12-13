@@ -29,7 +29,6 @@ func render(_ sections: [SectionSight]) -> String {
   }.joined(separator: " / ")
 }
 
-/// Where moved notes land, by key: before a note, at the end of a section, or in the slot just below a note.
 enum Slot: Equatable {
   case before(Int)
   case end(Int)
@@ -132,7 +131,6 @@ enum BoardLaw: OracleLaw {
   }
 }
 
-/// The board as the requirement describes it, in the oracle's own terms.
 struct BoardModel {
   var sections: [SectionSight]
 
@@ -348,8 +346,7 @@ extension BoardAction {
     }
   }
 
-  /// The note keys this action hands out.
-  var creates: Int? {
+  var namedKey: Int? {
     switch self {
     case .add(_, _, let key), .saveEdit(_, _, _, _, let key): key
     default: nil
@@ -357,7 +354,6 @@ extension BoardAction {
   }
 }
 
-/// Plays actions on a real Board, mapping keys to the ids production hands out.
 private struct BoardPlayer {
   var board: Board
   var notes: [Int: NoteID] = [:]
@@ -458,7 +454,7 @@ private struct BoardPlayer {
 
 private let sampleNames = ["u1", "u2", "w1", "w2", "w3", "h1", "h2"]
 
-/// The old checks' sample: untitled u1, u2 (done); Work w1 w2 w3; Home h1 h2; Archive empty.
+/// Untitled u1, u2 (done); Work w1 w2 w3; Home h1 h2; Archive empty.
 private var sample: [SectionSight] {
   func notes(_ names: String...) -> [NoteSight] {
     names.map { NoteSight(key: sampleNames.firstIndex(of: $0)!, text: $0, done: $0 == "u2") }
@@ -518,7 +514,7 @@ enum BoardOracle: Oracle {
     var present = named
     var sectionKeys = Set(board.sections.map { $0.key! })
     for action in history.actions {
-      if let key = action.creates {
+      if let key = action.namedKey {
         guard !named.contains(key) else { return false }
         named.insert(key)
       }
@@ -909,7 +905,7 @@ enum BoardOracle: Oracle {
       some("reorder clamps below zero") { step in
         if case .reorder(let key, let index) = step.action { index < 0 && step.before.has(key) } else { false }
       },
-      some("addSection keeps a title of several lines on one") { if case .addSection(let t, _) = $0.action { t.contains("\n") && t.contains("T") } else { false } },
+      some("addSection keeps a title of several lines on one") { if case .addSection(let t, _) = $0.action { t.contains("\n") && !BoardModel.singleLine(t).isEmpty } else { false } },
       some("a titled section is renamed") { step in
         if case .renameSection(let s, _) = step.action { step.before.section(s).map { $0 > 0 } == true } else { false }
       },
