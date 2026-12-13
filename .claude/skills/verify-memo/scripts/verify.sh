@@ -57,7 +57,7 @@ build_drag_fixtures() {
   local out="$base/$name"
   mkdir -p "$base"
   if [[ ! -x "$bin" || "$src" -nt "$bin" || -n "$(find "$root/Sources/MemoCore" -name '*.swift' -newer "$bin" | head -1)" ]]; then
-    swiftc -O -parse-as-library "$root"/Sources/MemoCore/*.swift "$src" -o "$bin" || { fail "drag-fixtures.swift did not build"; return 1; }
+    swiftc -O -swift-version 6 -parse-as-library "$root"/Sources/MemoCore/*.swift "$src" -o "$bin" || { fail "drag-fixtures.swift did not build"; return 1; }
     rm -rf "$base/drag-fixtures" "$base/drag-board"
   fi
   [[ -f "$out/cases.json" ]] || "$bin" ${2:+"$2"} "$out" > "$base/$name.log" || { fail "drag-fixtures did not finish; see $base/$name.log"; return 1; }
