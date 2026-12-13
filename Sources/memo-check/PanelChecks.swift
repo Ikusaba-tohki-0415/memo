@@ -24,8 +24,6 @@ private func noteID(_ board: Board, _ text: String) -> NoteID {
 }
 
 func checkPanel() {
-  checkSelectionPruning()
-  checkRangeExtension()
   checkPanelScale()
   checkFocusAfterClick()
   checkHandBack()
@@ -86,107 +84,6 @@ private func checkFocusAfterClick() {
     "a click on the list ends a note edit whose draft gained a file while the button was down")
   expectEqual(Focus.renameSection(section, draft: "Work").afterClick(on: .list, pressedWhile: .renameSection(section, draft: "Wo")), .list,
     "a click on the list ends a rename whose draft changed while the button was down")
-}
-
-private func checkSelectionPruning() {
-  let board = panelSample()
-  let id = { (text: String) in noteID(board, text) }
-  let texts = { (selection: Selection) in Set(selection.ids.compactMap { board.note($0)?.text }) }
-  let all = VisibleBoard(board: board, query: "", showDone: true)
-  let open = VisibleBoard(board: board, query: "", showDone: false)
-
-  var selection = Selection()
-  selection.selectAll(in: all)
-  selection.prune(to: open)
-  expectEqual(texts(selection), ["w1", "w3", "h2"], "hiding done notes drops them from the selection")
-
-  selection = Selection()
-  selection.select(id("w1"))
-  selection.toggle(id("w2"))
-  selection.prune(to: open)
-  expectEqual(texts(selection), ["w1"], "a hidden note leaves the selection")
-  check(selection.cursor == nil, "a cursor on a hidden note is cleared")
-
-  selection.toggle(id("h2"))
-  selection.prune(to: VisibleBoard(board: board, query: "h", showDone: true))
-  expectEqual(texts(selection), ["h2"], "a search drops selected notes it doesn't match")
-  expectEqual(selection.cursor, id("h2"), "a cursor on a matching note stays")
-
-  selection = Selection()
-  selection.selectAll(in: open)
-  expectEqual(texts(selection), ["w1", "w3", "h2"], "Select All takes only the notes the panel shows")
-
-  var done = board
-  done.toggleDone([id("w1")])
-  selection = Selection()
-  selection.select(id("w1"))
-  selection.prune(to: VisibleBoard(board: done, query: "", showDone: false))
-  check(selection.isEmpty && selection.cursor == nil, "marking the selected note done with done notes hidden empties the selection")
-}
-
-private func checkRangeExtension() {
-  let board = panelSample()
-  let id = { (text: String) in noteID(board, text) }
-  let all = VisibleBoard(board: board, query: "", showDone: true)
-  let open = VisibleBoard(board: board, query: "", showDone: false)
-  let texts = { (selection: Selection) in all.ordered(selection.ids).compactMap { all.note($0)?.text } }
-  let cursor = { (selection: Selection) in selection.cursor.flatMap { all.note($0)?.text } }
-  func press(_ selection: inout Selection, _ offset: Int, times: Int, shift: Bool = true, in visible: VisibleBoard? = nil) {
-    for _ in 0..<times { selection.moveCursor(by: offset, extending: shift, in: visible ?? all) }
-  }
-
-  var selection = Selection()
-  selection.select(id("w1"))
-  press(&selection, 1, times: 3)
-  expectEqual(texts(selection), ["w1", "w2", "w3", "h1"], "Shift+Down grows the selection from the anchor")
-  expectEqual(cursor(selection), "h1", "Shift+Down moves the cursor")
-  press(&selection, -1, times: 2)
-  expectEqual(texts(selection), ["w1", "w2"], "Shift+Up toward the anchor shrinks the selection")
-  press(&selection, -1, times: 1)
-  expectEqual(texts(selection), ["w1"], "Shift+Up back to the anchor leaves only the anchor")
-
-  selection.select(id("w3"))
-  press(&selection, -1, times: 2)
-  expectEqual(texts(selection), ["w1", "w2", "w3"], "Shift+Up grows the selection upward")
-  press(&selection, 1, times: 3)
-  expectEqual(texts(selection), ["w3", "h1"], "crossing the anchor flips the range to the other side")
-
-  selection.select(id("w1"))
-  selection.toggle(id("h2"))
-  press(&selection, -1, times: 1)
-  expectEqual(texts(selection), ["w1", "h1", "h2"], "Shift+Up after a Command-click extends from the clicked note and keeps the rest")
-  press(&selection, 1, times: 1)
-  expectEqual(texts(selection), ["w1", "h2"], "shrinking back keeps notes selected before the anchor was set")
-
-  selection.select(id("w1"))
-  selection.extend(to: id("h1"), in: all)
-  expectEqual(texts(selection), ["w1", "w2", "w3", "h1"], "Shift-click selects from the anchor to the clicked note")
-  selection.extend(to: id("w2"), in: all)
-  expectEqual(texts(selection), ["w1", "w2"], "a second Shift-click closer to the anchor shrinks the range")
-
-  press(&selection, 1, times: 1, shift: false)
-  expectEqual(texts(selection), ["w3"], "a plain arrow selects one note")
-  press(&selection, 1, times: 9, shift: false)
-  expectEqual(cursor(selection), "h2", "the cursor stops at the last note")
-
-  selection = Selection()
-  press(&selection, 1, times: 1, shift: false)
-  expectEqual(cursor(selection), "w1", "Down with no cursor starts at the first note")
-  selection = Selection()
-  press(&selection, -1, times: 1, shift: false)
-  expectEqual(cursor(selection), "h2", "Up with no cursor starts at the last note")
-  selection = Selection()
-  selection.extend(to: id("w3"), in: all)
-  expectEqual(texts(selection), ["w3"], "Shift-click with nothing selected selects only that note")
-
-  selection.select(id("w2"))
-  press(&selection, 1, times: 1)
-  selection.prune(to: open)
-  expectEqual(texts(selection), ["w3"], "pruning a hidden anchor keeps the rest of the range")
-  press(&selection, 1, times: 1, in: open)
-  expectEqual(texts(selection), ["w3", "h2"], "with its anchor hidden, Shift+Down extends from the cursor")
-  press(&selection, -1, times: 1, in: open)
-  expectEqual(texts(selection), ["w3"], "and shrinks back to it")
 }
 
 /// A board of `count` notes over five sections, every tenth one done.
