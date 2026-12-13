@@ -13,6 +13,9 @@ import os
 enum Diagnostics {
   static let input = Logger(subsystem: "io.github.ikusaba-tohki-0415.memo", category: "input")
   static let drop = Logger(subsystem: "io.github.ikusaba-tohki-0415.memo", category: "drop")
+  /// Each step of a card drag, from the gesture to the end of AppKit's drag session, for `log show --signpost`. The
+  /// verify-memo skill's drag bench lines them up with what the receiving page saw.
+  static let drag = OSSignposter(subsystem: "io.github.ikusaba-tohki-0415.memo", category: "drag")
 
   struct Trust: Equatable {
     var accessibility: Bool

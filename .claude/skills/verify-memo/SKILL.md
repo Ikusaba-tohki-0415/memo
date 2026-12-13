@@ -18,6 +18,8 @@ In Claude Code in this repo, run every `$V` call that starts MEMO or sends input
 ```sh
 $V launch                 # build/MEMO.app; rebuilt with scripts/bundle.sh when Sources is newer
 $V launch path/to/MEMO.app
+$V launch --drag-fixtures # the drag bench's notes instead of the four-card seed
+$V launch --drag-board    # the drag bench's 80-note board, the size of a real one
 ```
 
 In order, `launch` does the following.
@@ -28,6 +30,8 @@ In order, `launch` does the following.
 4. It seeds `build/verify-memo/run/data/notes.md` with four cards and four attachments, which `features/README.md` lists.
 5. It starts the app through LaunchServices (`memo_launch`), so the app runs on its own Accessibility grant and not the terminal's.
 6. It waits for the key tap line (`memo_require_own_trust`) and for MEMO to answer accessibility.
+
+A card drag's file copies go to `build/verify-memo/run/drag-tmp` (`MEMO_DRAG_DIR`), not to the temporary folder the owner's MEMO sweeps.
 
 `launch` passes its environment on to MEMO through `memo_launch`, so `MEMO_GEMINI_URL` and `MEMO_GEMINI_KEY` set in front of `$V launch` point Ask at a fake Gemini ([features/ask.md](features/ask.md)). Without them, MEMO gets a blank key and never reads the owner's.
 
@@ -69,6 +73,20 @@ Stable handles: done circles `#circle` and `#checkmark.circle.fill`, which the d
 
 Feature recipes live in [features/README.md](features/README.md). Start there, then open the feature's file.
 
+## Drag bench
+
+```sh
+$V launch --drag-fixtures
+$V drag-bench --n 20                       # every case, profile and source; options in features/drag-bench.md
+$V drag-bench --sources control --n 20     # the control alone
+$V drag-bench --n 3 --frames               # also record the drag image on screen, to check R1 and R2
+$V mouselog build/mouse/me.jsonl           # record your drags, Control-C to end
+$V drag-bench --mouselog build/mouse/me.jsonl --only-profiles mouselog   # replay only them
+$V stop
+```
+
+`drag-bench` plays timed card drags with real mouse events onto `tests/probes/drop-record.html` in a throwaway Chrome beside the panel, from MEMO and from a control source that is not MEMO, and classes every trial from the page's record and MEMO's drag signposts on one clock. It also times how soon the drag image comes up (R1) and how closely it follows the pointer (R2). [features/drag-bench.md](features/drag-bench.md) holds the recipe, the speed profiles, the clock alignment and the classes. Run it with `run_in_background: true`, like every on-screen call. It waits while a person uses the mouse or keyboard and replaces any trial they touched. Its evidence is a `bench-<time>/` folder inside the run's evidence folder.
+
 ## Evidence
 
 Everything lands in `build/verify-memo/evidence/<YYYYmmdd-HHMMSS>/`, and `build/verify-memo/last` links to the newest run. `$V evidence` prints the folder.
@@ -98,7 +116,8 @@ It never deletes the evidence. If anything was not put back, it keeps `run/` and
 
 ## Helpers
 
-- `scripts/verify.sh` handles `launch [APP]`, `doctor`, `drive CMD …`, `stop`, and `evidence`. Its header lists the same.
+- `scripts/verify.sh` handles `launch [--drag-fixtures] [APP]`, `doctor`, `drive CMD …`, `drag-bench …`, `mouselog FILE`, `stop`, and `evidence`. Its header lists the same.
+- `scripts/drag-bench.swift`, `scripts/drag-bench.py`, `scripts/drag-fixtures.swift`, `scripts/drag-speeds.json` and `scripts/mouselog.swift` are the drag bench's driver and control source, analysis, notes, speed profiles and recorder. `verify.sh` builds the Swift ones into `build/verify-memo/`.
 - `scripts/memo-drive.swift` is the driver. `swiftc -O` builds it, and `verify.sh` does that for you. `build/verify-memo/memo-drive --help` prints its commands. Two commands run without a MEMO, and `launch` and `stop` use them: `memo-drive seed DIR` and `memo-drive clipboard save|restore FILE`.
 - The repo's own on-screen suites, `tests/e2e/e2e-panel.sh` and `tests/e2e/e2e-capture.sh`, assert scripted scenarios. This skill is for exploring and proving one change by hand. Use those suites for regression.
 

@@ -14,6 +14,11 @@ enum SelfCheck {
   /// Keys from the keyboard, not sent by a check, that reached an offscreen window: the owner's typing in another app.
   private static var foreignKeys = 0
 
+  /// Raised by an observation's onChange, which may run on any thread.
+  private final class Flag: @unchecked Sendable {
+    var raised = false
+  }
+
   private static func check(_ ok: Bool, _ label: String) {
     if ok { passed += 1 } else { failures.append(label); print("FAIL  \(label)") }
   }
@@ -59,6 +64,8 @@ enum SelfCheck {
     checkDrawingHistoryButtons()
     checkPanelClicks(dir)
     checkDeleteDone(dir)
+    checkDragRedraws(dir)
+    checkDragImage()
     checkLongMessage()
     checkTurnedPhotoTile(dir)
     checkHighlightDuringCapture()
@@ -883,6 +890,13 @@ enum SelfCheck {
         textDrag.count == 1 && NoteDrag.ids(from: textDrag[0].data(forType: notesType)) == [text.id] && files(textDrag).isEmpty
           && textDrag[0].string(forType: .string) == text.text,
         "a text note's card drags out as the note and its text, and no file: \(textDrag.map(\.types))")
+      // A write to `state` redraws the list, and AppKit's drag waits for that redraw before the session begins
+      // (features/drag-bench.md, "Responsiveness").
+      model.setFocus(.list)
+      let redrawn = Flag()
+      withObservationTracking { _ = model.state } onChange: { redrawn.raised = true }
+      _ = model.dragItems(text.id)
+      check(!redrawn.raised, "a drag of the selected card leaves the panel's state alone")
     }
     model.state.selection = Selection()
 
@@ -1550,6 +1564,78 @@ enum SelfCheck {
     check(!model.state.confirmingDeleteDone, "with no done notes the button asks nothing")
   }
 
+  /// The common drag: both Shifts open the panel with the keyboard in the composer, and the card grabbed is not the one
+  /// selected.
+  private static func checkDragRedraws(_ dir: URL) {
+    let notes = dir.appendingPathComponent("redraws.md")
+    try? ("## Inbox\n" + (1...12).map { "- [ ] card \($0)" }.joined(separator: "\n") + "\n").write(to: notes, atomically: true, encoding: .utf8)
+    let store = BoardStore(fileURL: notes)
+    let model = PanelModel(store: store, prefs: Preferences(defaults: Snapshot.defaults), capturer: Capturer())
+    NoteCard.bodies = 0
+    let controller = PanelController(model: model, remembersFrame: false)
+    let window = controller.window
+    window.setFrame(NSRect(x: -20000, y: -20000, width: 340, height: 900), display: true)
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    func pump() { spin(timeout: 0.3) { false } }
+    let cards = store.board.allNotes.map(\.id)
+    pump()
+    check(NoteCard.bodies >= cards.count, "the redraw check's panel draws all \(cards.count) cards (\(NoteCard.bodies) drawn)")
+    model.click(cards[1], modifiers: [])
+    model.setFocus(.composer)
+    pump()
+    NoteCard.bodies = 0
+    let changed = Flag()
+    withObservationTracking { _ = model.state } onChange: { changed.raised = true }
+    _ = model.dragItems(cards[4])
+    pump()
+    check(!changed.raised && NoteCard.bodies == 0, "the start of a drag of a card not selected changes nothing the panel shows (\(NoteCard.bodies) cards redrawn)")
+    model.endDrag(cards[4])
+    pump()
+    check(model.state.selection.ids == [cards[4]] && model.state.focus == .list, "the drag's end selects its card and takes the keyboard to the list")
+    check((1...2).contains(NoteCard.bodies), "the drag's end redraws the two cards whose look it changed, not all \(cards.count) (\(NoteCard.bodies) redrawn)")
+  }
+
+  /// A card wider than `NoteDrag.imageWidth` drags as its own pixels at that width, in its own shape, with the spot the
+  /// pointer grabbed still under the pointer. A narrower card drags at its own size.
+  private static func checkDragImage() {
+    final class Card: NSView {
+      override var isFlipped: Bool { true }
+      override func draw(_ dirtyRect: NSRect) {
+        NSColor.systemRed.setFill()
+        bounds.fill()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height / 2).fill()
+      }
+    }
+    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+    let view = Card(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    window.contentView = view
+    let card = CGRect(x: 40, y: 20, width: 316, height: 236)
+    let point = CGPoint(x: 40 + 79, y: 20 + 177)
+    guard let (frame, image) = NoteDrag.picture(of: view, card: card, at: point),
+      let bitmap = image.representations.first as? NSBitmapImageRep
+    else { return check(false, "a card's drag image is made") }
+    let width = NoteDrag.imageWidth
+    check(abs(frame.width - width) < 0.01, "a 316 pt card drags as an image \(Int(width)) pt wide (\(frame.width) pt)")
+    check(abs(frame.height / frame.width - card.height / card.width) < 0.01, "the drag image keeps the card's shape (\(frame.size))")
+    check(
+      abs((point.x - frame.minX) / frame.width - 0.25) < 0.01 && abs((point.y - frame.minY) / frame.height - 0.75) < 0.01,
+      "the spot the pointer grabbed stays under the pointer (frame \(frame), pointer \(point))")
+    check(
+      bitmap.pixelsWide == Int((width * window.backingScaleFactor).rounded()),
+      "the drag image has the pixels of its own size (\(bitmap.pixelsWide) wide at scale \(window.backingScaleFactor))")
+    func color(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+      bitmap.colorAt(x: Int(x * CGFloat(bitmap.pixelsWide)), y: Int(y * CGFloat(bitmap.pixelsHigh)))?.usingColorSpace(.sRGB)
+    }
+    let corner = color(0.25, 0.25), rest = color(0.75, 0.75)
+    check(
+      (corner?.blueComponent ?? 0) > 0.6 && (corner?.redComponent ?? 1) < 0.4 && (rest?.redComponent ?? 0) > 0.6 && (rest?.blueComponent ?? 1) < 0.4,
+      "the drag image shows the card's own pixels, scaled (corner \(String(describing: corner)), rest \(String(describing: rest)))")
+    let narrow = CGRect(x: 10, y: 10, width: 120, height: 80)
+    let small = NoteDrag.picture(of: view, card: narrow, at: CGPoint(x: 50, y: 50))
+    check(small?.frame == narrow, "a card narrower than \(Int(width)) pt drags at its own size (\(String(describing: small?.frame)))")
+  }
 
   /// A message that says what a drop carried and why it was refused is long. The HUD shows all of it, long enough to read.
   /// Measured by the label at the size the HUD gives it, with the types a Chrome drag carries.

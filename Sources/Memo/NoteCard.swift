@@ -2,22 +2,23 @@ import AppKit
 import MemoCore
 import SwiftUI
 
+/// A card reads nothing of `model.state`, which every change writes: what it shows of it comes in as `look`.
 struct NoteCard: View {
   let model: PanelModel
   let note: Note
+  let look: CardLook
   @State private var fullHeight: CGFloat = 0
   @State private var clampedHeight: CGFloat = 0
+  /// The selfcheck counts these to see which cards a change redraws.
+  static var bodies = 0
 
-  private var isSelected: Bool { model.state.selection.contains(note.id) }
-  private var isExpanded: Bool { model.state.expanded.contains(note.id) }
-  private var isEditing: Bool { model.state.editingNote == note.id }
   private var isHighlighted: Bool { model.capturer.state == .added(note.id) }
-  private var isDropTarget: Bool { model.state.attachDrop == .note(note.id) }
-  private var isLong: Bool { isExpanded || fullHeight > clampedHeight + 1 }
+  private var isLong: Bool { look.isExpanded || fullHeight > clampedHeight + 1 }
 
   /// The done circle sits above the card rather than inside it, so its clicks never reach the card's
   /// double-click gesture and a click on the card followed by one on the circle toggles instead of editing.
   var body: some View {
+    let _ = Self.bodies += 1
     let glyph = note.isDone ? "checkmark.circle.fill" : "circle"
     let (body, attachments) = Attachments.split(note.text)
     let blocks = MarkdownBlock.parse(body)
@@ -40,7 +41,7 @@ struct NoteCard: View {
 
       HStack(alignment: .top, spacing: 8) {
         Color.clear.frame(width: 16, height: 17)
-        if isEditing {
+        if look.isEditing {
           DraftField(model: model, prompt: "", axis: .vertical)
             .font(.system(size: 13))
         } else {
@@ -57,12 +58,12 @@ struct NoteCard: View {
         // The click's own flags, not NSEvent.modifierFlags, which is the live keyboard state.
         TapGesture().onEnded { model.click(note.id, modifiers: NSApp.currentEvent?.modifierFlags ?? []) })
     }
-    .contextMenu { menu }
+    .contextMenu { CardMenu(model: model, id: note.id, isLong: isLong) }
     .animation(.easeOut(duration: 0.5), value: isHighlighted)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(spoken(blocks, attachments))
     .accessibilityValue(note.isDone ? "Done" : "")
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityAddTraits(look.isSelected ? .isSelected : [])
     .accessibilityAction { model.click(note.id, modifiers: []) }
     .accessibilityAction(named: "Toggle Done") { model.perform(.toggleDone, on: [note.id]) }
     .accessibilityAction(named: "Edit") { model.perform(.edit, on: [note.id]) }
@@ -81,13 +82,13 @@ struct NoteCard: View {
 
   private func text(_ blocks: [MarkdownBlock]) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      NoteText(blocks: blocks, isCollapsed: !isExpanded, fades: isLong && !isExpanded)
+      NoteText(blocks: blocks, isCollapsed: !look.isExpanded, fades: isLong && !look.isExpanded)
         .font(.system(size: 13))
         .strikethrough(note.isDone)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { clampedHeight = $0 }
         .background(alignment: .topLeading) {
-          if !isExpanded {
+          if !look.isExpanded {
             NoteText(blocks: blocks, isCollapsed: false)
               .font(.system(size: 13))
               .fixedSize(horizontal: false, vertical: true)
@@ -96,7 +97,7 @@ struct NoteCard: View {
           }
         }
       if isLong {
-        Button(isExpanded ? "Collapse" : "Expand") { model.perform(.expand, on: [note.id]) }
+        Button(look.isExpanded ? "Collapse" : "Expand") { model.perform(.expand, on: [note.id]) }
           .buttonStyle(.plain)
           .font(.system(size: 11, weight: .medium))
           .foregroundStyle(Color.memoAccent)
@@ -113,16 +114,23 @@ struct NoteCard: View {
   private var background: some View {
     let shape = RoundedRectangle(cornerRadius: 9)
     let fill: Color =
-      isHighlighted || isDropTarget
+      isHighlighted || look.isDropTarget
       ? Color.memoAccent.opacity(0.22)
-      : isSelected ? Color.memoAccent.opacity(0.11) : Color(nsColor: .controlBackgroundColor).opacity(0.7)
-    let emphasized = isSelected || isEditing || isDropTarget
+      : look.isSelected ? Color.memoAccent.opacity(0.11) : Color(nsColor: .controlBackgroundColor).opacity(0.7)
+    let emphasized = look.isSelected || look.isEditing || look.isDropTarget
     let stroke: Color = emphasized ? Color.memoAccent.opacity(0.55) : Color.primary.opacity(0.07)
     return shape.fill(fill).strokeBorder(stroke, lineWidth: emphasized ? 1 : 0.5)
   }
+}
 
-  @ViewBuilder private var menu: some View {
-    let ids = model.targets(for: note.id)
+/// A card's context menu, a view of its own: what it reads of the selection and the board stays out of the card.
+private struct CardMenu: View {
+  let model: PanelModel
+  let id: NoteID
+  let isLong: Bool
+
+  var body: some View {
+    let ids = model.targets(for: id)
     item(.copy, ids)
     item(.copyAsList, ids)
     Divider()

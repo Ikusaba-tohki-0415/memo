@@ -10,6 +10,10 @@ final class PanelModel {
       moveOn()
     }
   }
+  /// Where notes dragged over the panel would go, which an insertion line shows. Kept out of `state`, which the list
+  /// reads: a card drag sets this as it begins and on each card it crosses, and a write to `state` rebuilds the list
+  /// while the drag image waits (features/drag-bench.md, "Responsiveness").
+  private(set) var dropTarget: Placement?
   let store: BoardStore
   let prefs: Preferences
   let capturer: Capturer
@@ -141,12 +145,23 @@ final class PanelModel {
     store.update { $0.move(ids, to: section) }
   }
 
-  /// Dragging a note outside the selection selects it alone, like a click. Dragging one inside takes the whole selection.
+  /// Dragging a note outside the selection drags it alone. Dragging one inside takes the whole selection. The drag
+  /// changes nothing the panel shows until it ends (`endDrag`): SwiftUI redraws what a change touches on the thread
+  /// that starts AppKit's drag session and moves its image (features/drag-bench.md, "Responsiveness").
   func beginDrag(_ id: NoteID) -> [NoteID] {
+    aim(nil)
+    return state.selection.contains(id) ? visible.ordered(state.selection.ids) : [id]
+  }
+
+  /// A dragged card ends up selected alone, like a clicked one, with the keyboard on the list.
+  func endDrag(_ id: NoteID) {
     setFocus(.list)
     if !state.selection.contains(id) { select(id) }
-    state.dropTarget = nil
-    return visible.ordered(state.selection.ids)
+  }
+
+  /// Written only when it changes: an unchanged write still redraws what reads it.
+  func aim(_ target: Placement?) {
+    if dropTarget != target { dropTarget = target }
   }
 
   func drop(_ ids: [NoteID], at placement: Placement) {

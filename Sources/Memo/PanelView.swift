@@ -104,7 +104,8 @@ struct PanelView: View {
               .id(section.id)
             ForEach(section.notes) { note in
               NoteRow(
-                model: model, note: note, section: section.id, isLast: note.id == section.notes.last?.id)
+                model: model, note: note, look: model.state.look(of: note.id), section: section.id,
+                isLast: note.id == section.notes.last?.id)
               .id(note.id)
             }
           }
@@ -205,28 +206,27 @@ struct NoteRow: View {
 
   let model: PanelModel
   let note: Note
+  let look: CardLook
   let section: SectionID
   let isLast: Bool
   @State private var size: CGSize = .zero
 
   var body: some View {
-    NoteCard(model: model, note: note)
+    NoteCard(model: model, note: note, look: look)
       .simultaneousGesture(
         DragGesture(minimumDistance: 4).onChanged { drag in
-          guard model.state.editingNote != note.id else { return }
-          NoteDrag.begin(event: NSApp.currentEvent, pointer: drag.location, size: CGSize(width: size.width, height: size.height - Self.gap)) {
-            model.dragItems(note.id)
-          }
+          NoteDrag.begin(
+            event: NSApp.currentEvent, editing: look.isEditing, pointer: drag.location,
+            size: CGSize(width: size.width, height: size.height - Self.gap)
+          ) { model.dragItems(note.id) } ended: { model.endDrag(note.id) }
         }
       )
       .padding(.bottom, Self.gap)
       .contentShape(Rectangle())
       .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
-      .overlay(alignment: .top) {
-        if model.state.dropTarget == .before(note.id) { InsertionLine().offset(y: -Self.gap / 2 - 1) }
-      }
+      .overlay(alignment: .top) { InsertionMark(model: model, placement: .before(note.id)).offset(y: -Self.gap / 2 - 1) }
       .overlay(alignment: .bottom) {
-        if isLast, model.state.dropTarget == .end(of: section) { InsertionLine().offset(y: -Self.gap / 2 + 1) }
+        if isLast { InsertionMark(model: model, placement: .end(of: section)).offset(y: -Self.gap / 2 + 1) }
       }
       .onDrop(
         of: UTType.notesOrAttachable,
@@ -242,7 +242,7 @@ struct SectionHeader: View {
 
   var body: some View {
     let isTarget = model.targetSection.id == section.id
-    let isDropTarget = model.state.dropTarget == .end(of: section.id)
+    let isDropTarget = model.dropTarget == .end(of: section.id)
     HStack(spacing: 8) {
       if model.state.renamingSection == section.id {
         DraftField(model: model, prompt: "Section name")

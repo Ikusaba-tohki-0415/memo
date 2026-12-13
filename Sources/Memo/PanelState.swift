@@ -19,6 +19,15 @@ struct Titling {
   let revision: Int
 }
 
+/// What a card shows of the panel's state. The list hands each card its own look, so a change to the state redraws only
+/// the cards whose look it changes (features/drag-bench.md, "Responsiveness").
+struct CardLook: Equatable {
+  var isSelected = false
+  var isExpanded = false
+  var isEditing = false
+  var isDropTarget = false
+}
+
 struct PanelState {
   var selection = Selection()
   var focus: Focus = .list
@@ -26,7 +35,6 @@ struct PanelState {
   var draft = ""
   var expanded: Set<NoteID> = []
   var target: SectionID?
-  var dropTarget: Placement?
   /// Attachments added in the composer that its note does not hold yet.
   var pending: [Attachment] = []
   /// What a file being dragged over the panel would attach to.
@@ -42,6 +50,12 @@ struct PanelState {
   var fieldMoves = 0
   /// The "Delete N done notes?" dialog is up.
   var confirmingDeleteDone = false
+
+  func look(of id: NoteID) -> CardLook {
+    CardLook(
+      isSelected: selection.contains(id), isExpanded: expanded.contains(id), isEditing: editingNote == id,
+      isDropTarget: attachDrop == .note(id))
+  }
 
   var editingNote: NoteID? {
     if case .editNote(let id, _) = focus { id } else { nil }

@@ -161,13 +161,13 @@ struct NoteDropDelegate: DropDelegate {
   }
 
   func dropExited(info: DropInfo) {
-    model.state.dropTarget = nil
+    model.aim(nil)
     takesFiles(info)?.dropExited(info: info)
   }
 
   func performDrop(info: DropInfo) -> Bool {
     if let files = takesFiles(info) { return files.performDrop(info: info) }
-    model.state.dropTarget = nil
+    model.aim(nil)
     let target = placement(info.location)
     let provider = info.itemProviders(for: [.memoNotes]).first
     Diagnostics.drop.notice(
@@ -181,10 +181,7 @@ struct NoteDropDelegate: DropDelegate {
     return true
   }
 
-  private func aim(at location: CGPoint) {
-    let target = placement(location)
-    if model.state.dropTarget != target { model.state.dropTarget = target }
-  }
+  private func aim(at location: CGPoint) { model.aim(placement(location)) }
 }
 
 struct InsertionLine: View {
@@ -194,5 +191,16 @@ struct InsertionLine: View {
       .frame(height: 2)
       .padding(.horizontal, 2)
       .allowsHitTesting(false)
+  }
+}
+
+/// The insertion line, while notes dragged over the panel would go to `placement`. A view of its own, so a new drop
+/// target redraws these and not the cards around them.
+struct InsertionMark: View {
+  let model: PanelModel
+  let placement: Placement
+
+  var body: some View {
+    if model.dropTarget == placement { InsertionLine() }
   }
 }

@@ -7,6 +7,8 @@ final class MemoPanel: NSPanel {
   var closeHandler: () -> Void = {}
   var pressed: (PanelClick) -> Void = { _ in }
   var released: () -> Void = {}
+  /// A press on the list that only made the panel key, until the button moves or comes up.
+  private var withheld: NSEvent?
 
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
@@ -21,11 +23,35 @@ final class MemoPanel: NSPanel {
 
   /// SwiftUI's list does not take the keyboard when clicked, so a text field would keep it. The press is classified
   /// before SwiftUI sees it and the release is reported after SwiftUI has acted on it, whatever the click turned out to be.
+  ///
+  /// A press on a panel that is not key reaches only a view that takes the first mouse, and a card does not, so a card
+  /// dragged right after a click in another app never left the panel. That press is held back until the button has
+  /// moved 4 pt, the card drag's minimum distance, and then given to SwiftUI: the drag begins, and a click still only
+  /// makes the panel key.
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown, keyHandler(event) { return }
-    if event.type == .leftMouseDown { pressed(click(at: event.locationInWindow)) }
+    if event.type == .leftMouseDown {
+      let click = click(at: event.locationInWindow)
+      withheld = click == .list && withholds(event) ? event : nil
+      pressed(click)
+    }
+    if event.type == .leftMouseDragged, let press = withheld,
+      hypot(event.locationInWindow.x - press.locationInWindow.x, event.locationInWindow.y - press.locationInWindow.y) >= 4
+    {
+      withheld = nil
+      super.sendEvent(press)
+    }
     super.sendEvent(event)
-    if event.type == .leftMouseUp { released() }
+    if event.type == .leftMouseUp {
+      withheld = nil
+      released()
+    }
+  }
+
+  /// AppKit keeps this press from the view under it.
+  private func withholds(_ event: NSEvent) -> Bool {
+    guard !isKeyWindow, let content = contentView else { return false }
+    return content.hitTest(content.convert(event.locationInWindow, from: nil))?.acceptsFirstMouse(for: event) != true
   }
 
   private func click(at point: NSPoint) -> PanelClick {
