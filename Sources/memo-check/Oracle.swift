@@ -10,6 +10,7 @@ func registeredOracles() -> [OracleEntry] {
     OracleEntry(MergeOracle.self),
     OracleEntry(MarkdownEscapeOracle.self),
     OracleEntry(HTMLShapeOracle.self),
+    OracleEntry(MarkdownBlockOracle.self),
   ]
 }
 
