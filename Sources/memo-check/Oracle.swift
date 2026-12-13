@@ -12,6 +12,7 @@ func registeredOracles() -> [OracleEntry] {
     OracleEntry(HTMLShapeOracle.self),
     OracleEntry(MarkdownBlockOracle.self),
     OracleEntry(DrawingShapeOracle.self),
+    OracleEntry(DrawingEditorOracle.self),
   ]
 }
 
