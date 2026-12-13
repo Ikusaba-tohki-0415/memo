@@ -18,7 +18,6 @@ func checkStore() {
   checkSymlink(in: scratch(root, "symlink"))
   checkRestore(in: scratch(root, "restore"))
   checkBackup(in: scratch(root, "backup"))
-  checkLock(in: scratch(root, "lock"))
   checkTyping(in: scratch(root, "typing"))
 }
 
@@ -407,35 +406,6 @@ private func checkBackup(in dir: URL) {
   let fresh = dir.appending(path: "fresh.md")
   _ = BoardStore(fileURL: fresh)
   check(!FileManager.default.fileExists(atPath: fresh.path + ".bak"), "a first run has nothing to back up")
-}
-
-private func checkLock(in dir: URL) {
-  let url = dir.appending(path: "notes.md")
-  let link = dir.appending(path: "link.md")
-  try? FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "notes.md")
-  do {
-    let first = NotesLock(notesURL: url)
-    check(first != nil, "the first MEMO on a notes file takes the lock")
-    withExtendedLifetime(first) {
-      check(!otherProcessCanLock(url), "a second MEMO on the same notes file is turned away")
-      check(!otherProcessCanLock(link), "a second MEMO reaching the same file through a symlink is turned away")
-      check(otherProcessCanLock(dir.appending(path: "other.md")), "a MEMO on a different notes file still runs")
-    }
-  }
-  check(otherProcessCanLock(url), "the lock is free once the first MEMO is gone")
-
-  let unlockable = dir.appending(path: "fifo.md")
-  mkfifo(dir.appending(path: ".fifo.md.lock").path, 0o644)
-  check(otherProcessCanLock(unlockable), "a lock file that cannot be locked lets MEMO run instead of passing for a second one")
-}
-
-private func otherProcessCanLock(_ url: URL) -> Bool {
-  let process = Process()
-  process.executableURL = Bundle.main.executableURL
-  process.arguments = ["--try-lock", url.path]
-  guard (try? process.run()) != nil else { return false }
-  process.waitUntilExit()
-  return process.terminationStatus == 0
 }
 
 private func isUnreadable(_ failure: SyncFailure?) -> Bool {
