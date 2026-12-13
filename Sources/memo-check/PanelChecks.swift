@@ -1,67 +1,6 @@
 import Foundation
 import MemoCore
 
-private func shown(_ visible: VisibleBoard) -> String {
-  visible.sections.map { section in
-    (section.title ?? "·") + ":" + section.notes.map { " " + $0.text + ($0.isDone ? "✓" : "") }.joined()
-  }.joined(separator: " / ")
-}
-
-private func panelSample() -> Board {
-  var board = Board()
-  let work = board.addSection("Work")
-  for text in ["w1", "w2", "w3"] { board.add(text, to: work) }
-  let home = board.addSection("Home")
-  for text in ["h1", "h2"] { board.add(text, to: home) }
-  board.addSection("Empty")
-  board.toggleDone(Set(board.allNotes.filter { ["w2", "h1"].contains($0.text) }.map(\.id)))
-  return board
-}
-
-private func noteID(_ board: Board, _ text: String) -> NoteID {
-  guard let found = board.allNotes.first(where: { $0.text == text }) else { preconditionFailure("no note \(text)") }
-  return found.id
-}
-
-func checkPanel() {
-  checkPanelScale()
-  checkHandBack()
-  checkForwardRetry()
-}
-
-/// Hiding gives the keyboard back to app A. Until A's activation lands, MEMO is in front and A is the app to return to.
-private func checkHandBack() {
-  let (me, a, b): (HandBack.PID, HandBack.PID, HandBack.PID) = (10, 20, 30)
-  var handBack = HandBack()
-  handBack.handedBack(to: a, at: 100)
-  expectEqual(handBack.pending(now: 100.2, front: me, me: me), a, "a hand-back not landed yet is pending while MEMO is in front")
-  expectEqual(handBack.previous(now: 100.2, front: me, me: me), a, "a quick show then returns the keyboard to that app")
-  expectEqual(handBack.pending(now: 101.1, front: me, me: me), nil, "a second later it is no longer pending")
-  expectEqual(handBack.previous(now: 100.2, front: b, me: me), b, "with another app in front, that app is the one to return to")
-  // A lands, the user picks B, and MEMO comes forward again within the second: A is not on its way any more.
-  handBack.appCameForward(a, me: me)
-  handBack.appCameForward(b, me: me)
-  expectEqual(handBack.pending(now: 100.5, front: me, me: me), nil, "once another app came forward, MEMO in front again does not bring back the old hand-back")
-  expectEqual(handBack.previous(now: 100.5, front: me, me: me), nil, "and a show then has no app to return to but the one in front")
-  handBack.handedBack(to: a, at: 200)
-  handBack.appCameForward(me, me: me)
-  expectEqual(handBack.pending(now: 200.3, front: me, me: me), a, "MEMO itself coming forward keeps the hand-back")
-}
-
-/// A request for the keyboard repeats only while nobody else has been chosen.
-private func checkForwardRetry() {
-  let (me, a, b): (Int32, Int32, Int32) = (10, 20, 30)
-  func again(visible: Bool = true, isKey: Bool = false, other: Bool = false, front: Int32?) -> Bool {
-    ForwardRetry.again(visible: visible, isKey: isKey, otherWindowIsKey: other, front: front, me: me, rivals: [a])
-  }
-  check(again(front: a), "the app in front at the start still has the keyboard: ask again")
-  check(again(front: me), "MEMO is in front but the window is not key yet: ask again")
-  check(!again(isKey: true, front: me), "the window has the keyboard: stop")
-  check(!again(front: b), "another app came forward since: stop")
-  check(!again(visible: false, front: a), "the window was hidden: stop")
-  check(!again(other: true, front: me), "another of MEMO's windows took the keyboard since, such as the drawing window: stop")
-}
-
 /// A board of `count` notes over five sections, every tenth one done.
 func largeBoard(_ count: Int) -> Board {
   var board = Board()
@@ -117,7 +56,8 @@ enum PanelScale {
   }
 }
 
-private func checkPanelScale() {
+/// Stays a plain example, not an oracle: a time bound has no model, and its counts only show the timed run did the work.
+func checkPanel() {
   let board = largeBoard(20_000)
   expectEqual(PanelScale.selectAllThenDelete(board), 0, "Select All then Delete at 20,000 notes empties the panel")
   expectEqual(PanelScale.selectAllThenMove(board), 20_000, "Select All then Move at 20,000 notes gathers every note in one section")
