@@ -30,7 +30,6 @@ func checkDrawing() {
   checkDrawingSelection()
   checkDrawingHistory()
   checkGestureEndedBySave()
-  checkDrawingGeometry()
 }
 
 private func checkDrawingTools() {
@@ -250,39 +249,6 @@ private func checkDrawingHistory() {
   check(mid.shapes.count == 1 && mid.draft != nil, "undo is ignored while a shape is being drawn")
   mid.pointerUp(at: point(90, 90))
   expectEqual(mid.shapes.count, 2, "the shape is still drawn after an ignored undo")
-}
-
-private func checkDrawingGeometry() {
-  let stroke = DrawingShape(kind: .stroke([point(10, 10), point(30, 50)]))
-  let strokeBox = stroke.bounds
-  check(
-    abs(strokeBox.minX - 8.5) < 0.001 && abs(strokeBox.minY - 8.5) < 0.001 && abs(strokeBox.width - 23) < 0.001 && abs(strokeBox.height - 43) < 0.001,
-    "a stroke's bounds reach half a line width past its points")
-
-  let arrow = DrawingShape(kind: .arrow(from: point(0, 100), to: point(100, 100)))
-  check(arrow.bounds.minY < 90 && arrow.bounds.maxY > 110 && arrow.bounds.maxX > 100, "an arrow's bounds hold its head")
-
-  let rect = DrawingShape(kind: .rectangle(CGRect(x: 10, y: 10, width: 100, height: 60)))
-  check(rect.distance(to: point(10, 40)) == 0, "a point on an outline is at distance zero")
-  check(rect.distance(to: point(60, 40)) > 25, "the middle of a box is far from its outline")
-  check(abs(rect.distance(to: point(10, 100)) - 28.5) < 0.001, "outside a box, the distance is to its nearest edge less half a line")
-  let circle = DrawingShape(kind: .ellipse(CGRect(x: 0, y: 0, width: 100, height: 100)))
-  check(circle.distance(to: point(100, 50)) == 0, "the edge of an ellipse is on its outline")
-  check(circle.distance(to: point(50, 50)) > 40, "the middle of an ellipse is far from its outline")
-  check(circle.distance(to: point(2, 2)) > 10, "a corner of an ellipse's box is off its outline")
-
-  let word = DrawingShape(kind: .text("Hello", at: point(100, 100)))
-  let size = DrawingText.size(of: "Hello")
-  check(size.width > 20 && size.width < 100 && size.height >= DrawingStyle.fontSize, "text has a size of its own")
-  expectEqual(word.bounds, CGRect(origin: point(100, 100), size: size), "text bounds start at its anchor")
-  check(word.distance(to: point(100 + size.width / 2, 100 + size.height / 2)) == 0, "a point inside text is on it")
-  check(word.distance(to: point(100 + size.width + 50, 100)) > 40, "a point beside text is not")
-  let two = DrawingText.size(of: "Hello\nHello")
-  check(abs(two.height - 2 * size.height) < 0.001 && abs(two.width - size.width) < 0.001, "a second line adds one line of height and no width")
-
-  expectEqual(
-    stroke.translated(by: CGVector(dx: 5, dy: -5)).kind, .stroke([point(15, 5), point(35, 45)]), "translating a stroke moves every point")
-  expectEqual(arrow.translated(by: CGVector(dx: 1, dy: 2)).id, arrow.id, "a moved shape is still the same shape")
 }
 
 /// What Save does with a finished drawing: its picture becomes a file beside the notes file and a note of its own.
