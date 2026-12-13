@@ -5,11 +5,6 @@ private let left = ShiftKeys(left: true, right: false)
 private let right = ShiftKeys(left: false, right: true)
 private let both = ShiftKeys(left: true, right: true)
 
-private func chord(_ inputs: [ShiftChordInput]) -> [ShiftChord?] {
-  var detector = ShiftChordDetector()
-  return inputs.map { detector.feed($0) }
-}
-
 private enum Step {
   case shift(ShiftKeys, Double, alongside: Set<Modifier> = [])
   case modifier(Modifier, down: Bool, Double)
@@ -79,44 +74,6 @@ private func checkRecordedKeys() {
 func checkShiftChord() {
   checkRecordedKeys()
   expectEqual(
-    chord([.shifts(left, at: 0), .shifts(both, at: 0.05), .shifts(right, at: 0.2), .shifts(none, at: 0.25)]),
-    [nil, .plain, nil, nil],
-    "both Shifts fire once, on the second press")
-
-  expectEqual(
-    chord([.shifts(right, at: 0), .shifts(both, at: 0.3)]),
-    [nil, .plain],
-    "right then left within maxSkew fires")
-
-  expectEqual(
-    chord([.shifts(left, at: 0), .shifts(both, at: 0.31)]),
-    [nil, nil],
-    "a second Shift later than maxSkew never fires")
-
-  expectEqual(
-    chord([.shifts(left, at: 0), .otherInput(at: 0.05), .shifts(both, at: 0.1)]),
-    [nil, nil, nil],
-    "typing with one Shift held spoils the chord")
-
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: [.option]), .shifts(both, at: 0.05, alongside: [.option])]),
-    [nil, nil],
-    "Option held spoils the chord")
-
-  expectEqual(
-    chord([
-      .shifts(left, at: 0), .shifts(both, at: 0.05), .shifts(left, at: 0.1), .shifts(both, at: 0.15),
-      .shifts(none, at: 0.3), .shifts(left, at: 1), .shifts(both, at: 1.05),
-    ]),
-    [nil, .plain, nil, nil, nil, nil, .plain],
-    "one chord per press of both keys, and the next chord fires after both come up")
-
-  expectEqual(
-    chord([.shifts(left, at: 0), .otherInput(at: 0.05), .shifts(none, at: 0.1), .shifts(right, at: 0.2), .shifts(both, at: 0.25)]),
-    [nil, nil, nil, nil, .plain],
-    "releasing both Shifts clears a spoiled chord")
-
-  expectEqual(
     gestures([.shift(left, 0), .shift(both, 0.04), .shift(right, 0.1), .shift(none, 0.13)]),
     [nil, .bothShifts, nil, nil],
     "the router reports the chord and no double tap")
@@ -160,51 +117,6 @@ func checkShiftChord() {
 
 /// Command held with both Shifts is a gesture of its own: it opens a drawing, never the panel, and never captures.
 private func checkCommandChord() {
-  let command: Set<Modifier> = [.command]
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: command), .shifts(both, at: 0.05, alongside: command), .shifts(right, at: 0.1, alongside: command)]),
-    [nil, .withCommand, nil],
-    "Command held while both Shifts go down fires the Command chord once")
-
-  expectEqual(
-    chord([.shifts(right, at: 0, alongside: command), .shifts(both, at: 0.3, alongside: command)]),
-    [nil, .withCommand],
-    "the Command chord takes either Shift first")
-
-  expectEqual(
-    chord([.shifts(left, at: 0), .shifts(left, at: 0.02, alongside: command), .shifts(both, at: 0.05, alongside: command)]),
-    [nil, nil, .withCommand],
-    "Command pressed between the two Shifts still makes the Command chord")
-
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: command), .shifts(both, at: 0.31, alongside: command)]),
-    [nil, nil],
-    "a second Shift later than maxSkew never fires the Command chord")
-
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: command), .otherInput(at: 0.05), .shifts(both, at: 0.1, alongside: command)]),
-    [nil, nil, nil],
-    "typing between the Shifts spoils the Command chord")
-
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: [.command, .option]), .shifts(both, at: 0.05, alongside: [.command, .option])]),
-    [nil, nil],
-    "Command with Option spoils the chord")
-
-  expectEqual(
-    chord([.shifts(left, at: 0, alongside: [.command, .control]), .shifts(both, at: 0.05, alongside: [.command, .control])]),
-    [nil, nil],
-    "Command with Control spoils the chord")
-
-  expectEqual(
-    chord([
-      .shifts(left, at: 0, alongside: command), .shifts(both, at: 0.05, alongside: command),
-      .shifts(none, at: 0.3, alongside: command), .shifts(left, at: 0.4, alongside: command),
-      .shifts(both, at: 0.45, alongside: command),
-    ]),
-    [nil, .withCommand, nil, nil, .withCommand],
-    "with Command still held, the next press of both Shifts fires again once both have come up")
-
   expectEqual(
     gestures([
       .modifier(.command, down: true, 0), .shift(left, 0.1), .shift(both, 0.14), .shift(right, 0.2), .shift(none, 0.25),

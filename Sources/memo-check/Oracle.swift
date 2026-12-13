@@ -5,7 +5,7 @@ import Foundation
 
 /// The oracles memo-check runs, in order. `memo-check --oracle list` prints them with the files each one owns.
 func registeredOracles() -> [OracleEntry] {
-  [OracleEntry(DoubleTapOracle.self)]
+  [OracleEntry(DoubleTapOracle.self), OracleEntry(ShiftChordOracle.self)]
 }
 
 /// One claim an oracle judges. `authority` says where its truth comes from, which is never production's own output, and
