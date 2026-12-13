@@ -24,7 +24,6 @@ private func noteID(_ board: Board, _ text: String) -> NoteID {
 }
 
 func checkPanel() {
-  checkVisibleBoard()
   checkSelectionPruning()
   checkRangeExtension()
   checkPanelScale()
@@ -87,41 +86,6 @@ private func checkFocusAfterClick() {
     "a click on the list ends a note edit whose draft gained a file while the button was down")
   expectEqual(Focus.renameSection(section, draft: "Work").afterClick(on: .list, pressedWhile: .renameSection(section, draft: "Wo")), .list,
     "a click on the list ends a rename whose draft changed while the button was down")
-}
-
-private func checkVisibleBoard() {
-  let board = panelSample()
-  let all = VisibleBoard(board: board, query: "", showDone: true)
-  expectEqual(shown(all), "Work: w1 w2✓ w3 / Home: h1✓ h2 / Empty:", "the panel shows titled sections, empty ones too, and hides an empty untitled one")
-  expectEqual(all.notes.map(\.text), ["w1", "w2", "w3", "h1", "h2"], "visible notes run in display order")
-
-  let open = VisibleBoard(board: board, query: "", showDone: false)
-  expectEqual(shown(open), "Work: w1 w3 / Home: h2 / Empty:", "hiding done notes keeps their sections")
-  check(!open.contains(noteID(board, "w2")) && open.contains(noteID(board, "w3")), "a hidden done note is not visible")
-  expectEqual(open.index(of: noteID(board, "h2")), 2, "a note's index counts only visible notes")
-  expectEqual(open.note(noteID(board, "h2"))?.text, "h2", "a visible note is found by id")
-  check(open.note(noteID(board, "h1")) == nil, "a hidden note is not found by id")
-  expectEqual(open.section(of: noteID(board, "w3")), board.sections[1].id, "a visible note knows its section")
-
-  expectEqual(open.hiddenDoneCount, 2, "hiding done notes counts what it hides")
-  expectEqual(all.hiddenDoneCount, 0, "showing done notes hides none")
-  expectEqual(VisibleBoard(board: board, query: "h", showDone: false).hiddenDoneCount, 1, "the hidden count covers only done notes the search matches")
-  expectEqual(shown(VisibleBoard(board: board, query: "w", showDone: true)), "Work: w1 w2✓ w3", "a search hides sections without matches")
-  expectEqual(shown(VisibleBoard(board: board, query: "h1", showDone: false)), "", "a search that only matches hidden done notes shows nothing")
-  expectEqual(shown(VisibleBoard(board: board, query: "  ", showDone: true)), "Work: w1 w2✓ w3 / Home: h1✓ h2", "a blank search keeps every note but drops empty sections")
-
-  var inbox = board
-  inbox.add("loose", to: board.sections[0].id)
-  check(shown(VisibleBoard(board: inbox, query: "", showDone: true)).hasPrefix("·: loose / Work:"), "the untitled section shows first once it has notes")
-
-  let selected = Set(["h2", "w1", "h1"].map { noteID(board, $0) })
-  expectEqual(open.ordered(selected).map { open.note($0)?.text }, ["w1", "h2"], "ordered keeps visible ids in display order and drops hidden ones")
-
-  let ids = { (texts: [String]) in Set(texts.map { noteID(board, $0) }) }
-  expectEqual(all.neighbor(after: ids(["w2", "w3"])).flatMap { all.note($0)?.text }, "h1", "after removing notes the cursor moves to the next visible one")
-  expectEqual(all.neighbor(after: ids(["h1", "h2"])).flatMap { all.note($0)?.text }, "w3", "removing the last notes moves the cursor to the one before")
-  check(all.neighbor(after: Set(all.notes.map(\.id))) == nil, "removing every note leaves no cursor")
-  expectEqual(open.neighbor(after: ids(["w1"])).flatMap { open.note($0)?.text }, "w3", "the next note skips hidden ones")
 }
 
 private func checkSelectionPruning() {
