@@ -5,7 +5,7 @@ import Foundation
 
 /// The oracles memo-check runs, in order. `memo-check --oracle list` prints them with the files each one owns.
 func registeredOracles() -> [OracleEntry] {
-  [OracleEntry(DoubleTapOracle.self), OracleEntry(ShiftChordOracle.self)]
+  [OracleEntry(DoubleTapOracle.self), OracleEntry(ShiftChordOracle.self), OracleEntry(KeyGesturesOracle.self)]
 }
 
 /// One claim an oracle judges. `authority` says where its truth comes from, which is never production's own output, and
@@ -148,26 +148,43 @@ extension Oracle {
 
   static func violations(_ history: Run) -> [Violation<Law>] { judge(history, trace(history)) }
 
-  /// Drops actions while the first violation still breaks the same law.
+  /// Drops actions, a run of them or any two, while the first violation still breaks the same law. Two, because a
+  /// well-formed history may lose a press only with its release.
   static func shrink(_ history: Run, keeping broken: Violation<Law>.Broken) -> Run {
+    func keeps(_ candidate: Run) -> Bool { wellFormed(candidate) && violations(candidate).first?.broken == broken }
     var smallest = history
-    var chunk = max(1, history.actions.count / 2)
-    while true {
-      var dropped = false
-      var start = 0
-      while start < smallest.actions.count {
-        var candidate = smallest
-        candidate.actions.removeSubrange(start..<min(start + chunk, candidate.actions.count))
-        if wellFormed(candidate), violations(candidate).first?.broken == broken {
-          smallest = candidate
-          dropped = true
-        } else {
-          start += chunk
+    var shrinking = true
+    while shrinking {
+      shrinking = false
+      var chunk = max(1, smallest.actions.count / 2)
+      while chunk > 0 {
+        var start = 0
+        while start < smallest.actions.count {
+          var candidate = smallest
+          candidate.actions.removeSubrange(start..<min(start + chunk, candidate.actions.count))
+          if keeps(candidate) {
+            smallest = candidate
+            shrinking = true
+          } else {
+            start += chunk
+          }
+        }
+        chunk /= 2
+      }
+      pairs: for second in smallest.actions.indices.dropFirst() {
+        for first in 0..<second {
+          var candidate = smallest
+          candidate.actions.remove(at: second)
+          candidate.actions.remove(at: first)
+          if keeps(candidate) {
+            smallest = candidate
+            shrinking = true
+            break pairs
+          }
         }
       }
-      if chunk == 1 && !dropped { return smallest }
-      if !dropped { chunk = max(1, chunk / 2) }
     }
+    return smallest
   }
 
   static func report(_ found: [Violation<Law>], in history: Run, origin: String) {

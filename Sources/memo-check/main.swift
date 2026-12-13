@@ -37,8 +37,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--repo" {
   exit(found.isEmpty ? 0 : 1)
 }
 checkOracles()
-checkShiftChord()
-checkCommandDoubleTap()
+checkKeyGestureExamples()
 checkMarkdownFile()
 checkBoard()
 checkMerge()
