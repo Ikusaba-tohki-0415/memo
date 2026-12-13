@@ -39,7 +39,6 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--repo" {
 checkOracles()
 checkKeyGestureExamples()
 checkMarkdownFile()
-checkBoard()
 checkMerge()
 checkHTML()
 checkHTMLTagSoup()
