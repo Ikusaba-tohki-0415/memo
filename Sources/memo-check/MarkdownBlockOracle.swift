@@ -363,7 +363,7 @@ enum MarkdownBlockOracle: Oracle {
     history.actions.allSatisfy { !$0.contains(where: { $0 == "\t" || $0.isNewline }) && specified($0) } && !reading(history).unspecified
   }
 
-  static let words = ["a", "b c", "日本語", "**bold**", "*em*", "`code`", "[l](u)", "2\\*3", "\\- not", "---", "2024. Then", "x  y", "deep end"]
+  static let words = ["a", "b c", "日本語", "**bold**", "*em*", "`code`", "[l](u)", "2\\*3", "\\- not", "---", "2024. Then", "x  y", "deep end", "``", "~~ x", "``` a`b"]
   static let markers = ["-", "*", "+", "1.", "2.", "3)", "10.", "1)", "007."]
 
   static func generate(_ random: inout Lcg) -> Run {
@@ -399,7 +399,7 @@ enum MarkdownBlockOracle: Oracle {
       case 8: lines.append(pad(random.next(4)) + (random.next(2) == 0 ? "> " : ">") + [word(), itemLine(at: 0), ""][random.next(3)])
       case 9:
         let at = indent()
-        let fence = ["```", "~~~", "````", "``` swift"][random.next(4)]
+        let fence = ["```", "~~~", "````", "``` swift", "~~~ a`b"][random.next(5)]
         lines.append(pad(at) + fence)
         for _ in 0..<random.next(4) { lines.append(pad(random.next(at + 4)) + ["x = 1", "- y", "> z", "```", "", "  {"][random.next(6)]) }
         if random.next(5) > 0 { lines.append(pad(min(at, 3)) + String(fence.prefix { $0 != " " })) }
@@ -516,6 +516,13 @@ enum MarkdownBlockOracle: Oracle {
       expects("a paragraph spans lines") { blocks, _, _ in anyBlock(blocks) { if case .paragraph(let text) = $0 { text.contains("\n") } else { false } } },
       expects("a fence opens code with an info string") { _, _, lines in lines.contains { BlockReading.fence($0) != nil && $0.contains("swift") } },
       expects("a tilde fence opens code") { _, _, lines in lines.contains { BlockReading.fence($0)?.character == "~" } },
+      expects("a tilde fence's info string holds a backtick") { _, _, lines in lines.contains { BlockReading.fence($0)?.character == "~" && $0.contains("`") } },
+      expects("a backtick in a backtick fence's info string opens nothing") { _, _, lines in
+        lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") && $0.dropFirst(3).contains("`") && BlockReading.fence($0) == nil }
+      },
+      expects("two backticks or tildes open nothing") { _, _, lines in
+        lines.contains { ["``", "~~"].contains(String($0.drop { $0 == " " }.prefix(2))) && BlockReading.fence($0) == nil }
+      },
       expects("code holds a shorter fence") { blocks, _, _ in anyBlock(blocks) { if case .code(let code) = $0 { code.contains("```") } else { false } } },
       expects("code is never closed") { _, _, lines in
         guard let open = lines.firstIndex(where: { BlockReading.fence($0) != nil && BlockReading.spaces($0) == 0 }), let fence = BlockReading.fence(lines[open]) else { return false }
