@@ -92,7 +92,7 @@ finish() {
     fi
     memo_settings_restore "$backup"
   fi
-  [[ "$reopen" == 1 ]] && open "$yours"
+  [[ "$reopen" == 1 ]] && memo_open "$yours"
   rmdir "$lock"
 }
 trap finish EXIT

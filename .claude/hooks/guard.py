@@ -73,6 +73,8 @@ def command_rule(words, background):
         return "ask", "kills MEMO by name, which reaches the owner's MEMO too; kill only the pid of this checkout's MEMO (pgrep -fl), or let the owner decide"
     if words[0].endswith("MacOS/MEMO") and not (args[:1] and args[0] in ("--selfcheck", "--render", "--replay", "--bench")):
         return "deny", "starts MEMO's binary from the shell, where it runs on the shell's grant; start it through LaunchServices with memo_launch (scripts/launch-memo.sh)"
+    if name == "open" and any(re.search(r"MEMO\.app/?$", arg) for arg in args):
+        return "deny", "opens MEMO with the agent's environment, so T3 Code kills it when the agent's process exits; start it with scripts/open-memo.sh (or memo_open in scripts)"
     script = runs_on_screen(words)
     if script and name == "nohup":
         return "deny", f"detaches {script} with nohup; its MEMO cannot take the keyboard then. Run it with run_in_background: true and wait for it"

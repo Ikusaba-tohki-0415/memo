@@ -44,10 +44,11 @@ cp "$memo_app/Contents/MacOS/MEMO" "$work/rival/MEMO"
 # shellcheck source=launch-memo.sh
 source "$launcher"
 
-# The real open, noting that it was asked: a refused launch must not reach it.
-open() {
+# The real memo_open, noting that it was asked: a refused launch must not reach it.
+eval "real_$(declare -f memo_open)"
+memo_open() {
   echo "$*" >> "$work/opened"
-  command open "$@"
+  real_memo_open "$@"
 }
 
 failures=0
