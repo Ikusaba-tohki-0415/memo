@@ -2,9 +2,9 @@
 // whose `## Drag` section holds Retina-screenshot-sized pictures, a sketch and a long text note, and cases.json, which
 // says what each case selects and grabs and what a drop of it must carry. Same program, same bytes.
 //
-//   swiftc -O -parse-as-library Sources/MemoCore/*.swift .claude/skills/verify-memo/scripts/drag-fixtures.swift \
-//     -o build/verify-memo/drag-fixtures
-//   build/verify-memo/drag-fixtures [--board] DIR
+//   swiftc -O -swift-version 6 -parse-as-library Sources/MemoCore/*.swift .claude/skills/verify-memo/scripts/drag-fixtures.swift \
+//     -o build/verify-memo/make-drag-fixtures
+//   build/verify-memo/make-drag-fixtures [--board] DIR
 //
 // DIR gets notes.md, attachments/, texts/ (each case's expected text) and cases.json, replacing earlier copies. The
 // expectations come from MEMO's own code: the notes file is parsed with MarkdownFile, must serialize back to the same
