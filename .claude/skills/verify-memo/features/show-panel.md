@@ -12,6 +12,7 @@ Pressing both Shift keys together shows MEMO's floating panel over any app and f
 - `card-keys` moves the selection with the up and down arrows while the list has the keyboard. Space toggles done, Return edits, Command-F goes to search, and Escape hides the panel. Escape in the composer or in search moves the keyboard to the list instead.
 - `card-edit` opens the note editor on a double click anywhere on the card except an attachment tile, which takes the double click and opens nothing. Escape or Return saves the edit and leaves it.
 - `card-done` toggles done with the card's circle. The card writes `- [x]` and stays where it is.
+- `panel-display-hop` moves the panel to the next display with Control-Command-M, in any focus, at the same distances from the same corner. Displays count left to right and wrap. With one display the panel stays and the HUD says "No other display".
 
 ## How to get to it (user POV)
 
@@ -32,6 +33,7 @@ Preconditions:
 - **Arrow keys.** Run `$V drive key up`, then `$V drive state`. The selection moves to card 2. `key down` from card 3 would select card 4 and scroll the list, so that card 1 could be out of view for the next step.
 - **Edit.** Double-click card 1. Run `$V drive double-click card 1`. Its output reads `focus: note editor "Plain text card for verify-memo"`. Run `$V drive key escape` to leave the editor. The focus line then reads `list`.
 - **Done circle.** Press card 1's circle. Run `$V drive press circle`, which presses the first card's `#circle`. The notes hash in `$V drive state` changes, and `<run>/data/notes.md` has `- [x] Plain text card for verify-memo` in its old place.
+- **Next display.** Press Control-Command-M. Run `$V drive key m cmd ctrl`, then `$V drive state`, and compare its `panel: shown @…` line with the one before. With two displays the panel is on the other one, at the same distances from the same corner. With one, the line is unchanged and the HUD shows `No other display`.
 - **Hide.** Press both Shifts again. Run `$V drive hide-panel`. It prints `panel: hidden`, and the front app is the one that was in front before.
 - **Proof.** Take `$V drive screenshot shown` while the panel is up, and save `$V drive state` at each step.
 
@@ -44,3 +46,4 @@ Preconditions:
 - After a capture, or after a drawing saved over another app, the panel is on screen without the keyboard: `state` shows `focus: none` and the other app in front. A click on a card there selected it on 2026-12-13 but left `focus: none`. The first both-Shifts chord gives the panel the keyboard, and only the second hides it; `hide-panel` presses twice and says so.
 - `drive shifts` sends the raw chord whatever the panel's state. `show-panel` and `hide-panel` press it only when needed.
 - Driven on 2026-12-13: show, list, select, arrow keys, edit, Space and the done circle, both Escapes, and hide. memo-drive clicks carry no modifiers, so Command-click and Shift-click were not driven. The menu bar icon and the panel shortcut were not driven either: memo-drive has no command for the status item, and the shortcut is the owner's setting.
+- memo-drive cannot add a display. On a Mac with one display only the `No other display` path can be driven; the move itself needs a second display, or `MEMO --selfcheck`, which gives the panel made-up displays.

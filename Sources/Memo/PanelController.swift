@@ -83,6 +83,8 @@ final class PanelController {
   private var fieldEditorDrops: FieldEditorDrops?
   /// The offscreen checks make the panel key without activating MEMO, so they never take focus from the owner's app.
   var bringForward: @MainActor (NSWindow) -> Void = Activation.bringForward
+  /// Each display's visible frame. The selfcheck gives the panel made-up displays.
+  var screens: @MainActor () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
   let window: MemoPanel
   private let model: PanelModel
 
@@ -106,7 +108,7 @@ final class PanelController {
     window.hidesOnDeactivate = false
     window.isReleasedWhenClosed = false
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    window.minSize = NSSize(width: 280, height: 320)
+    window.minSize = DisplayHop.minimumSize
     window.isOpaque = false
     window.backgroundColor = .clear
 
@@ -217,6 +219,12 @@ final class PanelController {
     switch action {
     case .newline:
       editor?.insertNewlineIgnoringFieldEditor(nil)
+    case .moveToNextDisplay:
+      if let frame = DisplayHop.frame(of: window.frame, among: screens()) {
+        window.setFrame(frame, display: true)
+      } else {
+        model.notify("No other display")
+      }
     case .paste:
       // Only files and pictures are ours. Any other paste is left to the text field.
       let pasted = model.paste()
