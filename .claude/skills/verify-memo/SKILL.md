@@ -33,7 +33,7 @@ In order, `launch` does the following.
 
 A card drag's file copies go to `build/verify-memo/run/drag-tmp` (`MEMO_DRAG_DIR`), not to the temporary folder the owner's MEMO sweeps.
 
-`launch` passes its environment on to MEMO through `memo_launch`, so `MEMO_GEMINI_URL` and `MEMO_GEMINI_KEY` set in front of `$V launch` point Ask at a fake Gemini ([features/ask.md](features/ask.md)). Without them, MEMO gets a blank key and never reads the owner's.
+`memo_launch` starts MEMO under `env -i` (`memo_open`), so MEMO never gets the shell's environment, only its own variables: `MEMO_NOTES_PATH`, `MEMO_DRAG_DIR`, and `MEMO_GEMINI_URL` and `MEMO_GEMINI_KEY` when they are set in front of `$V launch`, which point Ask at a fake Gemini ([features/ask.md](features/ask.md)). Without them, MEMO gets a blank key and never reads the owner's. A `MEMO_GEMINI_KEYCHAIN_SERVICE` set in the shell replaces `MEMO_GEMINI_KEY`, so unset it for a run.
 
 Ready means the last lines read `READY: MEMO <pid> from <app>`, `notes: …`, and `evidence: …`, with exit 0. Any failure undoes everything: it stops the run's MEMO, puts settings and the clipboard back, and reopens the owner's MEMO.
 
@@ -43,7 +43,7 @@ Ready means the last lines read `READY: MEMO <pid> from <app>`, `notes: …`, an
 $V doctor
 ```
 
-Doctor is read only and exits 1 if any line is `FAIL`. With a run active, it checks the following. The pid is this run's MEMO on this run's notes file. LaunchServices started it. It runs the expected app. Its key tap is under its own grant. No other MEMO runs. The build is not older than `Sources`. Secure input is off. It answers accessibility. The evidence folder exists. With no run active, it runs `scripts/doctor.sh`, which answers whether a run can start on this Mac (signing, grant history, rival MEMOs, secure input, screen lock, and keyboard layout). Run it first, and again whenever a drive step fails oddly.
+Doctor is read only and exits 1 if any line is `FAIL`. With a run active, it checks the following. The pid is this run's MEMO on this run's notes file. LaunchServices started it. It runs the expected app. Its key tap is under its own grant. No other MEMO runs. The build is not older than `Sources`. Secure input is off. It answers accessibility. The evidence folder exists. With no run active, it runs `scripts/doctor.sh`, which answers whether a run can start on this Mac (signing, grant history, rival MEMOs, secure input, screen lock, and keyboard layout). Run it first, and again whenever a drive step fails oddly. Before a launch it lists the owner's MEMO, the one started without `MEMO_NOTES_PATH`, as `FAIL no MEMO is running (pid …)`. `launch` quits that one itself, so only a test MEMO left running blocks a launch.
 
 ## Drive
 
@@ -51,7 +51,7 @@ Doctor is read only and exits 1 if any line is `FAIL`. With a run active, it che
 
 | Command | What it does |
 | --- | --- |
-| `drive show-panel` / `drive hide-panel` | Press both Shifts unless the panel is already in that state, then print its frame |
+| `drive show-panel` / `drive hide-panel` | Press both Shifts unless the panel is already in that state, then print its frame. A panel on screen without the keyboard (after a capture or a drawing saved over another app) takes the keyboard on the first chord, so `hide-panel` presses twice there |
 | `drive shifts` / `drive cmd-shifts` / `drive shift-double` / `drive cmd-double` | Send the raw chords: both Shifts, Command with both Shifts (drawing), a Shift double tap (capture), and a Command double tap (Ask) |
 | `drive cards` | List each card: `[selected]`, `[done]`, tile count, frame, and spoken label |
 | `drive tiles` | List each attachment tile (`#attachment`): its card, or the composer, plus frame and label |
@@ -116,7 +116,7 @@ It never deletes the evidence. If anything was not put back, it keeps `run/` and
 
 ## Helpers
 
-- `scripts/verify.sh` handles `launch [--drag-fixtures] [APP]`, `doctor`, `drive CMD …`, `drag-bench …`, `mouselog FILE`, `stop`, and `evidence`. Its header lists the same.
+- `scripts/verify.sh` handles `launch [--drag-fixtures|--drag-board] [APP]`, `doctor`, `drive CMD …`, `drag-bench …`, `mouselog FILE`, `stop`, and `evidence`. Its header lists the same.
 - `scripts/drag-bench.swift`, `scripts/drag-bench.py`, `scripts/drag-fixtures.swift`, `scripts/drag-speeds.json` and `scripts/mouselog.swift` are the drag bench's driver and control source, analysis, notes, speed profiles and recorder. `verify.sh` builds the Swift ones into `build/verify-memo/`.
 - `scripts/memo-drive.swift` is the driver. `swiftc -O` builds it, and `verify.sh` does that for you. `build/verify-memo/memo-drive --help` prints its commands. Two commands run without a MEMO, and `launch` and `stop` use them: `memo-drive seed DIR` and `memo-drive clipboard save|restore FILE`.
 - The repo's own on-screen suites, `tests/e2e/e2e-panel.sh` and `tests/e2e/e2e-capture.sh`, assert scripted scenarios. This skill is for exploring and proving one change by hand. Use those suites for regression.
@@ -129,6 +129,6 @@ It never deletes the evidence. If anything was not put back, it keeps `run/` and
 - The notes list builds its rows lazily. A card scrolled far out of view is missing from `drive cards`, `drive tiles`, and `drive tree`, and a click on a card scrolled out of view is refused. Run `drive scroll up` or `drive scroll down` first.
 - Escape with the list focused hides the panel, and later steps then fail with `the panel is not on screen`. Leave a note editor with Escape only after `drive state` shows `note editor`.
 - `drive type` goes through the active input method. With a Japanese input source on, it may compose instead of typing, so use `drive paste TEXT` for text.
-- Proven on 2026-12-09 on the owner's Mac (macOS 26, signed build, own grant): every feature file was driven through this skill. The menu bar icon, the panel shortcut, Open, Show in Finder, Copy and Save, multi-card drags, and drops into Finder or into the panel were not driven. Each feature file says which of its steps were.
+- Proven on 2026-12-13 on the owner's Mac (macOS 26, signed build, own grant): every feature file was driven through this skill, adding multi-card drags, Copy and Save, the discard question, and Ask's failure rows and no-key path to the 2026-12-09 run. The menu bar icon, the panel shortcut, Open, Show in Finder, and drops into Finder or into the panel were not driven. Each feature file says which of its steps were.
 
 To keep the feature map honest as the app changes, use `/pstack:maintain-verification-skill`.

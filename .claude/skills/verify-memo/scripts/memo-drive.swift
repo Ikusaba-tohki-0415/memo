@@ -638,10 +638,16 @@ case ("ready", _):
 case ("show-panel", 0), ("hide-panel", 0):
   let want = args[0] == "show-panel"
   // A real key held or typed at the same moment cancels the synthetic chord, so a missed chord is tried once more.
+  // A panel on screen without the keyboard (after a capture, or a drawing saved over another app) takes the keyboard on
+  // the first chord and hides on the second (PanelController.toggle), so that first chord is expected, not missed.
+  let keyless = !want && panelShown() && focus() == "none"
   for attempt in 1...2 where panelShown() != want {
-    if attempt == 2 { print("the chord was not taken (is someone typing?); pressing both Shifts once more") }
+    if attempt == 2 {
+      print(keyless ? "the first chord gave the panel the keyboard; pressing both Shifts once more"
+        : "the chord was not taken (is someone typing?); pressing both Shifts once more")
+    }
     bothShifts()
-    _ = wait(3) { panelShown() == want }
+    _ = wait(3) { panelShown() == want || (keyless && attempt == 1 && focus() != "none") }
   }
   guard panelShown() == want else {
     die("the panel did not \(want ? "show" : "hide") after both Shifts twice; memo.log shows `gesture bothShifts` for each chord MEMO took")
