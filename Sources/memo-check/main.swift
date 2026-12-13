@@ -28,13 +28,15 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--replay" {
   exit(made.isEmpty ? 1 : 0)
 }
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--oracle" { runOracleCommand(CommandLine.arguments[2]) }
+
 // `memo-check --repo DIR` lists the lines of DIR's Sources, scripts, tests and AGENTS.md that break the repository rules.
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--repo" {
   let found = repoViolations(root: URL(fileURLWithPath: CommandLine.arguments[2]))
   found.forEach { print($0) }
   exit(found.isEmpty ? 0 : 1)
 }
-checkDoubleTap()
+checkOracles()
 checkShiftChord()
 checkCommandDoubleTap()
 checkMarkdownFile()
