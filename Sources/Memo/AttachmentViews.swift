@@ -7,6 +7,8 @@ import SwiftUI
 struct AttachmentStrip: View {
   let model: PanelModel
   let attachments: [Attachment]
+  /// The note that holds them, or nil in the composer, where there is no note yet to put an edited picture in.
+  var note: NoteID?
   /// Set for the composer, where each tile can be taken back before the note is saved.
   var remove: ((Attachment) -> Void)?
   /// The note is nothing but its attachments.
@@ -17,11 +19,11 @@ struct AttachmentStrip: View {
     Group {
       if let only = attachments.first, attachments.count == 1, only.kind == .image, isOnlyContent {
         // A note that is one picture, such as a drawing, shows it large enough to read.
-        AttachmentTile(model: model, attachment: only, remove: nil, isLarge: true)
+        AttachmentTile(model: model, attachment: only, note: note, remove: nil, isLarge: true)
       } else {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: side, maximum: side), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
           ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-            AttachmentTile(model: model, attachment: attachment, remove: remove)
+            AttachmentTile(model: model, attachment: attachment, note: note, remove: remove)
           }
         }
       }
@@ -46,14 +48,16 @@ struct TileSize: ViewModifier {
   }
 }
 
-/// A click or a double click on a tile only selects its card. The file opens in its app, such as Preview, only from the
-/// tile's Edit menu item: a click that opened it, or a double click that opened the note's Markdown for editing, got in
-/// the way of selecting and dragging cards.
+/// A click or a double click on a tile only selects its card. The file opens only from the tile's menu: a click that
+/// opened it, or a double click that opened the note's Markdown for editing, got in the way of selecting and dragging
+/// cards. Edit on a picture in a note opens it in the drawing window, and Open opens it in its app, such as Preview.
+/// Edit on anything else, or on a picture still in the composer, opens it in its app.
 struct AttachmentTile: View {
   static let side: CGFloat = 72
 
   let model: PanelModel
   let attachment: Attachment
+  var note: NoteID?
   var remove: ((Attachment) -> Void)?
   var isLarge = false
   @State private var thumbnail: NSImage?
@@ -92,7 +96,8 @@ struct AttachmentTile: View {
     }
     .contextMenu {
       if exists {
-        Button("Edit") { NSWorkspace.shared.open(url) }
+        Button("Edit") { edit(url) }
+        if drawsOnPicture { Button("Open") { NSWorkspace.shared.open(url) } }
         Button("Copy Full Path") { model.copyPath(of: attachment) }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
       }
@@ -101,9 +106,16 @@ struct AttachmentTile: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(attachment.kind == .image ? "Image" : "File") attachment \(attachment.label)\(exists ? "" : ", missing")")
     .accessibilityIdentifier("attachment")
-    .accessibilityAction(named: "Edit") { if exists { NSWorkspace.shared.open(url) } }
+    .accessibilityAction(named: "Edit") { if exists { edit(url) } }
     // After the tile's own accessibility element, so the remove button is a separate element a screen reader can reach.
     .overlay(alignment: .topTrailing) { if let remove { removeButton(remove) } }
+  }
+
+  /// A picture the system decoded for its thumbnail, in a note it can go back into once it is drawn on.
+  private var drawsOnPicture: Bool { note != nil && attachment.kind == .image && thumbnail != nil }
+
+  private func edit(_ url: URL) {
+    if drawsOnPicture, let note { model.editPicture(attachment, in: note) } else { NSWorkspace.shared.open(url) }
   }
 
   private func fileLabel(_ url: URL) -> some View {

@@ -103,6 +103,6 @@ Why these are what the eye sees (a probe drag source, 2026-12-09; its code and r
 - The lazy list makes only the cards near the view; the bench finds cards by a piece of their label (`notes` in `cases.json`) and scrolls with the wheel to reach them.
 - A key held down repeats into whichever app is in front. A Command-W held from a hardware source (2026-12-07, about 12 repeats a second for some minutes) closed every window that came forward, the page's Chrome window among them. The event tap sees the repeats as a person's input, so the bench waits them out.
 - The system's idle time (`HIDIdleTime`) cannot tell a person from the bench: a posted event sometimes resets it (probe, 2026-12-07). The event tap's source pid can, so the bench uses that.
-- A card's accessibility frame takes in the 6 pt gap below the card, where a click selects nothing; the bench and `drive click card N` click 12 pt inside the card's bottom-left corner.
+- A card's accessibility frame takes in the 6 pt gap below the card, where a click selects nothing; the bench clicks 12 pt inside the card's bottom-left corner, and `drive click card N` and `drive drag card N` press near its right edge at half height.
 - A Chrome window that was never in front took no drag from another app (2026-12-07), so the bench brings it forward once before the first trial.
 - A run takes about 4 s a trial: 5 cases x 4 profiles x 2 sources x 20 is about 55 minutes.

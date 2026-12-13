@@ -1,14 +1,14 @@
 # Drag a card out
 
-A person can drag a card out of the panel into another app. A picture card drops as its PNG file, a text card as its text, and a card with both carries both. Inside the panel, the same drag moves the card to a new place.
+A person can drag a card out of the panel into another app. A picture card drops as its PNG file, a text card as its text, and a card with both carries the text and every file. Inside the panel, the same drag moves the card to a new place.
 
 ## Sub-features
 
-- `drag-picture` drops a picture-only card into a web page as one PNG with the picture's bytes.
-- `drag-text` drops a text card as plain text.
-- `drag-mixed` drops a card with text and files as the text plus every file.
-- `drag-multi` drags every selected card at once, in note order.
-- `drag-reorder` moves a card within the panel, which rewrites the notes file's order.
+- `drag-picture` drops a picture-only card into a web page as one PNG with the picture's bytes, and no text.
+- `drag-text` drops a text card as plain text only.
+- `drag-mixed` drops a card with text and files as the text, with picture links removed, plus every file in note order.
+- `drag-multi` drags every selected card at once, in display order. Dragging a card that is not selected drags only that card.
+- `drag-reorder` moves a card within the panel and rewrites the notes file's order. A drop on a card's upper half goes before it, on its lower half after it, and on a section heading at the end of that section, across sections too.
 - `drag-finder` drops a picture card into Finder as a copy, and the card stays.
 
 ## How to get to it (user POV)
@@ -21,19 +21,23 @@ A person can drag a card out of the panel into another app. A picture card drops
 Preconditions:
 
 - Baseline launch and a passing `$V doctor`.
-- A drop target this run owns: a throwaway Chrome on `tests/probes/drop-record.html`, started as `tests/e2e/e2e-panel.sh` does with `--user-data-dir=<run>/chrome --remote-debugging-port=9339` and placed beside the panel. The page records every drop in `window.drops`, and `node tests/probes/cdp.mjs 9339 eval drop-record.html 'JSON.stringify(window.drops)'` reads it back.
+- A drop target this run owns: a throwaway Chrome with `--remote-debugging-port=9339`, started as in [Capture a selection](./capture.md) at `--window-position=0,40 --window-size=720,640`. Open the drop page in it with `node tests/probes/cdp.mjs 9339 newwindow "file://$PWD/tests/probes/drop-record.html" 0 40 720 640`. The page records every drop in `window.drops`.
 
-- **Find the zone.** Put the Chrome window left of the panel. Run `node tests/probes/cdp.mjs 9339 window drop-record.html` for where the page's viewport starts on screen. The zone is the dashed box 12 px into the page and 260 px tall.
-- **Drag a picture card.** Run `$V drive drag card 2 X,Y`, with X,Y inside the zone. It prints `dragged card 2 to X,Y`.
-- **Read the drop.** Run the `cdp.mjs` eval above. The last drop lists one file of type `image/png`, 240x240 pixels, named `verify-red-square.png`.
-- **Drag a mixed card.** Run `$V drive drag card 3 X,Y`. The drop lists three files and the text `Two pictures and a file under this text`.
-- **Reorder.** Drag card 1 below card 3 inside the panel. Run `$V drive drag card 1 X,Y`, with X,Y at card 3's lower edge from `drive cards`. `<run>/data/notes.md` now lists the plain text card after the two-picture card.
-- **Proof.** Before each drop, run `$V drive screenshot drag-before --full`, and save the cdp output to the evidence folder. After `$V stop`, the attachments under `<evidence>/final/` are unchanged.
+- **Find the zone.** Run `node tests/probes/cdp.mjs 9339 window drop-record.html` for where the viewport starts on screen, and `node tests/probes/cdp.mjs 9339 eval drop-record.html "JSON.stringify(document.getElementById('zone').getBoundingClientRect())"` for the zone inside it. On 2026-12-09 the viewport started at 0,127 and the zone was 12,12 696x266, so the zone ran from 12,139 to 708,405 on screen. Aim left of the panel, which sits over the window's right half: 100,250.
+- **Drag a picture card.** Run `$V drive drag card 2 100,250`. It prints `dragged card 2 to 100,250`.
+- **Read the drop.** Run `node tests/probes/cdp.mjs 9339 eval drop-record.html 'JSON.stringify(window.drops.at(-1))'`. It lists one file, `verify-red-square.png`, type `image/png`, pixels `240x240`, and empty `strings`.
+- **Drag a text card.** Run `$V drive drag card 1 100,250`. The drop has only `strings["text/plain"]` = `Plain text card for verify-memo` and no files.
+- **Drag a mixed card.** Run `$V drive drag card 3 100,250`. The drop lists three files and the text `Two pictures and a file under this text`.
+- **Reorder.** Drag card 1 onto the lower half of card 2, well inside the list. Run `$V drive cards`, then `$V drive drag card 1 X,Y`, with Y in card 2's lower half and at least 40 pt above the list's bottom edge. `<run>/data/notes.md` now lists the red square card after the two-picture card, and the notes hash changes.
+- **Proof.** Save each cdp output to the evidence folder, for example by appending it to `<evidence>/drops.txt`. Run `$V drive screenshot drag-before --full` before a drop if you need the picture. After `$V stop`, the attachments under `<evidence>/final/` are unchanged.
 
 ## Gotchas
 
-- A drag right after another one may not start. The driver rests and moves over the card first, as `tests/e2e/e2e-panel-helper.swift` learned on 2026-11-19.
-- The driver presses on the card's bottom-left padding. On a picture-only card that is the card, not the tile, and both start the same drag.
+- A drop within about 10 pt of the list's bottom edge scrolls the list while the drag waits there. On 2026-12-09 such a drop moved the card to the end of `## Done` instead of below the card under the point.
+- A card moved far out of view is missing from `drive cards`, because the list builds rows lazily. Scroll it back with `drive scroll up` or `drive scroll down`.
+- A capture or a move can leave the list scrolled, and the driver refuses a card out of view. Run `drive scroll up` first.
+- The driver presses near the card's right edge at half height. On a picture card that is on the picture tile, which starts the same drag.
+- On 2026-12-09 the first drag of a run, made while Chrome was in front, delivered nothing, and the same drag worked when repeated. Check `window.drops.length` after each drag, and retry once before you call it a failure.
 - A full-screen screenshot shows everything on screen. Close private windows first, or crop.
 - Quit the throwaway Chrome by its pid, never by name. The owner's Chrome must stay untouched.
-- This recipe was written from source and the `dragout` e2e scenario. It has not been driven through this skill yet.
+- Driven on 2026-12-09: picture, text, mixed, and reorder. Multi-card drags and drops into Finder were not driven.

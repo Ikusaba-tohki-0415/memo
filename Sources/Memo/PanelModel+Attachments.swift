@@ -58,6 +58,53 @@ extension PanelModel {
     return id
   }
 
+  /// Edit on a picture in a note opens it in the drawing window to draw on. A file the system cannot decode opens in its
+  /// own app instead.
+  func editPicture(_ attachment: Attachment, in id: NoteID) {
+    let url = store.attachments.fileURL(for: attachment)
+    Task {
+      guard let picture = await Task.detached(priority: .userInitiated, operation: { DrawingBackdrop(contentsOf: url) }).value else {
+        NSWorkspace.shared.open(url)
+        return
+      }
+      openPicture(attachment, id, picture)
+    }
+  }
+
+  /// An edited picture joins the attachments folder as a new file named after the original, and note `id`'s reference
+  /// moves to it as one undo step, so undo brings the original back. The original file is never touched. When the note
+  /// is gone or no longer holds the picture, the edit becomes a note of its own, as a drawing does, and `replaced` is false.
+  func saveEditedPicture(_ png: Data, replacing old: Attachment, in id: NoteID) async throws -> (note: NoteID, replaced: Bool) {
+    let section = targetSection.id, search = state.query
+    let copied = await copy([.data(png, name: AttachmentName.edited(old.name))])
+    return try commitEditedPicture(copied, replacing: old, in: id, section: section, keepingSearch: state.query != search)
+  }
+
+  /// The same without waiting, for quitting with a picture still being drawn on.
+  @discardableResult
+  func saveEditedPictureNow(_ png: Data, replacing old: Attachment, in id: NoteID) throws -> (note: NoteID, replaced: Bool) {
+    let copied = store.attachments.addAll([.data(png, name: AttachmentName.edited(old.name))])
+    return try commitEditedPicture(copied, replacing: old, in: id, section: targetSection.id)
+  }
+
+  private func commitEditedPicture(
+    _ copied: AttachResult, replacing old: Attachment, in id: NoteID, section: SectionID, keepingSearch: Bool = false
+  ) throws -> (note: NoteID, replaced: Bool) {
+    guard let new = copied.added.first else {
+      throw copied.failures.first ?? AttachmentError.unwritable(reason: "the picture was not saved")
+    }
+    if state.editingNote == id, board.note(id) != nil {
+      // An open inline edit owns the note's text until it commits, so the reference is swapped in its draft.
+      if let draft = Attachments.replacing(old, with: new, in: state.editDraft) {
+        state.editDraft = draft
+        return (id, true)
+      }
+    } else if store.replaceReference(old, with: new, in: id) {
+      return (id, true)
+    }
+    return (try commitDrawing(copied, to: section, keepingSearch: keepingSearch), false)
+  }
+
   /// A note of nothing but `attached`, as one undo step, shown the way a capture is: a search that would hide it is
   /// cleared, unless `keepingSearch`, for a search the user typed after the note was asked for.
   private func addNote(holding attached: [Attachment], to section: SectionID, keepingSearch: Bool = false) -> NoteID? {

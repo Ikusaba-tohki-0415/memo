@@ -183,6 +183,14 @@ public enum AttachmentName {
     return sanitized("\(title)-\(stamp).\(ext)")
   }
 
+  /// The name for an edited copy of the picture `name`, beside it: `Shot.png` becomes `Shot-edited.png`, and editing
+  /// that again asks for the same name, which `add` numbers `Shot-edited-2.png`, rather than `Shot-edited-edited.png`.
+  public static func edited(_ name: String) -> String {
+    let stem = (name as NSString).deletingPathExtension
+    let base = stem.replacing(/-edited(-\d+)?$/, with: "")
+    return sanitized("\(base)-edited.png")
+  }
+
   /// The name for the `attempt`th try: the name itself, then `name-2.ext`, `name-3.ext`.
   public static func numbered(_ name: String, _ attempt: Int) -> String {
     guard attempt > 1 else { return name }

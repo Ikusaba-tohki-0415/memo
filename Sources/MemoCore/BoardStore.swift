@@ -70,6 +70,15 @@ public final class BoardStore {
     return true
   }
 
+  /// Points note `id`'s reference to `old` at `new` instead, as one undo step, so undo brings `old` back. Neither file is
+  /// touched. Returns false when the note is gone or no longer references `old`.
+  @discardableResult
+  public func replaceReference(_ old: Attachment, with new: Attachment, in id: NoteID) -> Bool {
+    guard let note = board.note(id), let text = Attachments.replacing(old, with: new, in: note.text) else { return false }
+    update { $0.setText(text, of: id) }
+    return true
+  }
+
   public static func defaultURL() -> URL {
     if let path = ProcessInfo.processInfo.environment["MEMO_NOTES_PATH"], !path.isEmpty {
       return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)

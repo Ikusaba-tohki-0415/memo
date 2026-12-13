@@ -19,9 +19,9 @@ final class DrawingWindow: NSWindow {
   }
 }
 
-/// Opens the drawing window over whatever the user is doing, and saves what they draw as a note. One drawing is open
-/// at a time. Closing it, or the end of a save, hands the keyboard back to where it was: the panel when the drawing was
-/// opened from the panel, otherwise the app it was opened over.
+/// Opens the drawing window over whatever the user is doing, and saves what they draw as a note, or over a picture in a
+/// note, in that picture's place. One drawing is open at a time. Closing it, or the end of a save, hands the keyboard
+/// back to where it was: the panel when the drawing was opened from the panel, otherwise the app it was opened over.
 @MainActor
 final class DrawingController: NSObject, NSWindowDelegate {
   private let model: PanelModel
@@ -42,21 +42,54 @@ final class DrawingController: NSObject, NSWindowDelegate {
 
   /// Opens the window, or brings the open one forward.
   func show() {
-    let window = window ?? makeWindow()
+    let window = window ?? makeWindow(for: .newNote)
     // What is frontmost is asked, not whether MEMO is active: after the panel hands focus back, MEMO can still
     // report being active for a moment, and the app it handed focus to is the one to return to.
     if let previous = Activation.previousApp { returnFocusTo = previous }
     Activation.bringForward(window)
   }
 
-  private func makeWindow() -> DrawingWindow {
-    let session = DrawingSession()
+  /// Opens `picture`, the file of `attachment` in note `id`, to draw on. An open drawing is never replaced: it comes
+  /// forward instead, so nothing drawn in it is lost.
+  func edit(_ attachment: Attachment, in id: NoteID, picture: DrawingBackdrop) {
+    if let window {
+      Activation.bringForward(window)
+      HUD.show("Finish the open drawing first", at: NSEvent.mouseLocation)
+      return
+    }
+    let window = makeWindow(for: .picture(attachment, in: id, backdrop: picture))
+    if let previous = Activation.previousApp { returnFocusTo = previous }
+    Activation.bringForward(window)
+  }
+
+  /// Room around a picture being edited for the save buttons above it and the toolbar below.
+  private static let pictureInsets = NSEdgeInsets(top: 64, left: 24, bottom: 80, right: 24)
+
+  private func makeWindow(for target: DrawingTarget) -> DrawingWindow {
     let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-    let size = NSSize(width: min(900, area.width * 0.8), height: min(620, area.height * 0.8))
+    let limit = NSSize(width: area.width * 0.8, height: area.height * 0.8)
+    var target = target
+    let size: NSSize
+    switch target {
+    case .newNote:
+      size = NSSize(width: min(900, limit.width), height: min(620, limit.height))
+    case .picture(let attachment, let id, let picture):
+      // The window fits the picture at its on-screen size, and the picture is shrunk to fit a window that cannot.
+      let room = Self.pictureInsets
+      let wanted = picture.pointSize
+      size = NSSize(
+        width: min(max(wanted.width + room.left + room.right, 560), limit.width),
+        height: min(max(wanted.height + room.top + room.bottom, 420), limit.height))
+      let inside = CGRect(
+        x: room.left, y: room.top, width: size.width - room.left - room.right, height: size.height - room.top - room.bottom)
+      target = .picture(attachment, in: id, backdrop: picture.fitted(in: inside))
+    }
+    let session = DrawingSession(target: target)
     let window = DrawingWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.title = "Drawing"
+    window.title = target.title
+    window.setAccessibilityIdentifier("drawing-window")
     window.isReleasedWhenClosed = false
     window.level = .floating
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -78,8 +111,9 @@ final class DrawingController: NSObject, NSWindowDelegate {
 
   // MARK: Saving
 
-  /// The picture becomes a note in the section the panel aims at, and with `copyToClipboard` it is on the clipboard too,
-  /// once the note is saved. If it cannot be saved the window stays open with the drawing in it, and the clipboard is left alone.
+  /// A sketch becomes a note in the section the panel aims at, and an edited picture takes the place of the one it was
+  /// drawn on. With `copyToClipboard` the picture is on the clipboard too, once it is saved. If it cannot be saved the
+  /// window stays open with the drawing in it, and the clipboard is left alone.
   private func save(copyToClipboard: Bool) {
     guard let session, let window, !session.isSaving else { return }
     session.finishTyping()
@@ -87,7 +121,7 @@ final class DrawingController: NSObject, NSWindowDelegate {
     // window shows and no gesture is left open while the save runs.
     session.edit { $0.endGesture() }
     guard !session.editor.isEmpty else { return }
-    guard let png = DrawingRenderer.pngData(of: session.editor.shapes) else {
+    guard let png = session.target.png(of: session.editor.shapes) else {
       HUD.show("Could not make the picture", at: NSEvent.mouseLocation)
       return
     }
@@ -95,15 +129,25 @@ final class DrawingController: NSObject, NSWindowDelegate {
     let section = model.targetSection.displayTitle
     Task {
       do {
-        let id = try await model.addDrawing(png)
+        let id: NoteID
+        let saved: String
+        switch session.target {
+        case .newNote:
+          id = try await model.addDrawing(png)
+          saved = "Saved to \(section)"
+        case .picture(let old, let note, _):
+          let edit = try await model.saveEditedPicture(png, replacing: old, in: note)
+          id = edit.note
+          saved = edit.replaced ? "Saved" : "Its note had changed, so it is a new note in \(section)"
+        }
         if copyToClipboard {
           model.pasteboard.clearContents()
           model.pasteboard.setData(png, forType: .png)
         }
         closeForGood(window)
         onSaved(id)
-        let saved = model.store.failure == nil ? "Saved to \(section)" : "Kept in MEMO, not saved yet"
-        HUD.show(copyToClipboard ? saved + ", copied" : saved, at: NSEvent.mouseLocation)
+        let message = model.store.failure == nil ? saved : "Kept in MEMO, not saved yet"
+        HUD.show(copyToClipboard ? message + ", copied" : message, at: NSEvent.mouseLocation)
       } catch {
         session.isSaving = false
         HUD.show(error.localizedDescription, at: NSEvent.mouseLocation)
@@ -111,12 +155,16 @@ final class DrawingController: NSObject, NSWindowDelegate {
     }
   }
 
-  /// Quitting with a drawing open keeps it as a note, as quitting keeps the text of an edit that is not finished.
+  /// Quitting with a drawing open keeps it, as quitting keeps the text of an edit that is not finished.
   func saveBeforeQuitting() {
     guard let session, !closingForGood else { return }
     session.finishTyping()
     closingForGood = true
-    if let png = DrawingRenderer.pngData(of: session.editor.shapes) { _ = try? model.addDrawingNow(png) }
+    guard let png = session.target.png(of: session.editor.shapes) else { return }
+    switch session.target {
+    case .newNote: _ = try? model.addDrawingNow(png)
+    case .picture(let old, let note, _): _ = try? model.saveEditedPictureNow(png, replacing: old, in: note)
+    }
   }
 
   // MARK: Closing

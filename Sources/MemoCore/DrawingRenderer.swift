@@ -133,4 +133,32 @@ public enum DrawingRenderer {
     CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
     return CGImageDestinationFinalize(destination) ? data as Data : nil
   }
+
+  /// The picture with the shapes drawn over it, as PNG data at the picture's own pixel size and dpi. The shapes are
+  /// placed as the canvas shows them over `backdrop.frame`, and anything outside the frame is cut off. A pixel no shape
+  /// touches keeps its color, since the picture is copied pixel for pixel in its own color space.
+  public static func pngData(of shapes: [DrawingShape], over backdrop: DrawingBackdrop) -> Data? {
+    let picture = backdrop.image
+    let (width, height) = (picture.width, picture.height)
+    let own = picture.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+    let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(picture.alphaInfo)
+    guard backdrop.frame.width > 0, backdrop.frame.height > 0, let space = own ?? CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)
+    else { return nil }
+    context.interpolationQuality = .none
+    context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+    // Flip to y down, then map the frame onto the whole picture.
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: CGFloat(width) / backdrop.frame.width, y: -CGFloat(height) / backdrop.frame.height)
+    context.translateBy(x: -backdrop.frame.minX, y: -backdrop.frame.minY)
+    draw(shapes, in: context)
+    guard let image = context.makeImage() else { return nil }
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+    let properties = [kCGImagePropertyDPIWidth: backdrop.dpi.width, kCGImagePropertyDPIHeight: backdrop.dpi.height]
+    CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+    return CGImageDestinationFinalize(destination) ? data as Data : nil
+  }
 }

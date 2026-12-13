@@ -1,40 +1,44 @@
 # Capture a selection
 
-A Shift double tap with text selected in another app saves that selection as a new card, with its formatting kept as Markdown. MEMO restores the clipboard it borrowed for the copy and leaves the keyboard focus in the source app. A double tap with nothing selected shows a "nothing selected" notice and saves nothing.
+A Shift double tap with text selected in another app saves that selection as a new card, with its formatting kept as Markdown. The card goes at the end of the section the panel aims at: the selected card's section, or the last section when no card is selected. The composer's placeholder names that section, as in `Add a note or a prompt (Verify)`. The panel then comes up without taking the keyboard, and a "Saved to <section>" notice shows at the pointer. MEMO restores the clipboard it borrowed for the copy and leaves the source app in front. A double tap with nothing selected shows a "Nothing selected" notice and saves nothing.
 
 ## Sub-features
 
-- `capture-save` appends the selection as a new card in the notes file.
-- `capture-markdown` keeps bold, italic, code, links, lists, and code blocks as Markdown.
+- `capture-save` appends the selection as a new `- [ ]` card at the end of the target section.
+- `capture-markdown` keeps headings (as bold), bold, italic, code, links, lists, and code blocks as Markdown.
 - `capture-clipboard` puts the clipboard back as it was before the double tap.
-- `capture-focus` leaves the source app in front with its selection intact.
-- `capture-empty` shows a notice and writes nothing when nothing is selected.
-- `capture-secure` refuses while secure input is on, for example while a password field is focused.
+- `capture-focus` leaves the source app in front with its selection intact, and shows the panel without the keyboard.
+- `capture-empty` shows "Nothing selected" and writes nothing when nothing is selected.
+- `capture-secure` refuses while secure input is on, for example while a password field is focused, with the notice "Capture is off while secure input is on".
+- `capture-secret` refuses a copy marked as secret (`Not saved: marked as secret`).
+- `capture-excluded` ignores the double tap in an app on Settings' "Never capture in" list. JetBrains IDEs and Android Studio are on it by default.
 
 ## How to get to it (user POV)
 
 - Select text in any app (a browser, an editor, or Mail) and tap Shift twice quickly.
-- Choose another capture modifier in Settings, and double-tap that key instead.
+- Choose another capture modifier in Settings (Shift, Option, or Control), and double-tap that key instead.
 
 ## Driving it with memo-drive
 
 Preconditions:
 
 - Baseline launch and a passing `$V doctor`.
-- A source app with a selection, owned by this run. Use a throwaway Chrome profile on `tests/probes/fixture.html`, the way `tests/e2e/e2e-capture.sh` does: `open -na "Google Chrome" --args --user-data-dir=<run>/chrome --no-first-run --new-window "file://$PWD/tests/probes/fixture.html"`. Select the page with Command-A in that window. memo-drive sends keys only to MEMO, so select by hand or through Chrome's DevTools port (`tests/probes/cdp.mjs`).
+- A source app with a selection, owned by this run: a throwaway Chrome on `tests/probes/fixture.html` with a DevTools port, started as `start_chrome` in `tests/e2e/e2e-panel.sh` does. Keep its profile outside `build/verify-memo/run/`, which `stop` deletes: `open -na "Google Chrome" --args --user-data-dir=<scratch>/chrome --remote-debugging-port=9339 --no-first-run --no-default-browser-check --window-position=0,40 --window-size=720,640 --new-window "file://$PWD/tests/probes/fixture.html"`. It comes to the front.
+- Select the page through DevTools, because memo-drive sends keys only to MEMO: `node tests/probes/cdp.mjs 9339 eval fixture.html "(() => { const s = getSelection(); s.selectAllChildren(document.body); return s.toString().length; })()"` prints the selection's length (217 on 2026-12-09).
 
-- **Capture.** With the fixture window in front and its text selected, tap Shift twice. Run `$V drive shift-double`. Its output prints the notes file line with more lines than the seed's 12 lines.
-- **Markdown kept.** Read `<run>/data/notes.md`. The new card holds `**Bold part.**`, `*Italic part.*`, `` `config resolve --print` ``, and the fenced `tool.toml` block.
-- **Clipboard kept.** Run `$V drive clipboard` before and after the double tap. Both print the same text.
-- **Focus kept.** Run `$V drive state capture`. The front app is Google Chrome, not MEMO.
-- **Nothing selected.** Click an empty part of the page, then run `$V drive shift-double`. The notes hash in `$V drive state` does not change.
+- **Clipboard before.** Run `$V drive clipboard`, and note the text.
+- **Capture.** With the fixture window in front and its text selected, tap Shift twice. Run `$V drive shift-double`. Its output prints the notes file line with more lines than the seed's 12 (29 on 2026-12-09).
+- **Markdown kept.** Read `<run>/data/notes.md`. With no card selected, the new card is the last one under `## Done`. It holds `**Three things worth locking down**`, `**Bold part.**`, `*Italic part.*`, `` `config resolve --print` ``, a numbered and a bulleted list, and a plain code fence whose first line is `tool.toml`.
+- **Focus and clipboard kept.** Run `$V drive state capture`. The front app is Google Chrome, the panel is shown, the focus is `none`, and the clipboard line is the text noted before.
+- **Nothing selected.** Clear the selection with `node tests/probes/cdp.mjs 9339 eval fixture.html "(() => { getSelection().removeAllRanges(); return getSelection().toString(); })()"`, then run `$V drive shift-double`. The line count and hash do not change.
 - **Proof.** Run `$V drive state captured` and `$V drive screenshot captured --full`. A full-screen capture shows other windows, so look at it before you share it. After `$V stop`, compare `<evidence>/final/notes.md` with `seed-notes.md`.
-- **Cleanup.** Quit the throwaway Chrome by its pid (`pgrep -f -- "--user-data-dir=<run>/chrome"`), never by name.
+- **Cleanup.** Quit the throwaway Chrome by its pid (`pgrep -f -- "--user-data-dir=<scratch>/chrome"`), never by name.
 
 ## Gotchas
 
 - Never run the double tap over the owner's own windows. The selection would be saved into the run's notes file, and the evidence would hold private text.
-- The double tap has to be quick: each tap under 0.25 s and a gap under 0.35 s (`Sources/MemoCore/DoubleTap.swift`). `shift-double` taps 40 ms down and 80 ms apart.
-- The owner's settings may set the capture modifier to another key. Read `captureModifier` with `defaults read`, and report a mismatch rather than changing it.
-- Secure input (`$V doctor` checks it) blocks capture silently from the user's side. Fix that before you blame MEMO.
-- This recipe was written from source and `tests/e2e/e2e-capture.sh`. It has not been driven through this skill yet.
+- The double tap has to be quick: each press under 0.25 s and a gap under 0.35 s (`Sources/MemoCore/DoubleTap.swift`). `shift-double` holds each tap 40 ms and starts the next 120 ms after the release.
+- The owner's settings may set the capture modifier to another key. Read `captureModifier` with `defaults read io.github.ikusaba-tohki-0415.memo captureModifier`, and report a mismatch rather than changing it.
+- Secure input (`$V doctor` checks it) blocks capture, with only a notice to show for it. Fix that before you blame MEMO.
+- The "Nothing selected" notice lasts under a second, so the unchanged hash is the proof, not a screenshot.
+- Driven on 2026-12-09: capture, Markdown, clipboard, focus, and nothing selected. Secure input, secret copies, and excluded apps were written from source (`Sources/Memo/AppController.swift`, `Sources/MemoCore/CaptureRules.swift`).
