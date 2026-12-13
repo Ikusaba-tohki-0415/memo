@@ -1,7 +1,7 @@
 import Foundation
 
 func registeredOracles() -> [OracleEntry] {
-  [OracleEntry(DoubleTapOracle.self), OracleEntry(ShiftChordOracle.self), OracleEntry(KeyGesturesOracle.self), OracleEntry(BoardOracle.self)]
+  [OracleEntry(DoubleTapOracle.self), OracleEntry(ShiftChordOracle.self), OracleEntry(KeyGesturesOracle.self), OracleEntry(BoardOracle.self), OracleEntry(MarkdownFileOracle.self)]
 }
 
 /// One claim an oracle judges. `authority` says where its truth comes from, which is never production's own output, and
