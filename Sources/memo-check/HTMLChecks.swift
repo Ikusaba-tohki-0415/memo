@@ -119,30 +119,6 @@ private let cases: [(label: String, html: String, markdown: String)] = [
   ("only empty tags", "<div></div><p> </p>", ""),
 ]
 
-private let soup = [
-  "<p>", "</p>", "<div>", "</div>", "<b>", "</b>", "<i>", "</i>", "<ul>", "</ul>", "<ol>", "</ol>", "<li>", "</li>",
-  "<br>", "<a href=\"u\">", "</a>", "<span style=\"font-weight:700\">", "</span>", "<h2>", "</h2>", "<code>", "</code>",
-  "<blockquote>", "</blockquote>", "<table>", "<tr>", "<td>", "</td>", "</tr>", "</table>", "<section>", "</section>",
-  "text", " ", "  ", "&nbsp;", "日本語", "\n", "word ", " word",
-]
-
-func checkHTMLTagSoup() {
-  var random = Lcg(state: 7)
-  var untrimmed = 0
-  var stackedBlankLines = 0
-  var trailingSpaces = 0
-  for _ in 0..<1500 {
-    let html = (0..<random.next(40)).map { _ in soup[random.next(soup.count)] }.joined()
-    let markdown = HTMLToMarkdown.convert(html)
-    if markdown != markdown.trimmingCharacters(in: .whitespacesAndNewlines) { untrimmed += 1 }
-    if markdown.contains("\n\n\n") { stackedBlankLines += 1 }
-    if markdown.split(separator: "\n", omittingEmptySubsequences: false).contains(where: { $0.hasSuffix(" ") }) { trailingSpaces += 1 }
-  }
-  expectEqual(untrimmed, 0, "1500 random tag soups always convert to trimmed output")
-  expectEqual(stackedBlankLines, 0, "1500 random tag soups never leave two blank lines in a row")
-  expectEqual(trailingSpaces, 0, "1500 random tag soups never leave a line ending in a space")
-}
-
 func checkHTML() {
   for testCase in cases {
     expectEqual(HTMLToMarkdown.convert(testCase.html), testCase.markdown, testCase.label)
