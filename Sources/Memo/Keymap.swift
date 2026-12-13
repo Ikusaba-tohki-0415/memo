@@ -22,7 +22,7 @@ enum NoteCommand: CaseIterable {
 enum PanelAction: Hashable {
   case note(NoteCommand)
   case moveCursor(Int, extend: Bool)
-  case selectAll, undo, redo, find, newDrawing, escape, submit, newline, paste
+  case selectAll, undo, redo, find, newDrawing, escape, submit, newline, paste, moveToNextDisplay
 }
 
 struct Chord: Hashable {
@@ -103,6 +103,7 @@ enum Keymap {
     Chord("f", .command): .find,
     Chord("d", .command): .newDrawing,
     Chord(.escape): .escape,
+    Chord("m", [.control, .command]): .moveToNextDisplay,
   ]
 
   private static let list: [Chord: PanelAction] = common

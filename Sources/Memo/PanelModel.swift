@@ -105,7 +105,7 @@ final class PanelModel {
     case .newDrawing: openDrawing()
     case .escape: escape()
     case .submit: submit()
-    case .newline: break
+    case .newline, .moveToNextDisplay: break
     case .paste: _ = paste()
     }
   }
