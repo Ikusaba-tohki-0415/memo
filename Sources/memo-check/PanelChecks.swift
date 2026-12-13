@@ -25,7 +25,6 @@ private func noteID(_ board: Board, _ text: String) -> NoteID {
 
 func checkPanel() {
   checkPanelScale()
-  checkFocusAfterClick()
   checkHandBack()
   checkForwardRetry()
 }
@@ -61,29 +60,6 @@ private func checkForwardRetry() {
   check(!again(front: b), "another app came forward since: stop")
   check(!again(visible: false, front: a), "the window was hidden: stop")
   check(!again(other: true, front: me), "another of MEMO's windows took the keyboard since, such as the drawing window: stop")
-}
-
-/// A click on the list takes the keyboard from every text field and keeps what was typed in them. Other clicks leave
-/// focus alone, and a click that moved the focus itself keeps what it did.
-private func checkFocusAfterClick() {
-  let board = panelSample()
-  let note = noteID(board, "w1")
-  let section = board.sections[1].id
-  let all: [Focus] = [.list, .search, .composer, .editNote(note, draft: "half"), .renameSection(section, draft: "Wo")]
-  for focus in all {
-    expectEqual(focus.afterClick(on: .list, pressedWhile: focus), .list, "a click on the list from \(focus) gives the list the keyboard")
-    expectEqual(focus.afterClick(on: .textField, pressedWhile: focus), focus, "a click on a text field from \(focus) leaves focus to the field")
-    expectEqual(focus.afterClick(on: .elsewhere, pressedWhile: focus), focus, "a click outside the list, or on its scroll bar, from \(focus) changes nothing")
-  }
-  check(Focus.editNote(note, draft: "half").afterClick(on: .list, pressedWhile: .editNote(note, draft: "half")).field == nil, "a click on the list ends a note edit, so no edit field holds the keys")
-  let editing = Focus.editNote(note, draft: "w1")
-  expectEqual(editing.afterClick(on: .list, pressedWhile: .list), editing, "the double click that starts an edit keeps the edit")
-  expectEqual(Focus.list.afterClick(on: .list, pressedWhile: .search), .list, "a card click that already took the keyboard from search stays on the list")
-  // A file copied into the open edit, or a rename typed, between press and release changes the draft, not the field.
-  expectEqual(Focus.editNote(note, draft: "half ![](attachments/a.png)").afterClick(on: .list, pressedWhile: .editNote(note, draft: "half")), .list,
-    "a click on the list ends a note edit whose draft gained a file while the button was down")
-  expectEqual(Focus.renameSection(section, draft: "Work").afterClick(on: .list, pressedWhile: .renameSection(section, draft: "Wo")), .list,
-    "a click on the list ends a rename whose draft changed while the button was down")
 }
 
 /// A board of `count` notes over five sections, every tenth one done.

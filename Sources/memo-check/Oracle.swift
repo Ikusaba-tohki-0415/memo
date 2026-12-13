@@ -16,6 +16,7 @@ func registeredOracles() -> [OracleEntry] {
     OracleEntry(DrawingNoteOracle.self),
     OracleEntry(VisibleBoardOracle.self),
     OracleEntry(SelectionOracle.self),
+    OracleEntry(PanelFocusOracle.self),
   ]
 }
 
