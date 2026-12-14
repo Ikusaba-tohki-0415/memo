@@ -1,54 +1,56 @@
 import Foundation
 import MemoCore
 
-enum NotesLockLaw: OracleLaw {
-  case exclusive, symlink, released, unlockable
+extension NotesLockOracle {
+  enum NotesLockLaw: OracleLaw {
+    case exclusive, symlink, released, unlockable
 
-  var text: LawText {
-    switch self {
-    case .exclusive:
-      LawText(
-        statement: "While one MEMO holds the lock on a notes file, another MEMO on that file is turned away, in this process or another; a different notes file has a lock of its own.",
-        authority: "NotesLock's doc comment ('so a second MEMO on the same file can tell and step aside'); 'the first MEMO on a notes file takes the lock', 'a second MEMO on the same notes file is turned away', 'a MEMO on a different notes file still runs'.",
-        limits: "Another process is asked only in the fixed histories, as each ask starts one.")
-    case .symlink:
-      LawText(
-        statement: "A notes file reached through a symlink shares the lock of the file it points to.",
-        authority: "'a second MEMO reaching the same file through a symlink is turned away'.",
-        limits: "One link, to a file beside it.")
-    case .released:
-      LawText(
-        statement: "The lock is free again once the MEMO that held it is gone.",
-        authority: "NotesLock's doc comment ('held for the life of the process'); 'the lock is free once the first MEMO is gone'.",
-        limits: "A MEMO in this process goes when its lock is released; a crash is the kernel's business.")
-    case .unlockable:
-      LawText(
-        statement: "When the lock file cannot be locked at all, MEMO runs without the lock and turns no one away.",
-        authority: "NotesLock.init's doc comment ('any other failure to take it says nothing about a second MEMO'); 'a lock file that cannot be locked lets MEMO run instead of passing for a second one'.",
-        limits: "The lock file is a FIFO, which flock refuses.")
-    }
-  }
-}
-
-enum LockPath: CaseIterable {
-  case notes, link, other, fifo
-
-  var name: String {
-    switch self {
-    case .notes: "notes.md"
-    case .link: "link.md"
-    case .other: "other.md"
-    case .fifo: "fifo.md"
+    var text: LawText {
+      switch self {
+      case .exclusive:
+        LawText(
+          statement: "While one MEMO holds the lock on a notes file, another MEMO on that file is turned away, in this process or another; a different notes file has a lock of its own.",
+          authority: "NotesLock's doc comment ('so a second MEMO on the same file can tell and step aside'); 'the first MEMO on a notes file takes the lock', 'a second MEMO on the same notes file is turned away', 'a MEMO on a different notes file still runs'.",
+          limits: "Another process is asked only in the fixed histories, as each ask starts one.")
+      case .symlink:
+        LawText(
+          statement: "A notes file reached through a symlink shares the lock of the file it points to.",
+          authority: "'a second MEMO reaching the same file through a symlink is turned away'.",
+          limits: "One link, to a file beside it.")
+      case .released:
+        LawText(
+          statement: "The lock is free again once the MEMO that held it is gone.",
+          authority: "NotesLock's doc comment ('held for the life of the process'); 'the lock is free once the first MEMO is gone'.",
+          limits: "A MEMO in this process goes when its lock is released; a crash is the kernel's business.")
+      case .unlockable:
+        LawText(
+          statement: "When the lock file cannot be locked at all, MEMO runs without the lock and turns no one away.",
+          authority: "NotesLock.init's doc comment ('any other failure to take it says nothing about a second MEMO'); 'a lock file that cannot be locked lets MEMO run instead of passing for a second one'.",
+          limits: "The lock file is a FIFO, which flock refuses.")
+      }
     }
   }
 
-  var file: LockPath { self == .link ? .notes : self }
-}
+  enum LockPath: CaseIterable {
+    case notes, link, other, fifo
 
-enum NotesLockAction: Equatable {
-  case start(LockPath)
-  case quit(Int)
-  case ask(LockPath)
+    var name: String {
+      switch self {
+      case .notes: "notes.md"
+      case .link: "link.md"
+      case .other: "other.md"
+      case .fifo: "fifo.md"
+      }
+    }
+
+    var file: LockPath { self == .link ? .notes : self }
+  }
+
+  enum NotesLockAction: Equatable {
+    case start(LockPath)
+    case quit(Int)
+    case ask(LockPath)
+  }
 }
 
 enum NotesLockOracle: Oracle {
