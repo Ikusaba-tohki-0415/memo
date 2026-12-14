@@ -1,139 +1,138 @@
 import Foundation
 import MemoCore
 
-enum Key: CaseIterable {
-  case leftShift, rightShift, leftCommand, rightCommand, leftOption, rightOption, leftControl, rightControl
-  case capsLock
-  case function
+extension KeyGesturesOracle {
+  enum Key: CaseIterable {
+    case leftShift, rightShift, leftCommand, rightCommand, leftOption, rightOption, leftControl, rightControl
+    case capsLock
+    case function
 
-  /// Apple's virtual key code, kVK_* in Carbon's Events.h.
-  var keyCode: Int64 {
-    switch self {
-    case .leftShift: 56
-    case .rightShift: 60
-    case .leftCommand: 55
-    case .rightCommand: 54
-    case .leftOption: 58
-    case .rightOption: 61
-    case .leftControl: 59
-    case .rightControl: 62
-    case .capsLock: 57
-    case .function: 63
+    /// Apple's virtual key code, kVK_* in Carbon's Events.h.
+    var keyCode: Int64 {
+      switch self {
+      case .leftShift: 56
+      case .rightShift: 60
+      case .leftCommand: 55
+      case .rightCommand: 54
+      case .leftOption: 58
+      case .rightOption: 61
+      case .leftControl: 59
+      case .rightControl: 62
+      case .capsLock: 57
+      case .function: 63
+      }
+    }
+
+    /// The CGEventFlags bits set while the key is held or locked: the device-independent mask, and for a modifier the
+    /// device-dependent NX_DEVICE* bit of its side (IOKit's IOLLEvent.h).
+    var flags: UInt64 {
+      switch self {
+      case .leftShift: 0x20000 | 0x2
+      case .rightShift: 0x20000 | 0x4
+      case .leftCommand: 0x10_0000 | 0x8
+      case .rightCommand: 0x10_0000 | 0x10
+      case .leftOption: 0x80000 | 0x20
+      case .rightOption: 0x80000 | 0x40
+      case .leftControl: 0x40000 | 0x1
+      case .rightControl: 0x40000 | 0x2000
+      case .capsLock: 0x10000
+      case .function: 0x80_0000
+      }
+    }
+
+    var twin: Key? {
+      switch self {
+      case .leftShift: .rightShift
+      case .rightShift: .leftShift
+      case .leftCommand: .rightCommand
+      case .rightCommand: .leftCommand
+      case .leftOption: .rightOption
+      case .rightOption: .leftOption
+      case .leftControl: .rightControl
+      case .rightControl: .leftControl
+      case .capsLock, .function: nil
+      }
+    }
+
+    var modifier: Modifier? {
+      switch self {
+      case .leftShift, .rightShift: .shift
+      case .leftCommand, .rightCommand: .command
+      case .leftOption, .rightOption: .option
+      case .leftControl, .rightControl: .control
+      case .capsLock, .function: nil
+      }
     }
   }
 
-  /// The CGEventFlags bits set while the key is held or locked: the device-independent mask, and for a modifier the
-  /// device-dependent NX_DEVICE* bit of its side (IOKit's IOLLEvent.h).
-  var flags: UInt64 {
-    switch self {
-    case .leftShift: 0x20000 | 0x2
-    case .rightShift: 0x20000 | 0x4
-    case .leftCommand: 0x10_0000 | 0x8
-    case .rightCommand: 0x10_0000 | 0x10
-    case .leftOption: 0x80000 | 0x20
-    case .rightOption: 0x80000 | 0x40
-    case .leftControl: 0x40000 | 0x1
-    case .rightControl: 0x40000 | 0x2000
-    case .capsLock: 0x10000
-    case .function: 0x80_0000
+  /// `at` is the event's timestamp in nanoseconds since boot, as the key tap receives it.
+  enum Event {
+    case press(Key, at: UInt64)
+    case release(Key, at: UInt64)
+    case other(at: UInt64)
+
+    var time: UInt64 {
+      switch self {
+      case .press(_, let time), .release(_, let time), .other(let time): time
+      }
     }
   }
 
-  var twin: Key? {
-    switch self {
-    case .leftShift: .rightShift
-    case .rightShift: .leftShift
-    case .leftCommand: .rightCommand
-    case .rightCommand: .leftCommand
-    case .leftOption: .rightOption
-    case .rightOption: .leftOption
-    case .leftControl: .rightControl
-    case .rightControl: .leftControl
-    case .capsLock, .function: nil
+  struct Setup {
+    var captureSetting: String?
+    /// Real key events carry NX_NONCOALSESCEDMASK (0x100); the events the e2e helpers post do not.
+    var nonCoalesced: Bool
+  }
+
+  enum Law: OracleLaw {
+    case captureTap, commandTap, chord, replay
+
+    var text: LawText {
+      switch self {
+      case .captureTap:
+        LawText(
+          statement: "doubleTap fires exactly on the releases that complete a double tap of the capture modifier, by the double-tap laws: left and right keys are one modifier, a Shift change made while the other Shift is down is other input, and Caps Lock and fn are nothing. The capture modifier is the stored setting's; a missing or unknown setting, or Command, means Shift.",
+          authority: "KeyGestures' and Modifier(captureSetting:)'s doc comments; 'left then right Shift tapped in turn is still a double tap', 'a single Shift tap right after the chord is not a double tap', 'an Option double tap passes through the router', 'a stored Command capture modifier reads as Shift'.",
+          limits: "Never holds both keys of Command, Option or Control at once. Judges the gesture, not what MEMO does with it.")
+      case .commandTap:
+        LawText(
+          statement: "commandDoubleTap fires exactly on the releases that complete a double tap of Command, whatever the capture setting: a key, click or Shift between or during the taps breaks it.",
+          authority: "KeyGestures' doc comment; 'two quick taps of left Command make one commandDoubleTap, on the second release', 'Command-C then Command-V is not a double tap', 'a Command tap right after the drawing chord is not a double tap', 'with Command stored as the capture modifier, a Command double tap asks and does not capture'.",
+          limits: "As captureTap's.")
+      case .chord:
+        LawText(
+          statement: "bothShifts, or commandBothShifts with Command held, fires exactly on the presses that complete a chord, by the chord laws, read from the device-dependent Shift bits; never as a double tap.",
+          authority: "KeyGestures' and ShiftChordDetector's doc comments; 'the router reports the chord and no double tap', 'the drawing chord with Command held makes only commandBothShifts', 'Caps Lock on does not stop both Shifts', 'the non-coalesced bit does not change the chord'.",
+          limits: "Histories never bring both Shifts down in one event.")
+      case .replay:
+        LawText(
+          statement: "A recording with no other input replays to the same gestures, at the same events, as the live key tap makes.",
+          authority: "memo-check --replay's comment: it plays a keylog recording through the gesture detectors MEMO's key tap uses.",
+          limits: "Only histories without other input, which a keylog file cannot hold.")
+      }
     }
   }
 
-  var modifier: Modifier? {
-    switch self {
-    case .leftShift, .rightShift: .shift
-    case .leftCommand, .rightCommand: .command
-    case .leftOption, .rightOption: .option
-    case .leftControl, .rightControl: .control
-    case .capsLock, .function: nil
-    }
-  }
-}
+  private static func press(_ key: Key, _ ms: UInt64) -> Event { .press(key, at: 1_000_000_000 + ms * 1_000_000) }
+  private static func release(_ key: Key, _ ms: UInt64) -> Event { .release(key, at: 1_000_000_000 + ms * 1_000_000) }
+  private static func other(_ ms: UInt64) -> Event { .other(at: 1_000_000_000 + ms * 1_000_000) }
 
-/// `at` is the event's timestamp in nanoseconds since boot, as the key tap receives it.
-enum KeyEvent {
-  case press(Key, at: UInt64)
-  case release(Key, at: UInt64)
-  case other(at: UInt64)
+  enum Checkpoint: Hashable, CustomStringConvertible {
+    case event(Int)
+    case replay(Int)
 
-  var time: UInt64 {
-    switch self {
-    case .press(_, let time), .release(_, let time), .other(let time): time
-    }
-  }
-}
-
-struct KeySetup {
-  var captureSetting: String?
-  /// Real key events carry NX_NONCOALSESCEDMASK (0x100); the events the e2e helpers post do not.
-  var nonCoalesced: Bool
-}
-
-enum KeyGesturesLaw: OracleLaw {
-  case captureTap, commandTap, chord, replay
-
-  var text: LawText {
-    switch self {
-    case .captureTap:
-      LawText(
-        statement: "doubleTap fires exactly on the releases that complete a double tap of the capture modifier, by the double-tap laws: left and right keys are one modifier, a Shift change made while the other Shift is down is other input, and Caps Lock and fn are nothing. The capture modifier is the stored setting's; a missing or unknown setting, or Command, means Shift.",
-        authority: "KeyGestures' and Modifier(captureSetting:)'s doc comments; 'left then right Shift tapped in turn is still a double tap', 'a single Shift tap right after the chord is not a double tap', 'an Option double tap passes through the router', 'a stored Command capture modifier reads as Shift'.",
-        limits: "Never holds both keys of Command, Option or Control at once. Judges the gesture, not what MEMO does with it.")
-    case .commandTap:
-      LawText(
-        statement: "commandDoubleTap fires exactly on the releases that complete a double tap of Command, whatever the capture setting: a key, click or Shift between or during the taps breaks it.",
-        authority: "KeyGestures' doc comment; 'two quick taps of left Command make one commandDoubleTap, on the second release', 'Command-C then Command-V is not a double tap', 'a Command tap right after the drawing chord is not a double tap', 'with Command stored as the capture modifier, a Command double tap asks and does not capture'.",
-        limits: "As captureTap's.")
-    case .chord:
-      LawText(
-        statement: "bothShifts, or commandBothShifts with Command held, fires exactly on the presses that complete a chord, by the chord laws, read from the device-dependent Shift bits; never as a double tap.",
-        authority: "KeyGestures' and ShiftChordDetector's doc comments; 'the router reports the chord and no double tap', 'the drawing chord with Command held makes only commandBothShifts', 'Caps Lock on does not stop both Shifts', 'the non-coalesced bit does not change the chord'.",
-        limits: "Histories never bring both Shifts down in one event.")
-    case .replay:
-      LawText(
-        statement: "A recording with no other input replays to the same gestures, at the same events, as the live key tap makes.",
-        authority: "memo-check --replay's comment: it plays a keylog recording through the gesture detectors MEMO's key tap uses.",
-        limits: "Only histories without other input, which a keylog file cannot hold.")
-    }
-  }
-}
-
-private func press(_ key: Key, _ ms: UInt64) -> KeyEvent { .press(key, at: 1_000_000_000 + ms * 1_000_000) }
-private func release(_ key: Key, _ ms: UInt64) -> KeyEvent { .release(key, at: 1_000_000_000 + ms * 1_000_000) }
-private func other(_ ms: UInt64) -> KeyEvent { .other(at: 1_000_000_000 + ms * 1_000_000) }
-
-enum KeyCheckpoint: Hashable, CustomStringConvertible {
-  case event(Int)
-  case replay(Int)
-
-  var description: String {
-    switch self {
-    case .event(let index): "event \(index)"
-    case .replay(let index): "replay \(index)"
+    var description: String {
+      switch self {
+      case .event(let index): "event \(index)"
+      case .replay(let index): "replay \(index)"
+      }
     }
   }
 }
 
 enum KeyGesturesOracle: Oracle {
-  typealias Setup = KeySetup
-  typealias Action = KeyEvent
-  typealias Checkpoint = KeyCheckpoint
+  typealias Action = Event
   typealias Value = KeyGesture?
-  typealias Law = KeyGesturesLaw
 
   static let id = "key-gestures"
   static let owns = ["Sources/MemoCore/DoubleTap.swift"]
@@ -201,7 +200,7 @@ enum KeyGesturesOracle: Oracle {
     return chord.withCommand ? .commandBothShifts : .bothShifts
   }
 
-  static func law(of gesture: KeyGesture) -> KeyGesturesLaw {
+  static func law(of gesture: KeyGesture) -> Law {
     switch gesture {
     case .doubleTap: .captureTap
     case .commandDoubleTap: .commandTap
@@ -217,7 +216,7 @@ enum KeyGesturesOracle: Oracle {
     let judged = judged(history)
     let live = history.actions.indices.map { index in
       let gesture = gesture(judged, at: index)
-      let law: KeyGesturesLaw =
+      let law: Law =
         if let gesture { law(of: gesture) }
         else if judged.command[index] != nil { .commandTap }
         else if judged.chords[index] != nil { .chord }
@@ -228,7 +227,7 @@ enum KeyGesturesOracle: Oracle {
     return live + live.indices.map { Expected<Self>(checkpoint: .replay($0), value: live[$0].value, law: .replay) }
   }
 
-  static func verdict(_ expected: Expected<Self>, _ observed: KeyGesture?) -> KeyGesturesLaw? {
+  static func verdict(_ expected: Expected<Self>, _ observed: KeyGesture?) -> Law? {
     guard expected.value != observed else { return nil }
     guard expected.law != .replay, let involved = expected.value ?? observed else { return expected.law }
     return law(of: involved)
@@ -253,11 +252,11 @@ enum KeyGesturesOracle: Oracle {
     }
   }
 
-  static func drive(_ history: Run, _ observe: (KeyCheckpoint, KeyGesture?) -> Void) {
+  static func drive(_ history: Run, _ observe: (Checkpoint, KeyGesture?) -> Void) {
     drive(history, capture: Modifier(captureSetting: history.setup.captureSetting), observe)
   }
 
-  static func drive(_ history: Run, capture: Modifier, replayClock: (UInt64) -> UInt64 = { $0 }, _ observe: (KeyCheckpoint, KeyGesture?) -> Void) {
+  static func drive(_ history: Run, capture: Modifier, replayClock: (UInt64) -> UInt64 = { $0 }, _ observe: (Checkpoint, KeyGesture?) -> Void) {
     let recorded = recording(history)
     var gestures = KeyGestures(modifier: capture)
     for (index, event) in history.actions.enumerated() {
@@ -288,7 +287,7 @@ enum KeyGesturesOracle: Oracle {
 
   static func generate(_ random: inout Lcg) -> Run {
     let settings: [String?] = [nil, nil, "shift", "option", "control", "command", "hyper"]
-    let setup = KeySetup(captureSetting: settings[random.next(settings.count)], nonCoalesced: random.next(2) == 0)
+    let setup = Setup(captureSetting: settings[random.next(settings.count)], nonCoalesced: random.next(2) == 0)
     let captureKeys: [Key] =
       switch capture(setup.captureSetting) {
       case .option: [.leftOption, .rightOption]
@@ -301,7 +300,7 @@ enum KeyGesturesOracle: Oracle {
     let limits = [OwnerTiming.maxHold, OwnerTiming.maxGap, OwnerTiming.maxSkew]
     var ms = UInt64(random.next(1000))
     var held = Set<Key>()
-    var events: [KeyEvent] = []
+    var events: [Event] = []
     func toggle(_ key: Key) {
       let at = 1_000_000_000 + ms * 1_000_000
       if key == .capsLock {
@@ -337,11 +336,11 @@ enum KeyGesturesOracle: Oracle {
     return History(setup: setup, actions: events)
   }
 
-  static var fixed: [FixedHistory<KeySetup, KeyEvent>] {
-    func named(_ name: String, _ events: [KeyEvent], setting: String? = nil, nonCoalesced: Bool = false) -> FixedHistory<KeySetup, KeyEvent> {
-      FixedHistory(name: name, history: History(setup: KeySetup(captureSetting: setting, nonCoalesced: nonCoalesced), actions: events))
+  static var fixed: [FixedHistory<Setup, Event>] {
+    func named(_ name: String, _ events: [Event], setting: String? = nil, nonCoalesced: Bool = false) -> FixedHistory<Setup, Event> {
+      FixedHistory(name: name, history: History(setup: Setup(captureSetting: setting, nonCoalesced: nonCoalesced), actions: events))
     }
-    func posted(_ events: [(Key, Bool)], every gap: UInt64 = 40) -> [KeyEvent] {
+    func posted(_ events: [(Key, Bool)], every gap: UInt64 = 40) -> [Event] {
       events.enumerated().map { index, event in event.1 ? press(event.0, UInt64(index) * gap) : release(event.0, UInt64(index) * gap) }
     }
     let shiftTwice = [press(.leftShift, 0), release(.leftShift, 80), press(.leftShift, 200), release(.leftShift, 280)]
@@ -468,7 +467,7 @@ enum KeyGesturesOracle: Oracle {
     ]
   }
 
-  private static func later(_ event: KeyEvent) -> KeyEvent {
+  private static func later(_ event: Event) -> Event {
     let second: UInt64 = 1_000_000_000
     switch event {
     case .press(let key, let time): return .press(key, at: time + second)
@@ -477,8 +476,8 @@ enum KeyGesturesOracle: Oracle {
     }
   }
 
-  static var states: [DeclaredState<KeySetup, KeyEvent>] {
-    func some(_ name: String, _ test: @escaping (Judged, Run) -> Bool) -> DeclaredState<KeySetup, KeyEvent> {
+  static var states: [DeclaredState<Setup, Event>] {
+    func some(_ name: String, _ test: @escaping (Judged, Run) -> Bool) -> DeclaredState<Setup, Event> {
       DeclaredState(name: name) { history in test(judged(history), history) }
     }
     func fires(_ gesture: KeyGesture, _ judged: Judged, _ history: Run) -> Bool {
@@ -490,15 +489,15 @@ enum KeyGesturesOracle: Oracle {
       case .other: nil
       }
     }
-    func doubleTap(withSetting setting: String?, tapping modifier: Modifier) -> DeclaredState<KeySetup, KeyEvent> {
+    func doubleTap(withSetting setting: String?, tapping modifier: Modifier) -> DeclaredState<Setup, Event> {
       some("a \(modifier) doubleTap fires with \(setting.map { "'\($0)'" } ?? "no setting") stored") { judged, history in
         history.setup.captureSetting == setting && judged.capture.contains { index, judgement in
           judgement.fires && key(history, index)?.modifier == modifier
         }
       }
     }
-    func within(_ history: Run, _ range: ClosedRange<Int>, _ test: (KeyEvent) -> Bool) -> Bool { history.actions[range].contains(where: test) }
-    let lockOrFunction = { (event: KeyEvent) -> Bool in
+    func within(_ history: Run, _ range: ClosedRange<Int>, _ test: (Event) -> Bool) -> Bool { history.actions[range].contains(where: test) }
+    let lockOrFunction = { (event: Event) -> Bool in
       switch event {
       case .press(.capsLock, _), .press(.function, _), .release(.function, _): true
       default: false
@@ -569,11 +568,11 @@ enum KeyGesturesOracle: Oracle {
     ]
   }
 
-  static func describe(_ setup: KeySetup) -> String {
+  static func describe(_ setup: Setup) -> String {
     "capture setting \(setup.captureSetting.map { "'\($0)'" } ?? "missing")" + (setup.nonCoalesced ? ", non-coalesced bit set" : "")
   }
 
-  static func describe(_ event: KeyEvent) -> String {
+  static func describe(_ event: Event) -> String {
     let ms = { (time: UInt64) in "\(Double(time) / 1e6) ms" }
     switch event {
     case .press(let key, let time): return "\(key) down at \(ms(time))"
