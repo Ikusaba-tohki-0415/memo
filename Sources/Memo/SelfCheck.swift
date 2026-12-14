@@ -1509,8 +1509,6 @@ enum SelfCheck {
     check(editor.registeredDraggedTypes.isEmpty, "a panel text field's editor takes no drops, so the panel's own targets get them")
   }
 
-  /// The trash button beside the search field deletes every done note, in every section, as one undo step, after a
-  /// question inside the panel.
   private static func checkDeleteDone(_ dir: URL) {
     let notes = dir.appendingPathComponent("done.md")
     let before = "## Alpha\n- [x] alpha done\n- [ ] alpha open\n\n## Beta\n- [ ] beta open\n- [x] beta done\n"

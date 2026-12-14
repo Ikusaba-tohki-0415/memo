@@ -345,9 +345,6 @@ final class PanelModel {
     }
   }
 
-  /// The panel moved on from what a drop just did: a new selection, a search, another section aimed at, Escape or
-  /// hiding. Titling ends, the delete-done question closes, and a drop still being copied neither starts it nor moves
-  /// the keyboard.
   func moveOn() {
     state.titling = nil
     state.confirmingDeleteDone = false

@@ -85,7 +85,6 @@ struct PanelView: View {
     .padding(.bottom, 6)
   }
 
-  /// Asked inside the panel: a sheet takes the keyboard from it, and the input method can hang MEMO on that change.
   private var deleteDoneQuestion: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text("Delete \(model.doneCount) done \(model.doneCount == 1 ? "note" : "notes")?")
