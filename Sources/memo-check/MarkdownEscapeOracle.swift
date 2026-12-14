@@ -104,16 +104,19 @@ enum MarkdownEscapeOracle: Oracle {
 
   static func pairsTildes(_ paragraph: [Character]) -> Bool { paragraph.filter { $0 == "~" }.count >= 2 }
 
-  /// For each line, whether the paragraph it belongs to, its run of non-blank lines, holds a pair of ~.
-  static func paragraphPairs(_ lines: [[Character]]) -> [Bool] {
-    var pairs: [Bool] = []
+  /// For each line, the paragraph it belongs to: its run of non-blank lines, or itself when blank.
+  static func paragraphs(_ lines: [[Character]]) -> [String] {
+    var paragraphs: [String] = []
     var start = 0
     for end in 0...lines.count where end == lines.count || lines[end].allSatisfy(\.isWhitespace) {
-      pairs += Array(repeating: pairsTildes(Array(lines[start..<end].joined())), count: end - start) + (end < lines.count ? [false] : [])
+      let paragraph = lines[start..<end].map { String($0) }.joined(separator: "\n")
+      paragraphs += Array(repeating: paragraph, count: end - start) + (end < lines.count ? [String(lines[end])] : [])
       start = end + 1
     }
-    return pairs
+    return paragraphs
   }
+
+  static func paragraphPairs(_ lines: [[Character]]) -> [Bool] { paragraphs(lines).map { pairsTildes(Array($0)) } }
 
   static func pieces(line: [Character], atStart: Bool, strikes: Bool) -> [EscapePiece] {
     let wordy = { (index: Int) in line.indices.contains(index) && (line[index].isLetter || line[index].isNumber) }
@@ -391,7 +394,10 @@ enum MarkdownEscapeOracle: Oracle {
         }, observe)
       }),
       Calibration(law: .lineStart, wrong: "an escape that ignores where a line starts", answer: .driver { history, observe in
-        drive(history, escape: { _, text in lines(text).map { MarkdownEscape.text(String($0), atLineStart: false) }.joined(separator: "\n") }, observe)
+        drive(history, escape: { _, text in
+          let all = lines(text)
+          return zip(all, paragraphs(all)).map { MarkdownEscape.text(String($0), atLineStart: false, paragraph: $1) }.joined(separator: "\n")
+        }, observe)
       }),
       Calibration(law: .leftAlone, wrong: "an escape that backslashes every ASCII punctuation character", answer: .driver { history, observe in
         drive(history, escape: { call, text in
@@ -407,17 +413,11 @@ enum MarkdownEscapeOracle: Oracle {
       Calibration(law: .eachLine, wrong: "lines() that keeps each line's own CR or CRLF", answer: .driver { history, observe in
         drive(history, escape: { call, text in
           guard call == .lines else { return production(call, text) }
-          var escaped = ""
-          var line = ""
-          for character in text {
-            if isBreak(character) {
-              escaped += MarkdownEscape.text(line) + String(character)
-              line = ""
-            } else {
-              line.append(character)
-            }
-          }
-          return escaped + MarkdownEscape.text(line)
+          let all = lines(text)
+          let breaks = [""] + Array(text).filter(isBreak).map { String($0) }
+          return zip(all, paragraphs(all)).enumerated().map { index, line in
+            breaks[index] + MarkdownEscape.text(String(line.0), paragraph: line.1)
+          }.joined()
         }, observe)
       }),
     ]

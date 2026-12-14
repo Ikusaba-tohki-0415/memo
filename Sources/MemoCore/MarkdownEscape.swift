@@ -3,10 +3,12 @@ import Foundation
 /// Backslash-escapes what would turn literal text into Markdown, so a capture reads back as it was written.
 /// `<` and `&` are left alone.
 public enum MarkdownEscape {
-  /// Escapes one line, or the middle of a line when `atLineStart` is false.
-  public static func text(_ text: String, atLineStart: Bool = true) -> String {
+  /// Escapes one line, or the middle of a line when `atLineStart` is false. A ~ strikes text through with another ~
+  /// anywhere in its paragraph, across line breaks and styles. `paragraph` is all the text the card parses with `text`,
+  /// and is `text` alone when left out.
+  public static func text(_ text: String, atLineStart: Bool = true, paragraph: String? = nil) -> String {
     let characters = Array(text)
-    let canStrike = characters.filter { $0 == "~" }.count >= 2
+    let canStrike = (paragraph ?? text).filter { $0 == "~" }.count >= 2
     var output = ""
     for (index, character) in characters.enumerated() {
       let previous = index > 0 ? characters[index - 1] : nil
@@ -29,12 +31,25 @@ public enum MarkdownEscape {
     return atLineStart ? escapingLineStart(output) : output
   }
 
-  /// Escapes every line of plain text.
+  /// Escapes every line of plain text. Lines with no blank line between them are one paragraph.
   public static func lines(_ text: String) -> String {
-    text.normalizedNewlines
-      .split(separator: "\n", omittingEmptySubsequences: false)
-      .map { Self.text(String($0)) }
-      .joined(separator: "\n")
+    var output: [String] = []
+    var paragraph: [String] = []
+    func endParagraph() {
+      let whole = paragraph.joined(separator: "\n")
+      output += paragraph.map { Self.text($0, paragraph: whole) }
+      paragraph = []
+    }
+    for line in text.normalizedNewlines.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line.allSatisfy(\.isWhitespace) {
+        endParagraph()
+        output.append(line)
+      } else {
+        paragraph.append(line)
+      }
+    }
+    endParagraph()
+    return output.joined(separator: "\n")
   }
 
   /// A line that starts a heading, quote, list, thematic break or setext underline gets its marker escaped.
