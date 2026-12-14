@@ -279,16 +279,34 @@ extension Oracle {
 }
 
 struct OracleEntry {
+  let type: String
   let id: String
   let owns: [String]
   let laws: [(name: String, text: LawText)]
   let campaign: () -> Void
 
   init<O: Oracle>(_ oracle: O.Type) {
+    type = String(describing: O.self)
     id = O.id
     owns = O.owns
     laws = O.Law.allCases.map { ("\($0)", $0.text) }
     campaign = O.campaign
+  }
+}
+
+/// Each type in memo-check's sources that conforms to Oracle and is missing from `registered`, as "path:line: what to do".
+func unregisteredOracles(root: URL = repoRoot, registered: [String] = registeredOracles().map(\.type)) -> [String] {
+  let folder = root.appending(path: "Sources/memo-check")
+  let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+  return files.filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }.flatMap { file -> [String] in
+    let lines = (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\n") ?? []
+    return lines.enumerated().compactMap { number, line in
+      guard let match = line.firstMatch(of: /^(?:enum|struct|final class|class) (\w+): Oracle\b/), !registered.contains(String(match.1)) else {
+        return nil
+      }
+      return "Sources/memo-check/\(file.lastPathComponent):\(number + 1): \(match.1) conforms to Oracle, but registeredOracles() "
+        + "leaves it out, so it never runs; add OracleEntry(\(match.1).self)"
+    }
   }
 }
 
