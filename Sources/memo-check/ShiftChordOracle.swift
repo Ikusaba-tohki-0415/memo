@@ -1,45 +1,46 @@
 import Foundation
 import MemoCore
 
-enum ShiftChordLaw: OracleLaw {
-  case fires, skew, spoiled, once
+extension ShiftChordOracle {
+  enum Law: OracleLaw {
+    case fires, skew, spoiled, once
 
-  var text: LawText {
-    switch self {
-    case .fires:
-      LawText(
-        statement: "Both Shifts pressed at most maxSkew apart, with nothing between and no modifier but Command held, fire one chord on the second press: withCommand when Command is held then, plain otherwise.",
-        authority: "ShiftChordDetector's doc comment; the owner's maxSkew 0.3 s, inclusive ('right then left within maxSkew fires'); 'Command pressed between the two Shifts still makes the Command chord'.",
-        limits: "Judges ShiftChordInput as the detector receives it; KeyGesturesOracle covers raw key events.")
-    case .skew:
-      LawText(
-        statement: "A second Shift more than maxSkew after the first fires nothing.",
-        authority: "'a second Shift later than maxSkew never fires', and the same for the Command chord; the owner's maxSkew.",
-        limits: "Time is the TimeInterval each input carries.")
-    case .spoiled:
-      LawText(
-        statement: "Other input between the two presses, or Option or Control held at any change from the first press through the second, fires nothing.",
-        authority: "'typing with one Shift held spoils the chord', 'Option held spoils the chord', 'Command with Option spoils the chord', 'Command with Control spoils the chord'.",
-        limits: "Other input after the chord has fired is not judged; it changes nothing the detector reports.")
-    case .once:
-      LawText(
-        statement: "Nothing fires on any other event: one chord per press of both Shifts, and the next only after both have come up.",
-        authority: "'both Shifts fire once, on the second press', 'one chord per press of both keys, and the next chord fires after both come up', 'releasing both Shifts clears a spoiled chord'.",
-        limits: "Histories never bring both Shifts down in one event; whether that is a chord, no requirement says.")
+    var text: LawText {
+      switch self {
+      case .fires:
+        LawText(
+          statement: "Both Shifts pressed at most maxSkew apart, with nothing between and no modifier but Command held, fire one chord on the second press: withCommand when Command is held then, plain otherwise.",
+          authority: "ShiftChordDetector's doc comment; the owner's maxSkew 0.3 s, inclusive ('right then left within maxSkew fires'); 'Command pressed between the two Shifts still makes the Command chord'.",
+          limits: "Judges ShiftChordInput as the detector receives it; KeyGesturesOracle covers raw key events.")
+      case .skew:
+        LawText(
+          statement: "A second Shift more than maxSkew after the first fires nothing.",
+          authority: "'a second Shift later than maxSkew never fires', and the same for the Command chord; the owner's maxSkew.",
+          limits: "Time is the TimeInterval each input carries.")
+      case .spoiled:
+        LawText(
+          statement: "Other input between the two presses, or Option or Control held at any change from the first press through the second, fires nothing.",
+          authority: "'typing with one Shift held spoils the chord', 'Option held spoils the chord', 'Command with Option spoils the chord', 'Command with Control spoils the chord'.",
+          limits: "Other input after the chord has fired is not judged; it changes nothing the detector reports.")
+      case .once:
+        LawText(
+          statement: "Nothing fires on any other event: one chord per press of both Shifts, and the next only after both have come up.",
+          authority: "'both Shifts fire once, on the second press', 'one chord per press of both keys, and the next chord fires after both come up', 'releasing both Shifts clears a spoiled chord'.",
+          limits: "Histories never bring both Shifts down in one event; whether that is a chord, no requirement says.")
+      }
     }
   }
-}
 
-private let none = ShiftKeys.none
-private let left = ShiftKeys(left: true, right: false)
-private let right = ShiftKeys(left: false, right: true)
-private let both = ShiftKeys(left: true, right: true)
+  private static let none = ShiftKeys.none
+  private static let left = ShiftKeys(left: true, right: false)
+  private static let right = ShiftKeys(left: false, right: true)
+  private static let both = ShiftKeys(left: true, right: true)
+}
 
 enum ShiftChordOracle: Oracle {
   typealias Setup = TimeInterval?
   typealias Action = ShiftChordInput
   typealias Value = ShiftChord?
-  typealias Law = ShiftChordLaw
 
   static let id = "shift-chord"
   static let owns = ["Sources/MemoCore/DoubleTap.swift"]
@@ -64,7 +65,7 @@ enum ShiftChordOracle: Oracle {
     return history.actions.indices.map { index in
       guard let judgement = judged[index] else { return Expected(checkpoint: .action(index), value: nil, law: .once) }
       let misses = judgement.misses
-      let law: ShiftChordLaw =
+      let law: Law =
         if misses.isEmpty { .fires }
         else if !misses.isDisjoint(with: [.interrupted, .otherModifier]) { .spoiled }
         else if misses.contains(.late) { .skew }
