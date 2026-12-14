@@ -484,7 +484,7 @@ enum DrawingEditorOracle: Oracle {
       _ = model.apply(action)
       actions.append(action)
     }
-    func spot() -> CGPoint { p(quarter(&random, 200), quarter(&random, 200)) }
+    func spot() -> CGPoint { p(Ink.quarter(&random, 200), Ink.quarter(&random, 200)) }
     func tool() -> DrawingTool { random.next(3) == 0 ? .select : DrawingTool.allCases[random.next(DrawingTool.allCases.count)] }
     func press() -> CGPoint {
       guard model.tool == .select else { return spot() }
@@ -493,7 +493,7 @@ enum DrawingEditorOracle: Oracle {
         if !model.shapes.isEmpty, random.next(5) != 0 {
           let marks = Ink.marks(model.shapes[random.next(model.shapes.count)].kind)
           let mark = marks[random.next(marks.count)]
-          let d = offsetNear(&random)
+          let d = Ink.offsetNear(&random)
           candidate = p(mark.x + d.dx, mark.y + d.dy)
         }
         if model.decides(candidate) { return candidate }
@@ -510,15 +510,15 @@ enum DrawingEditorOracle: Oracle {
         let d = tiny[random.next(tiny.count)]
         return p(from.x + d.dx, from.y + d.dy)
       case 1:
-        let d = nearDelta(&random)
+        let d = Ink.nearDelta(&random)
         return p(origin.x + d.dx, origin.y + d.dy)
       default:
-        let d = nearDelta(&random)
+        let d = Ink.nearDelta(&random)
         return p(from.x + d.dx, from.y + d.dy)
       }
     }
     func text() -> String {
-      random.next(6) == 0 ? [" ", "\n \n", "\t\r\n", ""][random.next(4)] : drawnText(&random, endings: ["\n", "\r\n", "\r", "\n\n"])
+      random.next(6) == 0 ? [" ", "\n \n", "\t\r\n", ""][random.next(4)] : Ink.drawnText(&random, endings: ["\n", "\r\n", "\r", "\n\n"])
     }
     func interrupt() {
       switch random.next(8) {
