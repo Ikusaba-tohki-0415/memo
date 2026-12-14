@@ -1,67 +1,69 @@
 import Foundation
 import MemoCore
 
-enum HTMLShapeLaw: OracleLaw {
-  case trimmed, oneBlankLine, noTrailingWhitespace, noStandIn, fencesClose
+extension HTMLShapeOracle {
+  enum HTMLShapeLaw: OracleLaw {
+    case trimmed, oneBlankLine, noTrailingWhitespace, noStandIn, fencesClose
 
-  var text: LawText {
-    switch self {
-    case .trimmed:
-      LawText(
-        statement: "The Markdown starts and ends with neither whitespace nor a line break.",
-        authority: "'1500 random tag soups always convert to trimmed output', '1500 random preformatted tag soups always convert to trimmed output'; 'output is trimmed of any leading space'.",
-        limits: "Judges shape only, never what the text says; the fixed examples of checkHTML and checkHTMLCode judge that.")
-    case .oneBlankLine:
-      LawText(
-        statement: "Outside a fenced code block, no two blank lines come in a row.",
-        authority: "'1500 random tag soups never leave two blank lines in a row'; 'empty paragraphs and br runs never stack blank lines'; Converter's doc comment ('keeps at most one blank line in a row').",
-        limits: "Code keeps its own blank lines ('code block keeps indentation and blank lines'), so lines inside a fence are not judged.")
-    case .noTrailingWhitespace:
-      LawText(
-        statement: "No line ends in a space or a tab, in prose or in code.",
-        authority: "'1500 random tag soups never leave a line ending in a space', '1500 random preformatted tag soups never leave a line ending in whitespace'; 'trailing spaces go and nbsp becomes a space'.",
-        limits: "None.")
-    case .noStandIn:
-      LawText(
-        statement: "None of the private-use characters U+E000 to U+E002, which stand in for preformatted whitespace while tidy parses, reaches the Markdown.",
-        authority: "'1500 random preformatted tag soups never leak a whitespace stand-in'; PreservedWhitespace's doc comment ('the stand-ins turn back into whitespace').",
-        limits: "Soups never hold a stand-in themselves; HTML that does is converted without them.")
-    case .fencesClose:
-      LawText(
-        statement: "Every code fence that opens is closed by a fence of the same character at least as long.",
-        authority: "'1500 random preformatted tag soups always close their code fences'; CommonMark's fenced code blocks; 'backticks in code get a longer fence'.",
-        limits: "None.")
+    var text: LawText {
+      switch self {
+      case .trimmed:
+        LawText(
+          statement: "The Markdown starts and ends with neither whitespace nor a line break.",
+          authority: "'1500 random tag soups always convert to trimmed output', '1500 random preformatted tag soups always convert to trimmed output'; 'output is trimmed of any leading space'.",
+          limits: "Judges shape only, never what the text says; the fixed examples of checkHTML and checkHTMLCode judge that.")
+      case .oneBlankLine:
+        LawText(
+          statement: "Outside a fenced code block, no two blank lines come in a row.",
+          authority: "'1500 random tag soups never leave two blank lines in a row'; 'empty paragraphs and br runs never stack blank lines'; Converter's doc comment ('keeps at most one blank line in a row').",
+          limits: "Code keeps its own blank lines ('code block keeps indentation and blank lines'), so lines inside a fence are not judged.")
+      case .noTrailingWhitespace:
+        LawText(
+          statement: "No line ends in a space or a tab, in prose or in code.",
+          authority: "'1500 random tag soups never leave a line ending in a space', '1500 random preformatted tag soups never leave a line ending in whitespace'; 'trailing spaces go and nbsp becomes a space'.",
+          limits: "None.")
+      case .noStandIn:
+        LawText(
+          statement: "None of the private-use characters U+E000 to U+E002, which stand in for preformatted whitespace while tidy parses, reaches the Markdown.",
+          authority: "'1500 random preformatted tag soups never leak a whitespace stand-in'; PreservedWhitespace's doc comment ('the stand-ins turn back into whitespace').",
+          limits: "Soups never hold a stand-in themselves; HTML that does is converted without them.")
+      case .fencesClose:
+        LawText(
+          statement: "Every code fence that opens is closed by a fence of the same character at least as long.",
+          authority: "'1500 random preformatted tag soups always close their code fences'; CommonMark's fenced code blocks; 'backticks in code get a longer fence'.",
+          limits: "None.")
+      }
     }
   }
-}
 
-enum SoupVocabulary: CaseIterable {
-  case tags, preformatted
+  enum SoupVocabulary: CaseIterable {
+    case tags, preformatted
 
-  var tokens: [String] {
-    switch self {
-    case .tags:
-      [
-        "<p>", "</p>", "<div>", "</div>", "<b>", "</b>", "<i>", "</i>", "<ul>", "</ul>", "<ol>", "</ol>", "<li>", "</li>",
-        "<br>", "<a href=\"u\">", "</a>", "<span style=\"font-weight:700\">", "</span>", "<h2>", "</h2>", "<code>", "</code>",
-        "<blockquote>", "</blockquote>", "<table>", "<tr>", "<td>", "</td>", "</tr>", "</table>", "<section>", "</section>",
-        "text", " ", "  ", "&nbsp;", "日本語", "\n", "word ", " word",
-      ]
-    case .preformatted:
-      [
-        "<div style=\"white-space: pre\">", "<div style=\"font-family: Menlo; white-space: pre\">", "<span style=\"white-space: pre-wrap\">",
-        "<span style=\"white-space: normal\">", "<p style=\"white-space: break-spaces\">", "</div>", "</span>", "</p>", "<div>", "<p>",
-        "<br>", "<pre>", "</pre>", "<code>", "</code>", "<b>", "</b>", "<ul>", "<li>", "</li>", "</ul>",
-        "text", " ", "  ", "\n", "\t", "&nbsp;", "{", "}", ";", "    x = 1;", "日本語", "`", "*",
-      ]
+    var tokens: [String] {
+      switch self {
+      case .tags:
+        [
+          "<p>", "</p>", "<div>", "</div>", "<b>", "</b>", "<i>", "</i>", "<ul>", "</ul>", "<ol>", "</ol>", "<li>", "</li>",
+          "<br>", "<a href=\"u\">", "</a>", "<span style=\"font-weight:700\">", "</span>", "<h2>", "</h2>", "<code>", "</code>",
+          "<blockquote>", "</blockquote>", "<table>", "<tr>", "<td>", "</td>", "</tr>", "</table>", "<section>", "</section>",
+          "text", " ", "  ", "&nbsp;", "日本語", "\n", "word ", " word",
+        ]
+      case .preformatted:
+        [
+          "<div style=\"white-space: pre\">", "<div style=\"font-family: Menlo; white-space: pre\">", "<span style=\"white-space: pre-wrap\">",
+          "<span style=\"white-space: normal\">", "<p style=\"white-space: break-spaces\">", "</div>", "</span>", "</p>", "<div>", "<p>",
+          "<br>", "<pre>", "</pre>", "<code>", "</code>", "<b>", "</b>", "<ul>", "<li>", "</li>", "</ul>",
+          "text", " ", "  ", "\n", "\t", "&nbsp;", "{", "}", ";", "    x = 1;", "日本語", "`", "*",
+        ]
+      }
     }
   }
-}
 
-enum Converted: CustomStringConvertible {
-  case markdown
+  enum Converted: CustomStringConvertible {
+    case markdown
 
-  var description: String { "the Markdown" }
+    var description: String { "the Markdown" }
+  }
 }
 
 enum HTMLShapeOracle: Oracle {
