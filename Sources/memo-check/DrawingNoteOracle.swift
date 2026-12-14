@@ -2,178 +2,180 @@ import CoreGraphics
 import Foundation
 import MemoCore
 
-struct Shelf: Equatable {
-  var title: String?
-  var notes: [String]
-}
-
-struct Moment {
-  var year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int
-
-  func adding(seconds: Int) -> Moment {
-    var next = self
-    next.second += seconds
-    while next.second >= 60 { (next.second, next.minute) = (next.second - 60, next.minute + 1) }
-    while next.minute >= 60 { (next.minute, next.hour) = (next.minute - 60, next.hour + 1) }
-    while next.hour >= 24 { (next.hour, next.day) = (next.hour - 24, next.day + 1) }
-    while next.day > next.daysInMonth {
-      (next.day, next.month) = (next.day - next.daysInMonth, next.month + 1)
-      if next.month > 12 { (next.month, next.year) = (1, next.year + 1) }
-    }
-    return next
+extension DrawingNoteOracle {
+  struct Shelf: Equatable {
+    var title: String?
+    var notes: [String]
   }
 
-  var daysInMonth: Int {
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-    return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
-  }
+  struct Moment {
+    var year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int
 
-  var stem: String {
-    func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
-    return "Drawing-\(year)-\(two(month))-\(two(day))-\(two(hour))\(two(minute))\(two(second))"
-  }
-}
-
-struct NoteDesk {
-  var shelves: [Shelf]
-  var moment: Moment
-}
-
-enum Aim: Equatable {
-  case section(Int)
-  case gone
-}
-
-enum DrawingSave {
-  case save(picture: Int, after: Int, to: Aim)
-  case saveNothing(to: Aim)
-  case undo
-  case redo
-  case flush
-}
-
-enum NotePlace: Equatable {
-  case at(section: Int, index: Int)
-  case offBoard
-}
-
-enum DeskAnswer: Equatable {
-  case none
-  case saved(names: [String], note: NotePlace?)
-  case written([Shelf])
-}
-
-enum FolderFile: Equatable, CustomStringConvertible {
-  case picture(Int)
-  case notAPicture
-
-  var description: String {
-    switch self {
-    case .picture(let index): "picture \(index)"
-    case .notAPicture: "not a picture"
-    }
-  }
-}
-
-struct DeskView: Equatable {
-  var shelves: [Shelf]
-  var folder: [String: FolderFile]
-  var answer: DeskAnswer
-}
-
-enum NoteLaw: OracleLaw {
-  case named, placed, history, nothing, written
-
-  var text: LawText {
-    switch self {
-    case .named:
-      LawText(
-        statement: "Each saved drawing becomes one file in the attachments folder holding its picture's bytes, named Drawing-YYYY-MM-DD-HHMMSS.png for the moment it was saved; a name already taken gets -2, -3 and so on before the extension.",
-        authority: "AttachmentSource.image's doc comment ('Drawing-2026-11-18-153012.png'); AttachmentName.numbered's ('name-2.ext, name-3.ext'); 'a drawing is saved under a name that says when', 'the file in the folder is the picture', 'a second drawing in the same second gets its own file'.",
-        limits: "Moments are Gregorian wall-clock times far from any daylight saving change; time zones are not judged.")
-    case .placed:
-      LawText(
-        statement: "The saved drawing becomes a new note holding only its reference, ![](attachments/NAME), at the end of the section the panel aims at, or of the last section when that one is gone, and no other note or section changes.",
-        authority: "BoardStore.addNote(referencing:to:)'s doc comment; 'the note holds the reference and no other text', 'it lands at the end of the section the panel is aiming at', 'and no other section changes', 'a section that is gone sends the note to the last one, as a capture does'.",
-        limits: "Only the two calls Save makes, AttachmentFolder.addAll and BoardStore.addNote; the panel and window around them are not driven.")
-    case .history:
-      LawText(
-        statement: "Undo takes a saved drawing's note out in one step and redo puts it back; neither touches the attachments folder. A new save ends the redo history.",
-        authority: "BoardStore.addNote's 'as one undo step'; AttachmentFolder.discard's 'MEMO never deletes one on its own'; 'undo takes the note out in one step', 'and leaves its picture in the folder'.",
-        limits: "Undo depth stays far below BoardStore's cap of 100.")
-    case .nothing:
-      LawText(
-        statement: "A save with nothing to reference adds no note, no file, and changes nothing.",
-        authority: "BoardStore.addNote's 'Returns nil when there is nothing to reference'; 'nothing to reference adds no note'.",
-        limits: "None.")
-    case .written:
-      LawText(
-        statement: "A flush leaves the notes file holding every section's title and notes as the board has them.",
-        authority: "BoardStore.flush; 'the notes file holds the note'.",
-        limits: "Reads the file back only as section titles and unchecked note lines; the exact Markdown layout is MarkdownFileChecks'.")
-    }
-  }
-}
-
-struct DeskModel {
-  var shelves: [Shelf]
-  var folder: [String: FolderFile] = [:]
-  var past: [[Shelf]] = []
-  var future: [[Shelf]] = []
-  var tags: Set<String> = []
-
-  var view: DeskView { DeskView(shelves: shelves, folder: folder, answer: .none) }
-
-  mutating func apply(_ action: DrawingSave, at moment: Moment) -> (DeskAnswer, NoteLaw) {
-    switch action {
-    case .save(let picture, let after, let aim):
-      let when = moment.adding(seconds: after)
-      var name = "\(when.stem).png"
-      var attempt = 1
-      while folder[name] != nil {
-        attempt += 1
-        name = "\(when.stem)-\(attempt).png"
+    func adding(seconds: Int) -> Moment {
+      var next = self
+      next.second += seconds
+      while next.second >= 60 { (next.second, next.minute) = (next.second - 60, next.minute + 1) }
+      while next.minute >= 60 { (next.minute, next.hour) = (next.minute - 60, next.hour + 1) }
+      while next.hour >= 24 { (next.hour, next.day) = (next.hour - 24, next.day + 1) }
+      while next.day > next.daysInMonth {
+        (next.day, next.month) = (next.day - next.daysInMonth, next.month + 1)
+        if next.month > 12 { (next.month, next.year) = (1, next.year + 1) }
       }
-      if attempt == 2 { tags.insert("a second save in the same second gets -2") }
-      if attempt >= 3 { tags.insert("a third save in the same second gets -3") }
-      if folder.keys.contains(where: { $0.hasPrefix("Drawing-") && !$0.hasPrefix(when.stem) }) { tags.insert("a save in a later second gets a new stamp") }
-      if when.day != moment.day { tags.insert("a stamp rolls over into the next day") }
-      if when.year != moment.year { tags.insert("a stamp rolls over into the next year") }
-      if when.month == 2, when.day == 29 { tags.insert("a stamp on a leap day") }
-      folder[name] = .picture(picture)
-      let target: Int
-      switch aim {
-      case .section(let index):
-        target = index
-        tags.insert(index == 0 ? "a save lands in the untitled first section" : "a save lands in a titled section")
-        if index != shelves.count - 1 { tags.insert("a save aimed at a section other than the last") }
-      case .gone:
-        target = shelves.count - 1
-        tags.insert("a save aimed at a gone section lands in the last one")
+      return next
+    }
+
+    var daysInMonth: Int {
+      let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+      return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+    }
+
+    var stem: String {
+      func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+      return "Drawing-\(year)-\(two(month))-\(two(day))-\(two(hour))\(two(minute))\(two(second))"
+    }
+  }
+
+  struct NoteDesk {
+    var shelves: [Shelf]
+    var moment: Moment
+  }
+
+  enum Aim: Equatable {
+    case section(Int)
+    case gone
+  }
+
+  enum DrawingSave {
+    case save(picture: Int, after: Int, to: Aim)
+    case saveNothing(to: Aim)
+    case undo
+    case redo
+    case flush
+  }
+
+  enum NotePlace: Equatable {
+    case at(section: Int, index: Int)
+    case offBoard
+  }
+
+  enum DeskAnswer: Equatable {
+    case none
+    case saved(names: [String], note: NotePlace?)
+    case written([Shelf])
+  }
+
+  enum FolderFile: Equatable, CustomStringConvertible {
+    case picture(Int)
+    case notAPicture
+
+    var description: String {
+      switch self {
+      case .picture(let index): "picture \(index)"
+      case .notAPicture: "not a picture"
       }
-      if !future.isEmpty { tags.insert("a save after undo ends the redo history") }
-      past.append(shelves)
-      future = []
-      shelves[target].notes.append("![](attachments/\(name))")
-      return (.saved(names: [name], note: .at(section: target, index: shelves[target].notes.count - 1)), .placed)
-    case .saveNothing:
-      tags.insert("nothing to reference adds no note")
-      return (.saved(names: [], note: nil), .nothing)
-    case .undo:
-      guard let previous = past.popLast() else { return (.none, .history) }
-      tags.insert("undo takes a saved note out and keeps its file")
-      future.append(shelves)
-      shelves = previous
-      return (.none, .history)
-    case .redo:
-      guard let next = future.popLast() else { return (.none, .history) }
-      tags.insert("redo puts a saved note back")
-      past.append(shelves)
-      shelves = next
-      return (.none, .history)
-    case .flush:
-      if !folder.isEmpty { tags.insert("the notes file is written after a save") }
-      return (.written(shelves), .written)
+    }
+  }
+
+  struct DeskView: Equatable {
+    var shelves: [Shelf]
+    var folder: [String: FolderFile]
+    var answer: DeskAnswer
+  }
+
+  enum NoteLaw: OracleLaw {
+    case named, placed, history, nothing, written
+
+    var text: LawText {
+      switch self {
+      case .named:
+        LawText(
+          statement: "Each saved drawing becomes one file in the attachments folder holding its picture's bytes, named Drawing-YYYY-MM-DD-HHMMSS.png for the moment it was saved; a name already taken gets -2, -3 and so on before the extension.",
+          authority: "AttachmentSource.image's doc comment ('Drawing-2026-11-18-153012.png'); AttachmentName.numbered's ('name-2.ext, name-3.ext'); 'a drawing is saved under a name that says when', 'the file in the folder is the picture', 'a second drawing in the same second gets its own file'.",
+          limits: "Moments are Gregorian wall-clock times far from any daylight saving change; time zones are not judged.")
+      case .placed:
+        LawText(
+          statement: "The saved drawing becomes a new note holding only its reference, ![](attachments/NAME), at the end of the section the panel aims at, or of the last section when that one is gone, and no other note or section changes.",
+          authority: "BoardStore.addNote(referencing:to:)'s doc comment; 'the note holds the reference and no other text', 'it lands at the end of the section the panel is aiming at', 'and no other section changes', 'a section that is gone sends the note to the last one, as a capture does'.",
+          limits: "Only the two calls Save makes, AttachmentFolder.addAll and BoardStore.addNote; the panel and window around them are not driven.")
+      case .history:
+        LawText(
+          statement: "Undo takes a saved drawing's note out in one step and redo puts it back; neither touches the attachments folder. A new save ends the redo history.",
+          authority: "BoardStore.addNote's 'as one undo step'; AttachmentFolder.discard's 'MEMO never deletes one on its own'; 'undo takes the note out in one step', 'and leaves its picture in the folder'.",
+          limits: "Undo depth stays far below BoardStore's cap of 100.")
+      case .nothing:
+        LawText(
+          statement: "A save with nothing to reference adds no note, no file, and changes nothing.",
+          authority: "BoardStore.addNote's 'Returns nil when there is nothing to reference'; 'nothing to reference adds no note'.",
+          limits: "None.")
+      case .written:
+        LawText(
+          statement: "A flush leaves the notes file holding every section's title and notes as the board has them.",
+          authority: "BoardStore.flush; 'the notes file holds the note'.",
+          limits: "Reads the file back only as section titles and unchecked note lines; the exact Markdown layout is MarkdownFileChecks'.")
+      }
+    }
+  }
+
+  struct DeskModel {
+    var shelves: [Shelf]
+    var folder: [String: FolderFile] = [:]
+    var past: [[Shelf]] = []
+    var future: [[Shelf]] = []
+    var tags: Set<String> = []
+
+    var view: DeskView { DeskView(shelves: shelves, folder: folder, answer: .none) }
+
+    mutating func apply(_ action: DrawingSave, at moment: Moment) -> (DeskAnswer, NoteLaw) {
+      switch action {
+      case .save(let picture, let after, let aim):
+        let when = moment.adding(seconds: after)
+        var name = "\(when.stem).png"
+        var attempt = 1
+        while folder[name] != nil {
+          attempt += 1
+          name = "\(when.stem)-\(attempt).png"
+        }
+        if attempt == 2 { tags.insert("a second save in the same second gets -2") }
+        if attempt >= 3 { tags.insert("a third save in the same second gets -3") }
+        if folder.keys.contains(where: { $0.hasPrefix("Drawing-") && !$0.hasPrefix(when.stem) }) { tags.insert("a save in a later second gets a new stamp") }
+        if when.day != moment.day { tags.insert("a stamp rolls over into the next day") }
+        if when.year != moment.year { tags.insert("a stamp rolls over into the next year") }
+        if when.month == 2, when.day == 29 { tags.insert("a stamp on a leap day") }
+        folder[name] = .picture(picture)
+        let target: Int
+        switch aim {
+        case .section(let index):
+          target = index
+          tags.insert(index == 0 ? "a save lands in the untitled first section" : "a save lands in a titled section")
+          if index != shelves.count - 1 { tags.insert("a save aimed at a section other than the last") }
+        case .gone:
+          target = shelves.count - 1
+          tags.insert("a save aimed at a gone section lands in the last one")
+        }
+        if !future.isEmpty { tags.insert("a save after undo ends the redo history") }
+        past.append(shelves)
+        future = []
+        shelves[target].notes.append("![](attachments/\(name))")
+        return (.saved(names: [name], note: .at(section: target, index: shelves[target].notes.count - 1)), .placed)
+      case .saveNothing:
+        tags.insert("nothing to reference adds no note")
+        return (.saved(names: [], note: nil), .nothing)
+      case .undo:
+        guard let previous = past.popLast() else { return (.none, .history) }
+        tags.insert("undo takes a saved note out and keeps its file")
+        future.append(shelves)
+        shelves = previous
+        return (.none, .history)
+      case .redo:
+        guard let next = future.popLast() else { return (.none, .history) }
+        tags.insert("redo puts a saved note back")
+        past.append(shelves)
+        shelves = next
+        return (.none, .history)
+      case .flush:
+        if !folder.isEmpty { tags.insert("the notes file is written after a save") }
+        return (.written(shelves), .written)
+      }
     }
   }
 }
