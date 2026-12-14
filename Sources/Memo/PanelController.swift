@@ -199,6 +199,10 @@ final class PanelController {
     guard event.type == .keyDown else { return false }
     let editor = window.firstResponder as? NSTextView
     if editor?.hasMarkedText() == true { return false }
+    if model.isAskingToDeleteDone {
+      if let chord = Chord(event: event), chord == Chord(.escape) || chord == Chord(.enter) { model.cancelDeleteDone() }
+      return true
+    }
     model.reconcile()
     // Keys still waiting for a field the model has left are stale, and the new key is the user's: for the list, or for
     // the field the keyboard went to. Keys that started a note from the list still go on when the list is back.

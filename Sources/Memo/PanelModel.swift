@@ -84,7 +84,12 @@ final class PanelModel {
     state.selection.contains(id) ? state.selection.ids : [id]
   }
 
+  /// While the delete-done question shows, keys answer it as a sheet would: Escape and Return cancel, the rest do nothing.
   func perform(_ action: PanelAction) {
+    if isAskingToDeleteDone {
+      if action == .escape || action == .submit { cancelDeleteDone() }
+      return
+    }
     reconcile()
     switch action {
     case .note(let command):
@@ -260,6 +265,10 @@ final class PanelModel {
   /// The trash button asks first; `deleteDone` runs once the owner confirms.
   func askToDeleteDone() { state.confirmingDeleteDone = doneCount > 0 }
 
+  var isAskingToDeleteDone: Bool { state.confirmingDeleteDone && doneCount > 0 }
+
+  func cancelDeleteDone() { state.confirmingDeleteDone = false }
+
   /// One undo step. The list takes the keyboard so Command-Z can bring the notes back at once.
   func deleteDone() {
     state.confirmingDeleteDone = false
@@ -352,10 +361,6 @@ final class PanelModel {
   }
 
   private func escape() {
-    if state.confirmingDeleteDone {
-      state.confirmingDeleteDone = false
-      return
-    }
     moveOn()
     switch state.focus {
     case .editNote, .renameSection, .composer: setFocus(.list)

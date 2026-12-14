@@ -1555,6 +1555,19 @@ enum SelfCheck {
     check(texts() == ["alpha done", "alpha open", "beta open", "beta done"], "asking deletes nothing yet")
     press("Cancel")
     check(!model.state.confirmingDeleteDone && texts().count == 4, "Cancel closes the question and deletes nothing")
+    if let open = store.board.allNotes.first(where: { $0.text == "alpha open" })?.id { model.click(open, modifiers: []) }
+    model.askToDeleteDone()
+    model.perform(.note(.delete))
+    model.perform(.note(.toggleDone))
+    check(model.isAskingToDeleteDone && texts().count == 4 && model.doneCount == 2,
+      "while it asks, the list's keys do nothing, so the Delete key cannot remove the selected note")
+    model.perform(.submit)
+    check(!model.isAskingToDeleteDone && texts().count == 4, "Return cancels the question, as the sheet's default button did")
+    model.askToDeleteDone()
+    store.update { $0.toggleDone(Set($0.allNotes.filter(\.isDone).map(\.id))) }
+    check(!model.isAskingToDeleteDone, "the question goes away once no done notes are left to delete")
+    store.undo()
+    model.cancelDeleteDone()
     model.setFocus(.search)
     model.query = "a"
     model.askToDeleteDone()

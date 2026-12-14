@@ -13,7 +13,7 @@ struct PanelView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
-      if model.state.confirmingDeleteDone { deleteDoneQuestion }
+      if model.isAskingToDeleteDone { deleteDoneQuestion }
       notes
       composer
     }
@@ -95,7 +95,7 @@ struct PanelView: View {
         .fixedSize(horizontal: false, vertical: true)
       HStack {
         Spacer()
-        Button("Cancel") { model.state.confirmingDeleteDone = false }
+        Button("Cancel") { model.cancelDeleteDone() }
         Button("Delete", role: .destructive) { model.deleteDone() }
           .buttonStyle(.borderedProminent)
           .tint(.red)
