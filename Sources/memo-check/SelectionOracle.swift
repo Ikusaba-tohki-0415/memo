@@ -1,116 +1,120 @@
 import Foundation
 import MemoCore
 
-enum SelectionLaw: OracleLaw {
-  case click, extend, arrows, selectAll, prune
+extension SelectionOracle {
+  enum SelectionLaw: OracleLaw {
+    case click, extend, arrows, selectAll, prune
 
-  var text: LawText {
-    switch self {
-    case .click:
-      LawText(
-        statement: "A click selects only that note and a Command-click adds it or takes it out, keeping the rest; both put the cursor and the anchor on it. Clearing leaves nothing selected and no cursor.",
-        authority: "Selection's doc comment ('like Finder'); 'Shift+Up after a Command-click extends from the clicked note and keeps the rest'.",
-        limits: "Clicks land only on notes the panel shows, as a pointer can reach no other.")
-    case .extend:
-      LawText(
-        statement: "A Shift extension selects the shown notes from the anchor through its target on top of what was selected when the anchor was set, and moves the cursor to the target: moving back toward the anchor shrinks it and crossing the anchor flips it. With no shown anchor the cursor becomes the anchor, or the target itself when there is no cursor.",
-        authority: "Selection's doc comment; 'Shift+Down grows the selection from the anchor', 'Shift+Up toward the anchor shrinks the selection', 'crossing the anchor flips the range to the other side', 'shrinking back keeps notes selected before the anchor was set', 'Shift-click selects from the anchor to the clicked note', 'Shift-click with nothing selected selects only that note', 'with its anchor hidden, Shift+Down extends from the cursor'.",
-        limits: "Ranges run over the shown notes only, in display order.")
-    case .arrows:
-      LawText(
-        statement: "An arrow moves the cursor to the next or previous shown note and stops at the ends; with no cursor, Down starts at the first shown note and Up at the last. A plain arrow selects that note alone; with no shown note an arrow does nothing.",
-        authority: "moveCursor's doc comment; 'a plain arrow selects one note', 'the cursor stops at the last note', 'Down with no cursor starts at the first note', 'Up with no cursor starts at the last note'.",
-        limits: "Only steps of one note, as the arrow keys make.")
-    case .selectAll:
-      LawText(
-        statement: "Select All selects every shown note and no hidden one, and a Shift extension after it keeps them.",
-        authority: "'Select All takes only the notes the panel shows'.",
-        limits: "None beyond click's.")
-    case .prune:
-      LawText(
-        statement: "When a search, the done filter, or marking a note done hides notes, they leave the selection and the range base, and a cursor or anchor on one is dropped.",
-        authority: "prune's doc comment ('so no command reaches a note the user can't see'); 'hiding done notes drops them from the selection', 'a hidden note leaves the selection', 'a cursor on a hidden note is cleared', 'a search drops selected notes it doesn't match', 'a cursor on a matching note stays', 'marking the selected note done with done notes hidden empties the selection', 'pruning a hidden anchor keeps the rest of the range'.",
-        limits: "The panel prunes after every change of what it shows; histories do the same.")
+    var text: LawText {
+      switch self {
+      case .click:
+        LawText(
+          statement: "A click selects only that note and a Command-click adds it or takes it out, keeping the rest; both put the cursor and the anchor on it. Clearing leaves nothing selected and no cursor.",
+          authority: "Selection's doc comment ('like Finder'); 'Shift+Up after a Command-click extends from the clicked note and keeps the rest'.",
+          limits: "Clicks land only on notes the panel shows, as a pointer can reach no other.")
+      case .extend:
+        LawText(
+          statement: "A Shift extension selects the shown notes from the anchor through its target on top of what was selected when the anchor was set, and moves the cursor to the target: moving back toward the anchor shrinks it and crossing the anchor flips it. With no shown anchor the cursor becomes the anchor, or the target itself when there is no cursor.",
+          authority: "Selection's doc comment; 'Shift+Down grows the selection from the anchor', 'Shift+Up toward the anchor shrinks the selection', 'crossing the anchor flips the range to the other side', 'shrinking back keeps notes selected before the anchor was set', 'Shift-click selects from the anchor to the clicked note', 'Shift-click with nothing selected selects only that note', 'with its anchor hidden, Shift+Down extends from the cursor'.",
+          limits: "Ranges run over the shown notes only, in display order.")
+      case .arrows:
+        LawText(
+          statement: "An arrow moves the cursor to the next or previous shown note and stops at the ends; with no cursor, Down starts at the first shown note and Up at the last. A plain arrow selects that note alone; with no shown note an arrow does nothing.",
+          authority: "moveCursor's doc comment; 'a plain arrow selects one note', 'the cursor stops at the last note', 'Down with no cursor starts at the first note', 'Up with no cursor starts at the last note'.",
+          limits: "Only steps of one note, as the arrow keys make.")
+      case .selectAll:
+        LawText(
+          statement: "Select All selects every shown note and no hidden one, and a Shift extension after it keeps them.",
+          authority: "'Select All takes only the notes the panel shows'.",
+          limits: "None beyond click's.")
+      case .prune:
+        LawText(
+          statement: "When a search, the done filter, or marking a note done hides notes, they leave the selection and the range base, and a cursor or anchor on one is dropped.",
+          authority: "prune's doc comment ('so no command reaches a note the user can't see'); 'hiding done notes drops them from the selection', 'a hidden note leaves the selection', 'a cursor on a hidden note is cleared', 'a search drops selected notes it doesn't match', 'a cursor on a matching note stays', 'marking the selected note done with done notes hidden empties the selection', 'pruning a hidden anchor keeps the rest of the range'.",
+          limits: "The panel prunes after every change of what it shows; histories do the same.")
+      }
     }
   }
-}
 
-struct SelectionSetup {
-  var board: BoardSketch
-  var query: String
-  var showDone: Bool
-}
-
-enum SelectionAction {
-  case click(Int), commandClick(Int), shiftClick(Int)
-  case arrow(Int, shift: Bool)
-  case selectAll, clear
-  case view(query: String, showDone: Bool)
-  case markDone(Int)
-}
-
-enum SelectionView: Equatable {
-  case selection(ids: [String], contained: [String], empty: Bool)
-  case cursor(String?)
-}
-
-private struct SelectionModel {
-  var selected: Set<Int> = []
-  var cursor: Int?
-  var anchor: Int?
-  var base: Set<Int> = []
-
-  mutating func extend(to target: Int, over shown: [Int]) {
-    guard let to = shown.firstIndex(of: target) else { return }
-    let from: Int
-    if let anchor, let at = shown.firstIndex(of: anchor) {
-      from = at
-    } else {
-      from = cursor.flatMap(shown.firstIndex(of:)) ?? to
-      anchor = shown[from]
-      base = selected
-    }
-    selected = base.union(shown[min(from, to)...max(from, to)])
-    cursor = target
+  struct SelectionSetup {
+    var board: BoardSketch
+    var query: String
+    var showDone: Bool
   }
 
-  func after(_ action: SelectionAction, shown: [Int], then: [Int]) -> SelectionModel {
-    var state = self
-    switch action {
-    case .click(let place): state = SelectionModel(selected: [place], cursor: place, anchor: place)
-    case .commandClick(let place):
-      if state.selected.remove(place) == nil { state.selected.insert(place) }
-      (state.cursor, state.anchor, state.base) = (place, place, state.selected)
-    case .shiftClick(let place): state.extend(to: place, over: shown)
-    case .arrow(let offset, let shift):
-      guard !shown.isEmpty else { break }
-      let at = cursor.flatMap(shown.firstIndex(of:)).map { min(max($0 + offset, 0), shown.count - 1) } ?? (offset > 0 ? 0 : shown.count - 1)
-      if shift { state.extend(to: shown[at], over: shown) } else { state = SelectionModel(selected: [shown[at]], cursor: shown[at], anchor: shown[at]) }
-    case .selectAll:
-      state.selected = Set(shown)
-      state.base = state.selected
-    case .clear: state = SelectionModel()
-    case .view, .markDone:
-      let now = Set(then)
-      state.selected.formIntersection(now)
-      state.base.formIntersection(now)
-      if let cursor, !now.contains(cursor) { state.cursor = nil }
-      if let anchor, !now.contains(anchor) { state.anchor = nil }
-    }
-    return state
+  enum SelectionAction {
+    case click(Int), commandClick(Int), shiftClick(Int)
+    case arrow(Int, shift: Bool)
+    case selectAll, clear
+    case view(query: String, showDone: Bool)
+    case markDone(Int)
   }
-}
 
-enum SelectionCheckpoint: Hashable, CustomStringConvertible {
-  case cursor(Int)
-  case selection(Int)
+  enum SelectionView: Equatable {
+    case selection(ids: [String], contained: [String], empty: Bool)
+    case cursor(String?)
+  }
 
-  var description: String {
-    switch self {
-    case .cursor(let index): "action \(index) cursor"
-    case .selection(let index): "action \(index) selection"
+  private struct SelectionModel {
+    var selected: Set<Int> = []
+    var cursor: Int?
+    var anchor: Int?
+    var base: Set<Int> = []
+
+    mutating func extend(to target: Int, over shown: [Int]) {
+      guard let to = shown.firstIndex(of: target) else { return }
+      let from: Int
+      if let anchor, let at = shown.firstIndex(of: anchor) {
+        from = at
+      } else {
+        from = cursor.flatMap(shown.firstIndex(of:)) ?? to
+        anchor = shown[from]
+        base = selected
+      }
+      selected = base.union(shown[min(from, to)...max(from, to)])
+      cursor = target
+    }
+
+    func after(_ action: SelectionAction, shown: [Int], then: [Int]) -> SelectionModel {
+      var state = self
+      switch action {
+      case .click(let place): state = SelectionModel(selected: [place], cursor: place, anchor: place)
+      case .commandClick(let place):
+        if state.selected.remove(place) == nil { state.selected.insert(place) }
+        (state.cursor, state.anchor, state.base) = (place, place, state.selected)
+      case .shiftClick(let place): state.extend(to: place, over: shown)
+      case .arrow(let offset, let shift):
+        guard !shown.isEmpty else { break }
+        let at = cursor.flatMap(shown.firstIndex(of:)).map { min(max($0 + offset, 0), shown.count - 1) } ?? (offset > 0 ? 0 : shown.count - 1)
+        if shift { state.extend(to: shown[at], over: shown) } else { state = SelectionModel(selected: [shown[at]], cursor: shown[at], anchor: shown[at]) }
+      case .selectAll:
+        state.selected = Set(shown)
+        state.base = state.selected
+      case .clear: state = SelectionModel()
+      case .view, .markDone:
+        let now = Set(then)
+        state.selected.formIntersection(now)
+        state.base.formIntersection(now)
+        if let cursor, !now.contains(cursor) { state.cursor = nil }
+        if let anchor, !now.contains(anchor) { state.anchor = nil }
+      }
+      return state
     }
   }
+
+  enum SelectionCheckpoint: Hashable, CustomStringConvertible {
+    case cursor(Int)
+    case selection(Int)
+
+    var description: String {
+      switch self {
+      case .cursor(let index): "action \(index) cursor"
+      case .selection(let index): "action \(index) selection"
+      }
+    }
+  }
+
+  private static let panelWords = ["alpha", "Beta", "gamma", "Delta", "echo", "fox"]
 }
 
 enum SelectionOracle: Oracle {
@@ -237,7 +241,7 @@ enum SelectionOracle: Oracle {
   }
 
   static func generate(_ random: inout Lcg) -> Run {
-    let board = BoardSketch.random(&random, words: panelWordsForSelection, maxNotes: 5)
+    let board = BoardSketch.random(&random, words: panelWords, maxNotes: 5)
     let count = board.notes.count
     let view = { (random: inout Lcg) in (VisibleBoardOracle.query(&random, board), random.next(3) > 0) }
     let (query, showDone) = random.next(3) == 0 ? view(&random) : ("", true)
@@ -397,5 +401,3 @@ enum SelectionOracle: Oracle {
     VisibleBoardOracle.describe(setup.board) + ", search '\(setup.query)', done notes \(setup.showDone ? "shown" : "hidden")"
   }
 }
-
-private let panelWordsForSelection = ["alpha", "Beta", "gamma", "Delta", "echo", "fox"]
