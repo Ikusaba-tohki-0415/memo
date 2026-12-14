@@ -1621,16 +1621,6 @@ func photographPanel(_ name: String) {
 }
 
 /// Return goes to MEMO only while its dialog is up and MEMO is in front.
-func pressReturnInDialog() {
-  requireLive()
-  guard dialogButton("Delete") != nil, frontmostPID() == memoPID else { bail("refused Return: no MEMO dialog in front") }
-  let source = CGEventSource(stateID: .hidSystemState)
-  for isDown in [true, false] {
-    CGEvent(keyboardEventSource: source, virtualKey: Code.returnKey, keyDown: isDown)?.postToPid(memoPID)
-    pause(0.03)
-  }
-}
-
 func trashButton() -> AXUIElement? {
   guard let window = panelWindow() else { return nil }
   return findElement(in: window) { role($0) == "AXButton" && attr($0, kAXDescriptionAttribute) as? String == "Delete Done Notes" }
@@ -1671,10 +1661,12 @@ func trashScenario() {
     finish()
   }
   photographPanel("trash-2-dialog.png")
+  record("the panel keeps the keyboard while it asks", panelIsKey(), "front pid \(frontmostPID().map(String.init) ?? "none")")
   expectFile("asking deletes nothing") { $0.flatMap(\.items).filter(\.done).count == 2 }
-  pressReturnInDialog()
-  record("Return picks Cancel and closes the dialog", wait(2) { dialogButton("Delete") == nil }, "the dialog stayed")
-  expectFile("Return keeps every note") { $0.flatMap(\.items).count == (start ?? []).flatMap(\.items).count }
+  press(Code.escape)
+  record("Escape closes the question", wait(2) { dialogButton("Delete") == nil }, "the question stayed")
+  record("and leaves the panel open", panelBounds() != nil, "the panel closed")
+  expectFile("Escape keeps every note") { $0.flatMap(\.items).count == (start ?? []).flatMap(\.items).count }
 
   requirePanelKey()
   click(center(box))
