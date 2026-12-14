@@ -8,14 +8,14 @@ enum MarkdownEscapeLaw: OracleLaw {
     switch self {
     case .rendersAsWritten:
       LawText(
-        statement: "Escaped text drawn by a note card reads exactly as written: one paragraph per run of non-blank lines, every character kept, no Markdown consumed.",
-        authority: "The note card's parser, MarkdownBlock.parse for blocks and Apple's inlineOnlyPreservingWhitespace Markdown for each paragraph; MarkdownEscape's doc comment ('a capture reads back as it was written').",
-        limits: "Text holding < or & is not drawn here: the doc comment leaves both alone, so an entity or an autolink decodes. Nor is lines() text with a lone ~ on one line and another ~ on another: each line is escaped alone, so the card can strike through across the line break. Headings, setext underlines and thematic breaks are not drawn by the card; lineStart judges them.")
+        statement: "Escaped text drawn by a note card reads exactly as written: one paragraph per run of non-blank lines, every character kept, no Markdown consumed. HTML converted for a capture reads as a browser shows its text.",
+        authority: "The note card's parser, MarkdownBlock.parse for blocks and Apple's inlineOnlyPreservingWhitespace Markdown for each paragraph; MarkdownEscape's doc comment ('a capture reads back as it was written'); a browser shows the text of <p>, <br>, <b>, <i> and <a> as it is, a <br> as a line break and a <p> as a paragraph.",
+        limits: "Text holding < or & is not drawn here: the doc comment leaves both alone, so an entity or an autolink decodes. HTML is judged only in the fixed histories, built from htmlTags with no space at either end of a line and a letter or digit just inside each <b> and <i>, since bold markers beside punctuation are another matter. Headings, setext underlines and thematic breaks are not drawn by the card; lineStart judges them.")
     case .inlineSyntax:
       LawText(
-        statement: "Every *, `, [ and ] gets a backslash; an _ does unless a letter or digit stands on both sides; a ~ does when its line holds two or more.",
-        authority: "'asterisks are escaped', 'a lone asterisk is escaped', 'backticks are escaped', 'brackets are escaped', 'underscores that could open or close emphasis are escaped', 'a pair of tildes could strike text through and is escaped', 'a tilde fence is escaped'.",
-        limits: "Counts the tildes of one line, as the escape does.")
+        statement: "Every *, `, [ and ] gets a backslash; an _ does unless a letter or digit stands on both sides; a ~ does when its paragraph holds two or more. lines() reads a paragraph as a run of lines with no blank line between them, and text() reads its whole text as one paragraph.",
+        authority: "'asterisks are escaped', 'a lone asterisk is escaped', 'backticks are escaped', 'brackets are escaped', 'underscores that could open or close emphasis are escaped', 'a pair of tildes could strike text through and is escaped', 'a pair of tildes across a line break is escaped', 'tildes in different paragraphs stay', 'a tilde fence is escaped'; the card's parser strikes text through between two ~ of one paragraph, across a line break, bold text or a link, and never across a blank line, since the card parses each paragraph alone.",
+        limits: "Counts the tildes of a whole paragraph, so a ~ that the parser would not pair, such as one inside bold text with the other outside it, is escaped too.")
     case .backslash:
       LawText(
         statement: "A backslash before ASCII punctuation, or at the end of a line, is doubled.",
@@ -28,8 +28,8 @@ enum MarkdownEscapeLaw: OracleLaw {
         limits: "Only where the text starts a line: atLineStart true, and each line of lines().")
     case .leftAlone:
       LawText(
-        statement: "Every other character is written as it is: letters, digits, spaces, < and &, an _ inside a word, a lone ~, a backslash before anything but ASCII punctuation, and markers that start no block.",
-        authority: "'underscores inside words stay', 'a backslash before a letter stays', 'angle brackets and ampersands stay', 'a hashtag is not a heading', 'seven hashes are not a heading', 'a negative number is not a bullet', 'a lone tilde stays', 'a decimal number is not a list', 'a bare number is not a list', 'markers after the start are not line starts', 'line-start markers are left alone mid-line', 'Japanese text is untouched', 'empty text is untouched'.",
+        statement: "Every other character is written as it is: letters, digits, spaces, < and &, an _ inside a word, a ~ alone in its paragraph, a backslash before anything but ASCII punctuation, and markers that start no block.",
+        authority: "'underscores inside words stay', 'a backslash before a letter stays', 'angle brackets and ampersands stay', 'a hashtag is not a heading', 'seven hashes are not a heading', 'a negative number is not a bullet', 'a lone tilde stays', 'tildes in different paragraphs stay', 'a decimal number is not a list', 'a bare number is not a list', 'markers after the start are not line starts', 'line-start markers are left alone mid-line', 'Japanese text is untouched', 'empty text is untouched'.",
         limits: "None.")
     case .eachLine:
       LawText(
@@ -41,7 +41,7 @@ enum MarkdownEscapeLaw: OracleLaw {
 }
 
 enum EscapeCall: CaseIterable {
-  case line, midLine, lines
+  case line, midLine, lines, html
 }
 
 struct EscapePiece {
@@ -102,8 +102,20 @@ enum MarkdownEscapeOracle: Oracle {
     }
   }
 
-  static func pieces(line: [Character], atStart: Bool) -> [EscapePiece] {
-    let strikes = line.filter { $0 == "~" }.count >= 2
+  static func pairsTildes(_ paragraph: [Character]) -> Bool { paragraph.filter { $0 == "~" }.count >= 2 }
+
+  /// For each line, whether the paragraph it belongs to, its run of non-blank lines, holds a pair of ~.
+  static func paragraphPairs(_ lines: [[Character]]) -> [Bool] {
+    var pairs: [Bool] = []
+    var start = 0
+    for end in 0...lines.count where end == lines.count || lines[end].allSatisfy(\.isWhitespace) {
+      pairs += Array(repeating: pairsTildes(Array(lines[start..<end].joined())), count: end - start) + (end < lines.count ? [false] : [])
+      start = end + 1
+    }
+    return pairs
+  }
+
+  static func pieces(line: [Character], atStart: Bool, strikes: Bool) -> [EscapePiece] {
     let wordy = { (index: Int) in line.indices.contains(index) && (line[index].isLetter || line[index].isNumber) }
     var pieces = line.indices.map { index -> EscapePiece in
       let character = line[index]
@@ -127,40 +139,55 @@ enum MarkdownEscapeOracle: Oracle {
 
   static func pieces(_ history: Run) -> [EscapePiece] {
     switch history.setup {
-    case .line: return pieces(line: history.actions, atStart: true)
-    case .midLine: return pieces(line: history.actions, atStart: false)
+    case .line: return pieces(line: history.actions, atStart: true, strikes: pairsTildes(history.actions))
+    case .midLine: return pieces(line: history.actions, atStart: false, strikes: pairsTildes(history.actions))
     case .lines:
-      return lines(text(history)).enumerated().flatMap { index, line in
-        (index == 0 ? [] : [EscapePiece(output: "\n", law: .eachLine)]) + pieces(line: line, atStart: true)
+      let all = lines(text(history))
+      return zip(all, paragraphPairs(all)).enumerated().flatMap { index, line in
+        (index == 0 ? [] : [EscapePiece(output: "\n", law: .eachLine)]) + pieces(line: line.0, atStart: true, strikes: line.1)
       }
+    case .html: return []
     }
   }
 
-  static func drawnByCard(_ call: EscapeCall, _ text: String) -> Bool {
-    let tildes = lines(text).map { $0.filter { $0 == "~" }.count }
-    let splitPair = tildes.contains(1) && tildes.reduce(0, +) >= 2
-    return !text.contains("<") && !text.contains("&") && !(call == .lines && splitPair)
-  }
+  static func drawnByCard(_ text: String) -> Bool { !text.contains("<") && !text.contains("&") }
 
   static let cardPrefix = "x"
 
+  static let htmlTags = ["<p>", "</p>", "<br>", "<b>", "</b>", "<i>", "</i>", "<a href=\"u\">", "</a>"]
+
+  /// The text a browser shows for HTML built from htmlTags, one string per paragraph: <br> breaks the line, <p> and
+  /// </p> end a paragraph, and the other tags show nothing.
+  static func shown(_ html: String) -> [String] {
+    var text = html
+    for tag in htmlTags {
+      text = text.replacingOccurrences(of: tag, with: tag == "<br>" ? "\n" : tag.hasSuffix("p>") ? "\n\n" : "")
+    }
+    return text.components(separatedBy: "\n\n").filter { !$0.isEmpty }
+  }
+
+  static func card(paragraphs: [String]) -> Expected<EscapeView, MarkdownEscapeLaw> {
+    Expected(checkpoint: "card", value: EscapeView(text: paragraphs.map { "¶" + $0 }.joined()), law: .rendersAsWritten)
+  }
+
   static func model(_ history: Run) -> [Expected<EscapeView, MarkdownEscapeLaw>] {
+    let written = text(history)
+    if history.setup == .html { return [card(paragraphs: shown(written))] }
     let pieces = pieces(history)
     let escaped = Expected(checkpoint: "escaped", value: EscapeView(text: pieces.map(\.output).joined(), pieces: pieces), law: MarkdownEscapeLaw.leftAlone)
-    let written = text(history)
-    guard drawnByCard(history.setup, written) else { return [escaped] }
+    guard drawnByCard(written) else { return [escaped] }
     let paragraphs: [String]
     switch history.setup {
     case .line: paragraphs = written.allSatisfy(\.isWhitespace) ? [] : [written]
     case .midLine: paragraphs = [cardPrefix + written]
-    case .lines:
+    default:
       var runs: [[String]] = [[]]
       for line in lines(written).map({ String($0) }) {
         if line.allSatisfy(\.isWhitespace) { runs.append([]) } else { runs[runs.count - 1].append(line) }
       }
       paragraphs = runs.filter { !$0.isEmpty }.map { $0.joined(separator: "\n") }
     }
-    return [escaped, Expected(checkpoint: "card", value: EscapeView(text: paragraphs.map { "¶" + $0 }.joined()), law: .rendersAsWritten)]
+    return [escaped, card(paragraphs: paragraphs)]
   }
 
   static func broken(_ expected: Expected<EscapeView, MarkdownEscapeLaw>, observed: EscapeView) -> MarkdownEscapeLaw {
@@ -179,6 +206,7 @@ enum MarkdownEscapeOracle: Oracle {
     case .line: MarkdownEscape.text(text)
     case .midLine: MarkdownEscape.text(text, atLineStart: false)
     case .lines: MarkdownEscape.lines(text)
+    case .html: HTMLToMarkdown.convert(text)
     }
   }
 
@@ -196,14 +224,23 @@ enum MarkdownEscapeOracle: Oracle {
     _ history: Run, escape: (EscapeCall, String) -> String, drawn: ((String) -> String)? = nil, _ observe: (String, EscapeView) -> Void
   ) {
     let written = text(history)
+    if history.setup == .html { return observe("card", EscapeView(text: card(production(.html, written)))) }
     let escaped = escape(history.setup, written)
     observe("escaped", EscapeView(text: escaped))
-    guard drawnByCard(history.setup, written) else { return }
+    guard drawnByCard(written) else { return }
     let shown = drawn?(written) ?? escaped
     observe("card", EscapeView(text: card(history.setup == .midLine ? cardPrefix + shown : shown)))
   }
 
-  static func wellFormed(_ history: Run) -> Bool { history.setup == .lines || !history.actions.contains(where: isBreak) }
+  static func wellFormed(_ history: Run) -> Bool {
+    guard history.setup == .html else { return history.setup == .lines || !history.actions.contains(where: isBreak) }
+    let html = text(history)
+    let bare = htmlTags.reduce(html) { $0.replacingOccurrences(of: $1, with: "") }
+    let lines = shown(html).flatMap { $0.components(separatedBy: "\n") }
+    let hugsWord = html.range(of: "<[bi]>(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])</[bi]>", options: .regularExpression) == nil
+    return drawnByCard(bare) && hugsWord && !bare.contains(where: { $0.isNewline || $0 == "\t" })
+      && lines.allSatisfy { !$0.isEmpty && $0.first != " " && $0.last != " " && !$0.contains("  ") }
+  }
 
   static let alphabet = Array("*_`[]\\#>-+=~. 1a(b)!:|09日\t<&")
   static let openings = [
@@ -268,6 +305,15 @@ enum MarkdownEscapeOracle: Oracle {
       named("empty text is untouched", ""),
       named("line-start markers are left alone mid-line", "# x", .midLine),
       named("every line of plain text is escaped at its own start", "a*b\n# c\n\n- d\r\n1. e", .lines),
+      named("a pair of tildes across a line break is escaped", "会議は10~12時\n昼食は12~13時", .lines),
+      named("a pair of tildes across a CRLF and a line with none is escaped", "a~b\r\nc\nd~e\n\nf", .lines),
+      named("tildes in different paragraphs stay", "10~12時\n\n12~13時\n \n~/notes", .lines),
+      named("a pair of tildes across a br reads as written", "<p>10~12時<br>12~13時</p>", .html),
+      named("a pair of tildes around bold text reads as written", "<p>a~b <b>c</b> d~e</p>", .html),
+      named("a pair of tildes around a link reads as written", "<p>a~b <a href=\"u\">x</a> c~d</p>", .html),
+      named("a tilde before bold text and one inside it read as written", "<p>a~b <b>c~d</b></p>", .html),
+      named("a pair of tildes across italic text and a br reads as written", "<p>a~b <i>c</i><br>d~e</p>", .html),
+      named("tildes in different HTML paragraphs read as written", "<p>a~b</p><p>c~d</p>", .html),
     ]
   }
 
@@ -315,6 +361,15 @@ enum MarkdownEscapeOracle: Oracle {
       DeclaredState(name: "lines() escapes a marker on a later line") { history in
         history.setup == .lines && lines(text(history)).dropFirst().contains { lineStartMarker($0) != nil }
       },
+      DeclaredState(name: "lines() holds a pair of ~ split by a line break") { history in
+        let all = lines(text(history))
+        return history.setup == .lines && zip(all, paragraphPairs(all)).contains { line, pairs in pairs && line.filter { $0 == "~" }.count == 1 }
+      },
+      DeclaredState(name: "lines() holds a ~ alone in its paragraph and another ~ in another paragraph") { history in
+        let all = lines(text(history))
+        return history.setup == .lines && pairsTildes(Array(all.joined()))
+          && zip(all, paragraphPairs(all)).contains { line, pairs in !pairs && line.contains("~") }
+      },
       DeclaredState(name: "lines() splits paragraphs at a blank line") { history in
         history.setup == .lines && lines(text(history)).dropFirst().dropLast().contains { $0.allSatisfy(\.isWhitespace) }
       },
@@ -344,6 +399,11 @@ enum MarkdownEscapeOracle: Oracle {
           return call == .lines ? lines(all).map { String($0) }.joined(separator: "\n") : all
         }, observe)
       }),
+      Calibration(law: .inlineSyntax, wrong: "lines() that counts the tildes of each line alone", answer: .driver { history, observe in
+        drive(history, escape: { call, text in
+          call == .lines ? lines(text).map { MarkdownEscape.text(String($0)) }.joined(separator: "\n") : production(call, text)
+        }, observe)
+      }),
       Calibration(law: .eachLine, wrong: "lines() that keeps each line's own CR or CRLF", answer: .driver { history, observe in
         drive(history, escape: { call, text in
           guard call == .lines else { return production(call, text) }
@@ -368,6 +428,7 @@ enum MarkdownEscapeOracle: Oracle {
     case .line: "MarkdownEscape.text(_:)"
     case .midLine: "MarkdownEscape.text(_:atLineStart: false)"
     case .lines: "MarkdownEscape.lines(_:)"
+    case .html: "HTMLToMarkdown.convert(_:)"
     }
   }
 
