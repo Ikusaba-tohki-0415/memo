@@ -13,6 +13,7 @@ struct PanelView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      if model.state.confirmingDeleteDone { deleteDoneQuestion }
       notes
       composer
     }
@@ -59,16 +60,6 @@ struct PanelView: View {
       .disabled(model.doneCount == 0)
       .help(model.doneCount == 0 ? "No done notes to delete" : "Delete \(model.doneCount) done notes")
       .accessibilityLabel("Delete Done Notes")
-      .confirmationDialog(
-        "Delete \(model.doneCount) done \(model.doneCount == 1 ? "note" : "notes")?",
-        isPresented: $model.state.confirmingDeleteDone
-      ) {
-        Button("Delete", role: .destructive) { model.deleteDone() }
-        Button("Cancel", role: .cancel) {}
-          .keyboardShortcut(.defaultAction)
-      } message: {
-        Text("Done notes in every section are deleted, also hidden ones. Attached files stay. Command-Z brings them back.")
-      }
 
       Menu {
         Button("New Section") { model.newSection() }
@@ -91,6 +82,31 @@ struct PanelView: View {
     }
     .padding(.horizontal, 12)
     .padding(.top, 14)
+    .padding(.bottom, 6)
+  }
+
+  /// Asked inside the panel: a sheet takes the keyboard from it, and the input method can hang MEMO on that change.
+  private var deleteDoneQuestion: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Delete \(model.doneCount) done \(model.doneCount == 1 ? "note" : "notes")?")
+        .font(.system(size: 13, weight: .semibold))
+      Text("Done notes in every section are deleted, also hidden ones. Attached files stay. Command-Z brings them back.")
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack {
+        Spacer()
+        Button("Cancel") { model.state.confirmingDeleteDone = false }
+        Button("Delete", role: .destructive) { model.deleteDone() }
+          .buttonStyle(.borderedProminent)
+          .tint(.red)
+      }
+      .controlSize(.small)
+      .padding(.top, 4)
+    }
+    .padding(10)
+    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+    .padding(.horizontal, 12)
     .padding(.bottom, 6)
   }
 

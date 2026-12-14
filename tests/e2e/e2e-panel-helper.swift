@@ -1620,7 +1620,6 @@ func photographPanel(_ name: String) {
   else { return print("NOTE: no picture for \(name)") }
 }
 
-/// Return goes to MEMO only while its dialog is up and MEMO is in front.
 func trashButton() -> AXUIElement? {
   guard let window = panelWindow() else { return nil }
   return findElement(in: window) { role($0) == "AXButton" && attr($0, kAXDescriptionAttribute) as? String == "Delete Done Notes" }
