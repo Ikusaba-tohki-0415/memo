@@ -1,86 +1,88 @@
 import Foundation
 import MemoCore
 
-struct MergeCase {
-  var base: [String]
-  var ours: [String]
-  var theirs: [String]
-}
+extension MergeOracle {
+  struct MergeCase {
+    var base: [String]
+    var ours: [String]
+    var theirs: [String]
+  }
 
-enum MergeSide { case ours, theirs }
+  enum MergeSide { case ours, theirs }
 
-enum MergeProbe: Hashable {
-  case sameEdit(MergeSide)
-  case alone(MergeSide)
-  case merge
-  case counts
-  case swapped
-}
+  enum MergeProbe: Hashable {
+    case sameEdit(MergeSide)
+    case alone(MergeSide)
+    case merge
+    case counts
+    case swapped
+  }
 
-struct MergeOutcome: Hashable {
-  var tokens: [String]
-  var conflicted: Bool
-}
+  struct MergeOutcome: Hashable {
+    var tokens: [String]
+    var conflicted: Bool
+  }
 
-enum MergeSight: Equatable {
-  case outcome(MergeOutcome)
-  case swapped(oursFirst: MergeOutcome, theirsFirst: MergeOutcome)
-}
+  enum MergeSight: Equatable {
+    case outcome(MergeOutcome)
+    case swapped(oursFirst: MergeOutcome, theirsFirst: MergeOutcome)
+  }
 
-enum MergeExpectation {
-  case exact(MergeOutcome)
-  case oneOf(Set<MergeOutcome>)
-  case within([String: ClosedRange<Int>])
-  case commutes
-}
+  enum MergeExpectation {
+    case exact(MergeOutcome)
+    case oneOf(Set<MergeOutcome>)
+    case within([String: ClosedRange<Int>])
+    case commutes
+  }
 
-enum MergeLaw: OracleLaw {
-  case identity, oneSided, merges, conflict, counts, commutes
+  enum MergeLaw: OracleLaw {
+    case identity, oneSided, merges, conflict, counts, commutes
 
-  var text: LawText {
-    switch self {
-    case .identity:
-      LawText(
-        statement: "When both sides made the same edit, the merge is that edit, without a conflict.",
-        authority: "Board.merge's doc comment ('an entry both sides added, or both moved, appears once'); 'the same edit on both sides appears once'; the old fuzz's 'random edits merge to themselves against an identical other side'.",
-        limits: "None.")
-    case .oneSided:
-      LawText(
-        statement: "When one side left the base unchanged, the merge is the other side as it is, without a conflict.",
-        authority: "'without local changes the outside version wins as is', 'without outside changes the local version wins as is'.",
-        limits: "None.")
-    case .merges:
-      LawText(
-        statement: "Read as a shortest diff from the base, an entry stays unless a side removed it, every added entry is kept before the base entry it was added in front of (a replacement where the entry it replaced stood), ours before theirs, notes before new sections. Of a repeated entry as many copies go as the side that removed more removed, those it removed, ours on a tie; an entry both sides added, or both moved, appears once, where ours put it, and a new copy never pairs with a moved one.",
-        authority: "Board.merge's and Edits' doc comments; 'notes added to different sections both land where they were added', 'a note appended to the last section stays there when the other side adds a section after it', 'each side deleting a different copy of a duplicated note keeps one copy', 'a new copy of a note survives the other side moving the note to the same place'.",
-        limits: "Where several diffs are equally short, any of their merges is accepted; histories with more than \(MergeOracle.cap) such diffs per side are not generated.")
-    case .conflict:
-      LawText(
-        statement: "conflicted is set exactly when both sides removed the same entry and put different things in its place, or removed different copies of a repeated entry and put different things in their places.",
-        authority: "Board.merge's doc comment ('both sides changed the same entry in different ways, or may have'); 'a note deleted on one side and edited on the other keeps the edit', 'a copy of a duplicated note deleted on one side and edited on the other keeps the edit and the untouched copy'.",
-        limits: "Judged on the same diffs as merges.")
-    case .counts:
-      LawText(
-        statement: "The merge never loses an entry both sides kept or either side added, and never has more copies of an entry than the two sides together beyond what they share.",
-        authority: "Board.merge's doc comment ('nothing is dropped'); the old fuzz's 'never lose an entry both sides kept or either side added' and 'never copy an entry more often than the sides have it'.",
-        limits: "Counts only, independent of any diff.")
-    case .commutes:
-      LawText(
-        statement: "Swapping ours and theirs changes where entries land but not which entries the merge holds or whether it conflicts.",
-        authority: "Board.merge's doc comment: the only asymmetry it names is 'where ours put it'.",
-        limits: "Order is not compared.")
+    var text: LawText {
+      switch self {
+      case .identity:
+        LawText(
+          statement: "When both sides made the same edit, the merge is that edit, without a conflict.",
+          authority: "Board.merge's doc comment ('an entry both sides added, or both moved, appears once'); 'the same edit on both sides appears once'; the old fuzz's 'random edits merge to themselves against an identical other side'.",
+          limits: "None.")
+      case .oneSided:
+        LawText(
+          statement: "When one side left the base unchanged, the merge is the other side as it is, without a conflict.",
+          authority: "'without local changes the outside version wins as is', 'without outside changes the local version wins as is'.",
+          limits: "None.")
+      case .merges:
+        LawText(
+          statement: "Read as a shortest diff from the base, an entry stays unless a side removed it, every added entry is kept before the base entry it was added in front of (a replacement where the entry it replaced stood), ours before theirs, notes before new sections. Of a repeated entry as many copies go as the side that removed more removed, those it removed, ours on a tie; an entry both sides added, or both moved, appears once, where ours put it, and a new copy never pairs with a moved one.",
+          authority: "Board.merge's and Edits' doc comments; 'notes added to different sections both land where they were added', 'a note appended to the last section stays there when the other side adds a section after it', 'each side deleting a different copy of a duplicated note keeps one copy', 'a new copy of a note survives the other side moving the note to the same place'.",
+          limits: "Where several diffs are equally short, any of their merges is accepted; histories with more than \(MergeOracle.cap) such diffs per side are not generated.")
+      case .conflict:
+        LawText(
+          statement: "conflicted is set exactly when both sides removed the same entry and put different things in its place, or removed different copies of a repeated entry and put different things in their places.",
+          authority: "Board.merge's doc comment ('both sides changed the same entry in different ways, or may have'); 'a note deleted on one side and edited on the other keeps the edit', 'a copy of a duplicated note deleted on one side and edited on the other keeps the edit and the untouched copy'.",
+          limits: "Judged on the same diffs as merges.")
+      case .counts:
+        LawText(
+          statement: "The merge never loses an entry both sides kept or either side added, and never has more copies of an entry than the two sides together beyond what they share.",
+          authority: "Board.merge's doc comment ('nothing is dropped'); the old fuzz's 'never lose an entry both sides kept or either side added' and 'never copy an entry more often than the sides have it'.",
+          limits: "Counts only, independent of any diff.")
+      case .commutes:
+        LawText(
+          statement: "Swapping ours and theirs changes where entries land but not which entries the merge holds or whether it conflicts.",
+          authority: "Board.merge's doc comment: the only asymmetry it names is 'where ours put it'.",
+          limits: "Order is not compared.")
+      }
     }
   }
-}
 
-struct Reading: Hashable {
-  var removed: Set<Int>
-  var added: [[String]]
-}
+  struct Reading: Hashable {
+    var removed: Set<Int>
+    var added: [[String]]
+  }
 
-private struct Pair: Hashable {
-  let base: Int
-  let side: Int
+  private struct Pair: Hashable {
+    let base: Int
+    let side: Int
+  }
 }
 
 enum MergeOracle: Oracle {
