@@ -2,64 +2,66 @@ import CoreGraphics
 import Foundation
 import MemoCore
 
-enum ShapeProbe {
-  case reach(CGPoint)
-  case bounds
-  case move(CGVector)
-  case worthKeeping
-  case lines
-}
+extension DrawingShapeOracle {
+  enum ShapeProbe {
+    case reach(CGPoint)
+    case bounds
+    case move(CGVector)
+    case worthKeeping
+    case lines
+  }
 
-enum ShapeReading: Equatable {
-  case reach(CGFloat)
-  case bounds(CGRect)
-  case moved(DrawingShape.Kind, sameShape: Bool)
-  case worthKeeping(Bool)
-  case lines(tall: CGFloat, wider: CGFloat)
-}
+  enum ShapeReading: Equatable {
+    case reach(CGFloat)
+    case bounds(CGRect)
+    case moved(DrawingShape.Kind, sameShape: Bool)
+    case worthKeeping(Bool)
+    case lines(tall: CGFloat, wider: CGFloat)
+  }
 
-enum ShapeExpectation {
-  case reach(Ink.Within)
-  case bounds(Ink.Box)
-  case lines(tall: Ink.Within, wider: Ink.Within)
-  case exactly(ShapeReading)
-}
+  enum ShapeExpectation {
+    case reach(Ink.Within)
+    case bounds(Ink.Box)
+    case lines(tall: Ink.Within, wider: Ink.Within)
+    case exactly(ShapeReading)
+  }
 
-struct ShapeSetup {
-  var kind: DrawingShape.Kind
-  var color: DrawingColor
-}
+  struct ShapeSetup {
+    var kind: DrawingShape.Kind
+    var color: DrawingColor
+  }
 
-enum ShapeLaw: OracleLaw {
-  case reach, bounds, moves, worthKeeping, textLines
+  enum ShapeLaw: OracleLaw {
+    case reach, bounds, moves, worthKeeping, textLines
 
-  var text: LawText {
-    switch self {
-    case .reach:
-      LawText(
-        statement: "A point's distance from a shape is its distance from the ink less half a line width, and zero on it: a stroke's points and the segments between them, a line's or arrow's shaft, a rectangle's or ellipse's outline and never its inside, and anywhere in a text's box.",
-        authority: "DrawingShape.distance(to:)'s doc comment; DrawingStyle.lineWidth; 'a point on an outline is at distance zero', 'the middle of a box is far from its outline', 'outside a box, the distance is to its nearest edge less half a line', 'the edge of an ellipse is on its outline', 'the middle of an ellipse is far from its outline', 'a corner of an ellipse's box is off its outline', 'a point inside text is on it', 'a point beside text is not'.",
-        limits: "An ellipse is held only between its true distance scaled by short over long axis and its true distance, the approximation its doc comment allows ('close to the true distance near the outline'). A text box's size is known only to OwnerDrawing's brackets.")
-    case .bounds:
-      LawText(
-        statement: "A shape's bounds are its ink's box: a stroke's points, a line's ends and a rectangle's or ellipse's box, each half a line width out; an arrow's box holds its head and reaches no more than a head length past its ends; text's box starts at its anchor.",
-        authority: "DrawingShape.bounds's doc comment ('line width and an arrow's head included'); DrawingStyle's arrowHeadLength and arrowHeadAngle; 'a stroke's bounds reach half a line width past its points', 'an arrow's bounds hold its head', 'text bounds start at its anchor', 'text has a size of its own'.",
-        limits: "The doc comment says a short arrow's head is less than full length without saying how short, so an arrow shorter than two head lengths is held only to its shaft. Text size is held to OwnerDrawing's brackets.")
-    case .moves:
-      LawText(
-        statement: "Moving a shape by a delta moves every point it is made of by that delta, and it stays the same shape in the same color.",
-        authority: "DrawingShape.translated(by:)'s doc comment; 'translating a stroke moves every point', 'a moved shape is still the same shape'.",
-        limits: "None.")
-    case .worthKeeping:
-      LawText(
-        statement: "A stroke or text is always worth keeping; a line or arrow when it is at least smallestSize long; a rectangle or ellipse when either side is.",
-        authority: "DrawingShape.isSubstantial's doc comment; smallestSize 3, taken as the owner's number.",
-        limits: "None.")
-    case .textLines:
-      LawText(
-        statement: "A text's box is one line height per line, and as wide as its widest line.",
-        authority: "DrawingText ('measured with the same font the canvas and the picture draw it in'); 'a second line adds one line of height and no width'.",
-        limits: "Each line is measured with production's own DrawingText.size, so a wrong font is not caught here; law bounds catches a wildly wrong size.")
+    var text: LawText {
+      switch self {
+      case .reach:
+        LawText(
+          statement: "A point's distance from a shape is its distance from the ink less half a line width, and zero on it: a stroke's points and the segments between them, a line's or arrow's shaft, a rectangle's or ellipse's outline and never its inside, and anywhere in a text's box.",
+          authority: "DrawingShape.distance(to:)'s doc comment; DrawingStyle.lineWidth; 'a point on an outline is at distance zero', 'the middle of a box is far from its outline', 'outside a box, the distance is to its nearest edge less half a line', 'the edge of an ellipse is on its outline', 'the middle of an ellipse is far from its outline', 'a corner of an ellipse's box is off its outline', 'a point inside text is on it', 'a point beside text is not'.",
+          limits: "An ellipse is held only between its true distance scaled by short over long axis and its true distance, the approximation its doc comment allows ('close to the true distance near the outline'). A text box's size is known only to OwnerDrawing's brackets.")
+      case .bounds:
+        LawText(
+          statement: "A shape's bounds are its ink's box: a stroke's points, a line's ends and a rectangle's or ellipse's box, each half a line width out; an arrow's box holds its head and reaches no more than a head length past its ends; text's box starts at its anchor.",
+          authority: "DrawingShape.bounds's doc comment ('line width and an arrow's head included'); DrawingStyle's arrowHeadLength and arrowHeadAngle; 'a stroke's bounds reach half a line width past its points', 'an arrow's bounds hold its head', 'text bounds start at its anchor', 'text has a size of its own'.",
+          limits: "The doc comment says a short arrow's head is less than full length without saying how short, so an arrow shorter than two head lengths is held only to its shaft. Text size is held to OwnerDrawing's brackets.")
+      case .moves:
+        LawText(
+          statement: "Moving a shape by a delta moves every point it is made of by that delta, and it stays the same shape in the same color.",
+          authority: "DrawingShape.translated(by:)'s doc comment; 'translating a stroke moves every point', 'a moved shape is still the same shape'.",
+          limits: "None.")
+      case .worthKeeping:
+        LawText(
+          statement: "A stroke or text is always worth keeping; a line or arrow when it is at least smallestSize long; a rectangle or ellipse when either side is.",
+          authority: "DrawingShape.isSubstantial's doc comment; smallestSize 3, taken as the owner's number.",
+          limits: "None.")
+      case .textLines:
+        LawText(
+          statement: "A text's box is one line height per line, and as wide as its widest line.",
+          authority: "DrawingText ('measured with the same font the canvas and the picture draw it in'); 'a second line adds one line of height and no width'.",
+          limits: "Each line is measured with production's own DrawingText.size, so a wrong font is not caught here; law bounds catches a wildly wrong size.")
+      }
     }
   }
 }
