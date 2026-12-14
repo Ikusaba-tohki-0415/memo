@@ -100,7 +100,6 @@ TERNARY = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*) \? ")
 
 
 def code_mask(line):
-    """The line with string literals and comments blanked, so mutations land only in code."""
     out, i, quoted = [], 0, False
     while i < len(line):
         c = line[i]
@@ -124,7 +123,6 @@ def code_mask(line):
 
 
 def clauses(start, text):
-    """Each top-level comma-separated clause of a condition, as (start, end) columns."""
     spans, depth, begin = [], 0, 0
     for i, c in enumerate(text):
         depth += c in "([{"

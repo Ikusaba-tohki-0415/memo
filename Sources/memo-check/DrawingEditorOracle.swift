@@ -15,7 +15,6 @@ enum SketchAction {
   case redo
 }
 
-/// A shape as the user tells shapes apart: by the order they first appeared, what they are and their color.
 struct Piece: Equatable {
   let id: Int
   var kind: DrawingShape.Kind
@@ -75,8 +74,6 @@ enum SketchTag: String, CaseIterable {
   case colorMidDraw = "a color change mid-drawing leaves the draft's color"
 }
 
-/// The drawing as the requirement describes it: the kept shapes, the gesture under way, the selection, and the history
-/// of kept shape lists.
 struct SketchModel {
   enum Press {
     case drawing(DrawingTool, origin: CGPoint, pointer: CGPoint, draft: Piece)
@@ -109,8 +106,6 @@ struct SketchModel {
       isEmpty: shapes.isEmpty)
   }
 
-  /// The topmost shape whose ink is within the pick tolerance, or unsure when a shape on the way down is too close to
-  /// the tolerance for the model to know.
   func pick(_ p: CGPoint) -> Pick {
     for piece in shapes.reversed() {
       let reach = Ink.reach(piece.kind, from: p)
@@ -139,8 +134,6 @@ struct SketchModel {
     }
   }
 
-  /// Line endings become newlines, blank lines before the first words and every blank character after the last go,
-  /// and the line the first words are on keeps its leading spaces. Nil when nothing is left.
   static func typed(_ text: String) -> String? {
     var scalars = String.UnicodeScalarView()
     var afterReturn = false

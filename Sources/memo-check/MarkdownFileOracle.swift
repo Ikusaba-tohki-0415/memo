@@ -1,7 +1,6 @@
 import Foundation
 import MemoCore
 
-/// One line of a file written by hand. `words` never start with a character the format reads as syntax.
 enum HandLine {
   case heading([String], padded: Bool)
   case bareHeading

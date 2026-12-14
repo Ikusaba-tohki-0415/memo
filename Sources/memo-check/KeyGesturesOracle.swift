@@ -3,7 +3,6 @@ import MemoCore
 
 enum Key: CaseIterable {
   case leftShift, rightShift, leftCommand, rightCommand, leftOption, rightOption, leftControl, rightControl
-  /// Toggles: each press turns the lock on or off.
   case capsLock
   case function
 

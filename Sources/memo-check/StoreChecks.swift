@@ -1,10 +1,6 @@
 import Foundation
 import MemoCore
 
-/// What the store and the lock do is judged by the store and notes-lock oracles, which sync at a flush. These stay plain
-/// examples because they claim that syncs happen by themselves: after a pause, on a watcher event, on a retry with
-/// backoff, or once an empty read has waited. That timing lives in Task.sleep and the kernel's file events, which no
-/// history can step through, so each waits on the real clock.
 @MainActor
 func checkStore() {
   let root = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())")
@@ -31,7 +27,6 @@ private func checkWatcher(in dir: URL) {
   withExtendedLifetime(watcher) {}
 }
 
-/// Every scenario starts at once and the run loop turns until all of them land, so the waits overlap.
 @MainActor
 private func checkStoreByItself(in dir: URL) {
   func store(_ name: String, _ text: String?, folder: Bool = false) -> (store: BoardStore, url: URL) {

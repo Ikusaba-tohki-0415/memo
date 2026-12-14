@@ -50,7 +50,6 @@ enum SelectionAction {
 }
 
 enum SelectionView: Equatable {
-  /// Selected notes by text in board order, read through `ids`, through `contains`, and `isEmpty`.
   case selection(ids: [String], contained: [String], empty: Bool)
   case cursor(String?)
 }
@@ -75,7 +74,6 @@ private struct SelectionModel {
     cursor = target
   }
 
-  /// `shown` is what the panel shows when the action comes, `then` what it shows after.
   func after(_ action: SelectionAction, shown: [Int], then: [Int]) -> SelectionModel {
     var state = self
     switch action {
@@ -114,7 +112,6 @@ enum SelectionOracle: Oracle {
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 300
 
-  /// What the panel shows after each action, by note place; histories and the model both read it.
   static func views(_ history: Run) -> [[Int]] {
     var board = history.setup.board
     var (query, showDone) = (history.setup.query, history.setup.showDone)
@@ -350,7 +347,6 @@ enum SelectionOracle: Oracle {
     ]
   }
 
-  /// The model before each action, for the declared states.
   private static func before(_ history: Run) -> [SelectionModel] {
     let views = views(history)
     var state = SelectionModel()

@@ -14,8 +14,6 @@ enum OwnerDrawing {
   static let lineHeight: ClosedRange<CGFloat> = 1...2
 }
 
-/// A reading the model knows only to within a range. Two ranges agree when they overlap, so an exact reading agrees
-/// with a range that holds it.
 struct Within: Equatable, CustomStringConvertible {
   let lo: CGFloat
   let hi: CGFloat
@@ -32,8 +30,6 @@ struct Within: Equatable, CustomStringConvertible {
   var description: String { lo == hi ? "\(lo)" : "\(lo)...\(hi)" }
 }
 
-/// How far a point is from a shape's ink, as the model knows it. `exact` when production's floating point must land on
-/// the same number, so a reading right at the pick tolerance can still be judged.
 struct Reach {
   let within: Within
   let exact: Bool
@@ -107,7 +103,6 @@ enum Ink {
     }
   }
 
-  /// minX, minY, maxX, maxY.
   static func bounds(_ kind: DrawingShape.Kind) -> [Within] {
     func box(_ points: [CGPoint]) -> CGRect {
       let xs = points.map(\.x), ys = points.map(\.y)
@@ -166,7 +161,6 @@ enum Ink {
     }
   }
 
-  /// Points that lie on the shape's ink, for generators to aim near.
   static func marks(_ kind: DrawingShape.Kind) -> [CGPoint] {
     func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
     switch kind {
@@ -200,7 +194,6 @@ enum TextMeasure {
   }
 }
 
-/// Quarter points, so every sum and difference the model and production take is exact.
 func quarter(_ random: inout Lcg, _ range: Int) -> CGFloat { CGFloat(random.next(range * 4)) / 4 }
 
 func nearDelta(_ random: inout Lcg) -> CGVector {

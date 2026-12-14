@@ -40,8 +40,6 @@ enum MarkdownBlocksLaw: OracleLaw {
   }
 }
 
-/// What a note's text parses into, or what a screen reader speaks for it. The model also names the law behind each
-/// block it expects, keyed by the block's path, so a difference can be pinned on one law; equality ignores the names.
 enum NoteView: Equatable {
   case blocks([MarkdownBlock], laws: [[Int]: MarkdownBlocksLaw] = [:])
   case spoken(String)
@@ -55,7 +53,6 @@ enum NoteView: Equatable {
   }
 }
 
-/// The parse of a note's lines from the requirement, written over raw lines in CommonMark's terms.
 struct BlockReading {
   static let maxDepth = 8
 
@@ -138,7 +135,6 @@ struct BlockReading {
     }
   }
 
-  /// The blocks of `lines`, each with the index of the line it starts on.
   mutating func read(_ lines: [String], depth: Int, at path: [Int]) -> [(block: MarkdownBlock, start: Int)] {
     var blocks: [(block: MarkdownBlock, start: Int)] = []
     var paragraph: [String] = []
@@ -286,7 +282,6 @@ enum MarkdownBlockOracle: Oracle {
 
   enum Difference { case text, markers, shape }
 
-  /// The first place, in reading order, where two block lists differ, and what differs there.
   static func difference(_ want: [MarkdownBlock], _ got: [MarkdownBlock], at path: [Int]) -> (path: [Int], kind: Difference)? {
     for position in 0..<max(want.count, got.count) {
       let here = path + [position]
@@ -343,7 +338,6 @@ enum MarkdownBlockOracle: Oracle {
     observe("spoken", .spoken(MarkdownBlock.plainText(blocks)))
   }
 
-  /// False for a marker with five or more spaces before its text, or one followed by two or more spaces and nothing.
   static func specified(_ line: String) -> Bool {
     var rest = line
     for _ in 0...BlockReading.maxDepth {

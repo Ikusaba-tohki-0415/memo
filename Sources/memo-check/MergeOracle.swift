@@ -1,7 +1,6 @@
 import Foundation
 import MemoCore
 
-/// Entries as tokens: `#t` is a heading, `t` a note, `t✓` a done note.
 struct MergeCase {
   var base: [String]
   var ours: [String]
@@ -23,8 +22,6 @@ struct MergeOutcome: Hashable {
   var conflicted: Bool
 }
 
-/// Expectations the requirement leaves open are judged as membership: `oneOf` accepts any outcome of an equally short
-/// diff, and `within` any count the bounds allow.
 enum MergeSight: Equatable {
   case outcome(MergeOutcome)
   case oneOf(Set<MergeOutcome>)
@@ -86,8 +83,6 @@ enum MergeLaw: OracleLaw {
   }
 }
 
-/// One side's edits as an alignment with the base reads them: the base entries it removed, and what it added in front
-/// of each base entry, with one more slot for the end.
 struct Reading: Hashable {
   var removed: Set<Int>
   var added: [[String]]

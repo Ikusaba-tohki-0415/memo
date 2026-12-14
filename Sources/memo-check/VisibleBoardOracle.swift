@@ -1,8 +1,6 @@
 import Foundation
 import MemoCore
 
-/// The panel as the requirement draws it: each shown section by its place in the board, with the places of the notes it
-/// shows, counted across the whole board in board order.
 struct PanelSketch {
   let sections: [(section: Int, notes: [Int])]
   let hiddenDone: Int
@@ -220,7 +218,6 @@ enum VisibleBoardOracle: Oracle {
     return History(setup: sketch, actions: actions)
   }
 
-  /// The old checks' board: Work w1 w2✓ w3, Home h1✓ h2, an empty Empty section, nothing untitled.
   static let sample = BoardSketch(sections: [
     SectionSketch(title: "Work", notes: [NoteSketch(text: "w1"), NoteSketch(text: "w2", done: true), NoteSketch(text: "w3")]),
     SectionSketch(title: "Home", notes: [NoteSketch(text: "h1", done: true), NoteSketch(text: "h2")]),

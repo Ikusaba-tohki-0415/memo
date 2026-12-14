@@ -42,16 +42,12 @@ enum LockPath: CaseIterable {
     }
   }
 
-  /// The notes file a MEMO on this path ends up on.
   var file: LockPath { self == .link ? .notes : self }
 }
 
 enum NotesLockAction: Equatable {
-  /// A MEMO in this process starts on a path, and says whether it runs.
   case start(LockPath)
-  /// The MEMO started by the given start action goes.
   case quit(Int)
-  /// A MEMO in another process tries a path.
   case ask(LockPath)
 }
 
@@ -95,8 +91,6 @@ enum NotesLockOracle: Oracle {
     drive(history, start: { NotesLock(notesURL: $0) }, quit: true, asking: true, observe)
   }
 
-  /// Calibrations pass `asking` false: they run only once production answered every ask as the model does, and none of
-  /// their wrong answers is in another process, so they take the model's answer instead of starting one.
   static func drive(_ history: Run, start: (URL) -> NotesLock?, quit: Bool, asking: Bool = false, _ observe: (String, Bool) -> Void) {
     let answers = asking ? [:] : Dictionary(uniqueKeysWithValues: model(history).map { ($0.checkpoint, $0.value) })
     let dir = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/lock-oracle/\(UUID().uuidString)")
@@ -118,7 +112,6 @@ enum NotesLockOracle: Oracle {
     withExtendedLifetime(running) {}
   }
 
-  /// NotesLock logs each time it runs without the lock, which the FIFO histories make it do on purpose.
   static func quietly<T>(_ body: () -> T) -> T {
     let saved = dup(STDERR_FILENO)
     let null = open("/dev/null", O_WRONLY)

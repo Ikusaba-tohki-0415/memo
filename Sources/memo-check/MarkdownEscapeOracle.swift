@@ -49,8 +49,6 @@ struct EscapePiece {
   let law: MarkdownEscapeLaw
 }
 
-/// What the escape wrote, or what the card drew. The model also says which law each piece of its text comes from, so a
-/// difference can be pinned on one law; equality reads the text alone.
 struct EscapeView: Equatable {
   let text: String
   var pieces: [EscapePiece] = []
@@ -83,7 +81,6 @@ enum MarkdownEscapeOracle: Oracle {
     return lines
   }
 
-  /// Where a backslash goes so the line opens no block, from the line-start rules of lineStart's statement.
   static func lineStartMarker(_ line: [Character]) -> Int? {
     let indent = line.prefix { $0 == " " }.count
     guard indent < line.count else { return nil }

@@ -71,18 +71,12 @@ enum StoreLaw: OracleLaw {
 }
 
 enum StorePath {
-  /// notes/notes.md
   case plain
-  /// notes/sub/notes.md, its folder missing.
   case nested
-  /// notes/notes.md, a symlink to real/notes.md.
   case symlink
-  /// notes/notes.md, a symlink to elsewhere/notes.md, which does not exist.
   case dangling
 }
 
-/// What is at the notes path: nothing, a folder, a UTF-8 file, or a file in another encoding. `means` is the board the
-/// bytes stand for, nil for bytes no encoding reads back.
 enum StoreDisk: Equatable {
   case missing
   case folder
@@ -105,7 +99,6 @@ enum StoreAction: Equatable {
   case undo, redo
   case beginEdit(String)
   case saveEdit(draft: String)
-  /// The outside writes the notes file.
   case write(StoreDisk)
   case remove
   case removeFolder
@@ -147,8 +140,6 @@ let starterSketch = BoardSketch(sections: [
 ])
 
 extension BoardSketch {
-  /// The notes file's Markdown for single-line plain notes: untitled notes first, then each section under its
-  /// `## title`, sections apart by a blank line.
   var markdown: String {
     let chunks = sections.compactMap { section -> String? in
       let lines = (section.title.map { ["## " + $0] } ?? []) + section.notes.map { ($0.done ? "- [x] " : "- [ ] ") + $0.text }
@@ -160,7 +151,6 @@ extension BoardSketch {
   static let empty = BoardSketch(sections: [])
 }
 
-/// The merge as Board.merge's doc comment states it, for boards whose entries are all unique and never move.
 func mergedSketch(base: BoardSketch, ours: BoardSketch, theirs: BoardSketch) -> (board: BoardSketch, conflicted: Bool) {
   enum Entry: Hashable {
     case heading(String)
@@ -172,7 +162,6 @@ func mergedSketch(base: BoardSketch, ours: BoardSketch, theirs: BoardSketch) -> 
     }
   }
   let original = entries(base)
-  /// Where a side put each entry it added: just after the last original entry it kept before it.
   func added(_ side: [Entry]) -> (removed: Set<Int>, at: [Int: [Entry]]) {
     let kept = Set(side)
     var at: [Int: [Entry]] = [:]
@@ -210,7 +199,6 @@ func mergedSketch(base: BoardSketch, ours: BoardSketch, theirs: BoardSketch) -> 
   return (BoardSketch(sections: sections), conflicted)
 }
 
-/// What MEMO and the disk hold, as the requirement says they evolve.
 struct StoreModel {
   let path: StorePath
   var disk: StoreDisk
@@ -271,7 +259,6 @@ struct StoreModel {
     _ = sync()
   }
 
-  /// Keeps `bytes` in `place` and says whether it could.
   mutating func keep(_ bytes: Data, as kind: String, in place: KeptPlace = .beside) -> Bool {
     let takes = switch place {
     case .beside: folderExists && !folderLocked
@@ -282,7 +269,6 @@ struct StoreModel {
     return takes
   }
 
-  /// One look at the file and, when the board has unsaved changes, one write. Returns the law that decides the outcome.
   mutating func sync() -> StoreLaw {
     let heldEmpty = holdingEmpty
     holdingEmpty = false
@@ -476,7 +462,6 @@ struct StoreModel {
     return .history
   }
 
-  /// The law a launch on `disk` answers to.
   static func launchLaw(_ disk: StoreDisk, locked: Bool) -> StoreLaw {
     switch disk {
     case .missing: .launch
@@ -490,12 +475,10 @@ struct StoreModel {
 
 }
 
-/// Hands values to the main actor from an oracle's nonisolated driver, which memo-check always calls on the main thread.
 struct Handed<T>: @unchecked Sendable {
   let value: T
 }
 
-/// One store on a fresh folder of its own under memo-check's temporary folder, so each drive starts clean.
 @MainActor
 final class StoreScene {
   let dir = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/store-oracle/\(UUID().uuidString)")
@@ -609,7 +592,6 @@ struct StoreDriver {
 }
 
 private let storeWords = ["milk", "eggs", "call Bob", "plan trip", "read", "fix bike", "pay rent", "water plants"]
-/// Text whose EUC-JP bytes do not also read back as Shift-JIS; see the encoding law's limits.
 private let japanese = ["日本語のメモ、ｶﾀｶﾅ"]
 
 enum StoreOracle: Oracle {
@@ -657,11 +639,9 @@ enum StoreOracle: Oracle {
       let handed = Handed(value: (history, driver, observe))
       MainActor.assumeIsolated { play(handed.value.0, handed.value.1, handed.value.2) }
     }
-    // The released store's watcher closes its descriptor on the main queue, so drives would otherwise pile them up.
     RunLoop.main.run(until: Date())
   }
 
-  /// BoardStore lives on the main actor, where memo-check runs every oracle.
   @MainActor
   static func play(_ history: Run, _ driver: StoreDriver, _ observe: (String, StoreView) -> Void) {
     let scene = StoreScene(history.setup)
@@ -785,7 +765,6 @@ enum StoreOracle: Oracle {
       default: model.base
       }
     }
-    /// An outside writer that empties the file before writing it, caught halfway or not.
     func outsideSave(_ model: StoreModel) -> [StoreAction] {
       var episode: [StoreAction] = random.next(2) == 0 ? [.add(fresh(), to: model.board.sections.last?.title)] : []
       episode += [.write(.text("", means: .empty)), .flush]
@@ -795,7 +774,6 @@ enum StoreOracle: Oracle {
       let board = edited(after.base)
       return episode + [.write(.text(board.markdown, means: board)), .flush]
     }
-    /// The panel and an outside writer both mark the same note done, or undone.
     func sameChange(_ model: StoreModel) -> [StoreAction] {
       guard let note = meaning().notes.first(where: { model.place(of: $0.text) != nil }) else { return [.flush] }
       var board = meaning()
@@ -806,16 +784,13 @@ enum StoreOracle: Oracle {
       }
       return [.toggle(note.text), .write(.text(board.markdown, means: board)), .flush]
     }
-    /// A quit with the notes folder and the fallback both refusing the unsaved notes, then a save once they take it.
     func nowhereToKeep(_ model: StoreModel) -> [StoreAction] {
       (model.folderLocked ? [] : [.lockFolder]) + (model.fallbackLocked ? [] : [.lockFallback])
         + [.add(fresh(), to: model.board.sections.last?.title), .flush, .unlockFolder, .unlockFallback, .flush]
     }
-    /// A launch on a file MEMO cannot read, notes captured, and the file readable again.
     func unreadableLaunch(_ model: StoreModel) -> [StoreAction] {
       [.lockFile, .relaunch, .add(fresh(), to: nil), .unlockFile, .flush]
     }
-    /// An outside writer saves the notes in another encoding, or in bytes no encoding reads.
     func converted(_ model: StoreModel) -> [StoreAction] {
       var board = edited(meaning())
       board.sections[0].notes.append(NoteSketch(text: fresh(japanese)))
@@ -1015,7 +990,6 @@ extension StoreOracle {
     ]
   }
 
-  /// The model just before each action, the action, and the model just after it, for the declared states.
   static func steps(_ history: Run) -> [(before: StoreModel, action: StoreAction, after: StoreModel, law: StoreLaw)] {
     var model = StoreModel(history.setup)
     return history.actions.map { action in
@@ -1097,8 +1071,6 @@ extension StoreOracle {
   }
 
   static var calibrations: [Calibration<StoreOracle>] {
-    /// Calibrations only run once production showed exactly the model's views, so altering the model's views where `law`
-    /// decides them is altering production's, without driving the disk again.
     func corrupting(_ law: StoreLaw, _ change: @escaping (inout StoreView) -> Void) -> Calibration<StoreOracle>.Wrong {
       .driver { history, observe in
         for expected in model(history) {

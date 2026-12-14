@@ -11,8 +11,6 @@ struct SectionSketch: Equatable {
   var notes: [NoteSketch] = []
 }
 
-/// A board as a user sees it, the shape the panel and store models work in: titles, texts, done marks and order, no
-/// ids. The first section is the untitled one, as in every board.
 struct BoardSketch: Equatable {
   var sections: [SectionSketch]
 
@@ -34,7 +32,6 @@ struct BoardSketch: Equatable {
     }
   }
 
-  /// Unique single-line texts drawn from `words`, under up to three of `titles`.
   static func random(_ random: inout Lcg, words: [String], titles: [String] = ["Work", "Home", "Ideas"], maxNotes: Int = 4) -> BoardSketch {
     var used = 0
     func notes(_ count: Int) -> [NoteSketch] {

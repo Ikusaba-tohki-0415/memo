@@ -1,8 +1,6 @@
 import Foundation
 import MemoCore
 
-/// A note or section as a user sees it. `key` names it across actions: the oracle's stand-in for its id, nil when the
-/// board holds an id no action ever handed out.
 struct NoteSight: Equatable {
   var key: Int?
   var text: String
@@ -17,7 +15,6 @@ struct SectionSight: Equatable {
 
 struct BoardSight: Equatable {
   var sections: [SectionSight]
-  /// What a read returns; nil for an edit.
   var answer: String?
 }
 
@@ -35,7 +32,6 @@ enum Slot: Equatable {
   case below(Int)
 }
 
-/// Note keys and section keys are separate. A note or section an action creates gets the key the action names.
 enum BoardAction {
   case add(String, to: Int?, key: Int)
   case setText(String, of: Int)
@@ -454,7 +450,6 @@ private struct BoardPlayer {
 
 private let sampleNames = ["u1", "u2", "w1", "w2", "w3", "h1", "h2"]
 
-/// Untitled u1, u2 (done); Work w1 w2 w3; Home h1 h2; Archive empty.
 private var sample: [SectionSight] {
   func notes(_ names: String...) -> [NoteSight] {
     names.map { NoteSight(key: sampleNames.firstIndex(of: $0)!, text: $0, done: $0 == "u2") }

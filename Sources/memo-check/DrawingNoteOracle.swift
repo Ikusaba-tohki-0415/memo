@@ -28,7 +28,6 @@ struct Moment {
     return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
   }
 
-  /// `Drawing-2026-11-18-153012`, the stem AttachmentSource.image's doc comment gives.
   var stem: String {
     func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
     return "Drawing-\(year)-\(two(month))-\(two(day))-\(two(hour))\(two(minute))\(two(second))"
@@ -66,7 +65,6 @@ enum DeskAnswer: Equatable {
 
 struct DeskView: Equatable {
   var shelves: [Shelf]
-  /// Each file in the attachments folder, with the picture its bytes are, or -1 for bytes no save handed over.
   var folder: [String: Int]
   var answer: DeskAnswer
 }

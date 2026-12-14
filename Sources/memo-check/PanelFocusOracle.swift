@@ -30,7 +30,6 @@ enum PanelFocusLaw: OracleLaw {
   }
 }
 
-/// Where the keyboard is, as the model sees it: what kind of place, which note or section, and the draft typed there.
 enum FocusPlace: Equatable {
   case list, search, composer
   case note(Int, draft: String)

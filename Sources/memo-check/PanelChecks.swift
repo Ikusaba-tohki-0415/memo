@@ -56,7 +56,6 @@ enum PanelScale {
   }
 }
 
-/// Stays a plain example, not an oracle: a time bound has no model, and its counts only show the timed run did the work.
 func checkPanel() {
   let board = largeBoard(20_000)
   expectEqual(PanelScale.selectAllThenDelete(board), 0, "Select All then Delete at 20,000 notes empties the panel")
