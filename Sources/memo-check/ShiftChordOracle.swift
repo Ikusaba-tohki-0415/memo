@@ -1,48 +1,6 @@
 import Foundation
 import MemoCore
 
-enum ChordView {
-  case shifts(left: Bool, right: Bool, at: TimeInterval, others: Set<Modifier>)
-  case interruption
-  case ignored
-}
-
-enum ChordMiss: Hashable { case late, interrupted, otherModifier, again }
-
-struct ChordJudgement {
-  let firstPress: Int
-  let misses: Set<ChordMiss>
-  let withCommand: Bool
-  var fires: Bool { misses.isEmpty }
-}
-
-func judgeChords(_ views: [ChordView], maxSkew: TimeInterval) -> [Int: ChordJudgement] {
-  var first: (index: Int, time: TimeInterval)?
-  var spoiled = Set<ChordMiss>()
-  var bothSeen = false
-  var judged: [Int: ChordJudgement] = [:]
-  for (index, view) in views.enumerated() {
-    switch view {
-    case .ignored: continue
-    case .interruption: if first != nil && !bothSeen { spoiled.insert(.interrupted) }
-    case .shifts(let left, let right, let time, let others):
-      guard left || right else {
-        (first, spoiled, bothSeen) = (nil, [], false)
-        continue
-      }
-      let start = first ?? (index, time)
-      first = start
-      if !bothSeen && !others.isSubset(of: [.command]) { spoiled.insert(.otherModifier) }
-      guard left && right else { continue }
-      var misses: Set<ChordMiss> = bothSeen ? [.again] : spoiled
-      if !bothSeen && time - start.time > maxSkew { misses.insert(.late) }
-      bothSeen = true
-      judged[index] = ChordJudgement(firstPress: start.index, misses: misses, withCommand: others.contains(.command))
-    }
-  }
-  return judged
-}
-
 enum ShiftChordLaw: OracleLaw {
   case fires, skew, spoiled, once
 
