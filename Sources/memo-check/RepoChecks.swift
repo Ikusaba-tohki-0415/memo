@@ -78,6 +78,15 @@ let repoRules: [RepoRule] = [
       return line.matches(of: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,8}\b/).contains { !isCommit(String($0.output)) }
     },
     instead: "cites a commit or session this repository does not have; say what happened and when instead"),
+  // 2026-12-14: the trash button's confirmationDialog opened a sheet that took the keyboard from the panel, and MEMO
+  // hung for good inside the input method's wait. The drawing, Ask and settings windows are ordinary windows.
+  RepoRule(
+    files: { file in
+      file.path.contains("/Sources/Memo/") && file.pathExtension == "swift"
+        && !["Drawing", "Ask", "Settings"].contains { file.lastPathComponent.hasPrefix($0) }
+    },
+    offends: { $0.range(of: #"\.(alert|sheet|popover|confirmationDialog|fileImporter|fileExporter)\(|beginSheetModal"#, options: .regularExpression) != nil },
+    instead: "opens a sheet, alert or popover on the panel, which takes the keyboard from it and hung MEMO; ask inside the panel, as PanelView.deleteDoneQuestion does"),
 ]
 
 /// Whether `id` names a commit in this repository.
@@ -186,6 +195,9 @@ func checkRepo() {
   check(!repoRules[8].offends("# never run it under pull_request_target."), "and lets a comment name them")
   check(repoRules[9].offends("# 1e7c3840 2026-11-18: the owner answered with \"日本語で\"."), "the id rule catches a session id in a comment")
   check(!repoRules[9].offends("  let hash = \"1e7c3840\""), "and leaves code alone")
+  check(repoRules[10].offends("      .confirmationDialog(") && repoRules[10].files(repoRoot.appending(path: "Sources/Memo/PanelView.swift")),
+    "the panel-sheet rule catches PanelView's old delete-done dialog")
+  check(!repoRules[10].files(repoRoot.appending(path: "Sources/Memo/DrawingController.swift")), "and leaves the drawing window's discard sheet alone")
   if let owner = repoOwner {
     check(repoRules[6].offends("repo=\"${GATE_REPO:-\(owner)/margin}\""), "the account rule catches apply-rulesets.sh's old default")
   }
