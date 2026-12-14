@@ -1,51 +1,53 @@
 import Foundation
 import MemoCore
 
-enum HandBackLaw: OracleLaw {
-  case pending, landed, previous, retry
+extension HandBackOracle {
+  enum HandBackLaw: OracleLaw {
+    case pending, landed, previous, retry
 
-  var text: LawText {
-    switch self {
-    case .pending:
-      LawText(
-        statement: "The app MEMO last handed the keyboard back to is still on its way for less than a second after the hand-back, and only while MEMO is in front.",
-        authority: "HandBack's doc comments ('within a second, and only while MEMO is in front'); 'a hand-back not landed yet is pending while MEMO is in front', 'a second later it is no longer pending'.",
-        limits: "Clocks run forward, and no query lands exactly one second after a hand-back, where the doc's 'within a second' says nothing.")
-    case .landed:
-      LawText(
-        statement: "Once any other app than MEMO comes forward the hand-back is no longer on its way; MEMO itself coming forward changes nothing.",
-        authority: "appCameForward's doc comment; 'once another app came forward, MEMO in front again does not bring back the old hand-back', 'MEMO itself coming forward keeps the hand-back'.",
-        limits: "None beyond pending's.")
-    case .previous:
-      LawText(
-        statement: "The app to give the keyboard back to is the app in front, or, while MEMO is in front, the hand-back still on its way, else none.",
-        authority: "previous's doc comment; 'a quick show then returns the keyboard to that app', 'with another app in front, that app is the one to return to', 'and a show then has no app to return to but the one in front'.",
-        limits: "None beyond pending's.")
-    case .retry:
-      LawText(
-        statement: "A request for the keyboard repeats only while the window shows, MEMO has not got the keyboard (MEMO in front with this or another of its windows key), and MEMO or an app that was in front when the request started is in front.",
-        authority: "ForwardRetry.again's doc comment; 'the app in front at the start still has the keyboard: ask again', 'MEMO is in front but the window is not key yet: ask again', 'the window has the keyboard: stop', 'another app came forward since: stop', 'the window was hidden: stop', 'another of MEMO's windows took the keyboard since: stop'.",
-        limits: "A window counts as key only while MEMO is in front, as AppKit routes keys to the active app; no app in front stops the request, as no rival holds the keyboard then.")
+    var text: LawText {
+      switch self {
+      case .pending:
+        LawText(
+          statement: "The app MEMO last handed the keyboard back to is still on its way for less than a second after the hand-back, and only while MEMO is in front.",
+          authority: "HandBack's doc comments ('within a second, and only while MEMO is in front'); 'a hand-back not landed yet is pending while MEMO is in front', 'a second later it is no longer pending'.",
+          limits: "Clocks run forward, and no query lands exactly one second after a hand-back, where the doc's 'within a second' says nothing.")
+      case .landed:
+        LawText(
+          statement: "Once any other app than MEMO comes forward the hand-back is no longer on its way; MEMO itself coming forward changes nothing.",
+          authority: "appCameForward's doc comment; 'once another app came forward, MEMO in front again does not bring back the old hand-back', 'MEMO itself coming forward keeps the hand-back'.",
+          limits: "None beyond pending's.")
+      case .previous:
+        LawText(
+          statement: "The app to give the keyboard back to is the app in front, or, while MEMO is in front, the hand-back still on its way, else none.",
+          authority: "previous's doc comment; 'a quick show then returns the keyboard to that app', 'with another app in front, that app is the one to return to', 'and a show then has no app to return to but the one in front'.",
+          limits: "None beyond pending's.")
+      case .retry:
+        LawText(
+          statement: "A request for the keyboard repeats only while the window shows, MEMO has not got the keyboard (MEMO in front with this or another of its windows key), and MEMO or an app that was in front when the request started is in front.",
+          authority: "ForwardRetry.again's doc comment; 'the app in front at the start still has the keyboard: ask again', 'MEMO is in front but the window is not key yet: ask again', 'the window has the keyboard: stop', 'another app came forward since: stop', 'the window was hidden: stop', 'another of MEMO's windows took the keyboard since: stop'.",
+          limits: "A window counts as key only while MEMO is in front, as AppKit routes keys to the active app; no app in front stops the request, as no rival holds the keyboard then.")
+      }
     }
   }
-}
 
-enum HandBackAction {
-  case handedBack(to: Int32, atMs: Int)
-  case cameForward(Int32)
-  case pending(atMs: Int, front: Int32?)
-  case previous(atMs: Int, front: Int32?)
-  case retry(visible: Bool, isKey: Bool, otherWindowIsKey: Bool, front: Int32?)
-}
+  enum HandBackAction {
+    case handedBack(to: Int32, atMs: Int)
+    case cameForward(Int32)
+    case pending(atMs: Int, front: Int32?)
+    case previous(atMs: Int, front: Int32?)
+    case retry(visible: Bool, isKey: Bool, otherWindowIsKey: Bool, front: Int32?)
+  }
 
-enum HandBackAnswer: Equatable {
-  case app(Int32?)
-  case again(Bool)
-}
+  enum HandBackAnswer: Equatable {
+    case app(Int32?)
+    case again(Bool)
+  }
 
-struct HandBackSetup {
-  let me: Int32 = 10
-  var rivals: Set<Int32>
+  struct HandBackSetup {
+    let me: Int32 = 10
+    var rivals: Set<Int32>
+  }
 }
 
 enum HandBackOracle: Oracle {
