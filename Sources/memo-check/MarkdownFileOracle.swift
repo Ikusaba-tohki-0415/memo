@@ -101,7 +101,7 @@ enum MarkdownFileOracle: Oracle {
     for section in sections where section.title != nil || !section.notes.isEmpty {
       if !lines.isEmpty { lines.append("") }
       if let title = section.title { lines.append(title.isEmpty ? "##" : "## \(title)") }
-      for note in section.notes { lines.append(BoardModel.item(note.done ? "- [x] " : "- [ ] ", note.text)) }
+      for note in section.notes { lines.append(BoardOracle.BoardModel.item(note.done ? "- [x] " : "- [ ] ", note.text)) }
     }
     return lines.map { $0 + "\n" }.joined()
   }
