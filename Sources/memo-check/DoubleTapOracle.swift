@@ -1,68 +1,68 @@
 import Foundation
 import MemoCore
 
-enum DoubleTapLaw: OracleLaw {
-  case completes, hold, gap, interrupted, alone, onlyCompletion
+extension DoubleTapOracle {
+  enum Law: OracleLaw {
+    case completes, hold, gap, interrupted, alone, onlyCompletion
 
-  var text: LawText {
-    switch self {
-    case .completes:
-      LawText(
-        statement: "Two taps of the watched modifier fire once, on the second release, when each is held at most maxHold and the second press starts at most maxGap after the first release.",
-        authority: "DoubleTapDetector's doc comment; the owner's maxHold 0.25 s and maxGap 0.35 s, inclusive ('hold and gap exactly at the limits still count'); custom limits honored.",
-        limits: "Judges KeyInput as the detector receives it, not raw key events; KeyGesturesOracle covers those.")
-    case .hold:
-      LawText(
-        statement: "A press held longer than maxHold is not a tap, so no pair it is part of fires.",
-        authority: "'slow first hold never fires', 'slow second hold never fires'; the owner's maxHold.",
-        limits: "Time is the TimeInterval each input carries; how late an event reaches the detector is not judged here.")
-    case .gap:
-      LawText(
-        statement: "A second press more than maxGap after the first release does not complete the pair; its tap may start the next one.",
-        authority: "'gap longer than maxGap never fires', 'after a too-late second tap, that tap counts as the first of a new pair'; the owner's maxGap.",
-        limits: "None beyond completes'.")
-    case .interrupted:
-      LawText(
-        statement: "Other input, or another modifier going down, anywhere from the first press to the second release cancels the pair; another modifier going up does not.",
-        authority: "KeyInput.otherInput's doc comment; 'typing Shift+A twice never fires', 'a key between the two taps cancels the pair', 'a different modifier going down between taps cancels the pair', 'releasing an unrelated modifier does not cancel the pair'.",
-        limits: "Which real events count as other input is the router's business, judged by KeyGesturesOracle.")
-    case .alone:
-      LawText(
-        statement: "A press made while another modifier is held is not a tap.",
-        authority: "DoubleTapDetector's doc comment ('no other modifier held'); 'Command held through both Shift taps never fires', 'Command held on the second Shift tap only never fires', 'a Command detector ignores taps made with Shift held'.",
-        limits: "Reads the alongside set as given; whether it matches the keys really held is the router's business.")
-    case .onlyCompletion:
-      LawText(
-        statement: "Nothing fires on any other event: a press, other input, another modifier, a release that closes no pair, or a pair whose first tap already finished a double tap.",
-        authority: "'Returns true exactly on the release that completes a double tap'; 'a third tap starts over, and the fourth completes a new pair'; 'a stray release after firing does not fire again'; 'input after a fired double tap starts over'.",
-        limits: "Histories never press the watched modifier twice without a release between.")
+    var text: LawText {
+      switch self {
+      case .completes:
+        LawText(
+          statement: "Two taps of the watched modifier fire once, on the second release, when each is held at most maxHold and the second press starts at most maxGap after the first release.",
+          authority: "DoubleTapDetector's doc comment; the owner's maxHold 0.25 s and maxGap 0.35 s, inclusive ('hold and gap exactly at the limits still count'); custom limits honored.",
+          limits: "Judges KeyInput as the detector receives it, not raw key events; KeyGesturesOracle covers those.")
+      case .hold:
+        LawText(
+          statement: "A press held longer than maxHold is not a tap, so no pair it is part of fires.",
+          authority: "'slow first hold never fires', 'slow second hold never fires'; the owner's maxHold.",
+          limits: "Time is the TimeInterval each input carries; how late an event reaches the detector is not judged here.")
+      case .gap:
+        LawText(
+          statement: "A second press more than maxGap after the first release does not complete the pair; its tap may start the next one.",
+          authority: "'gap longer than maxGap never fires', 'after a too-late second tap, that tap counts as the first of a new pair'; the owner's maxGap.",
+          limits: "None beyond completes'.")
+      case .interrupted:
+        LawText(
+          statement: "Other input, or another modifier going down, anywhere from the first press to the second release cancels the pair; another modifier going up does not.",
+          authority: "KeyInput.otherInput's doc comment; 'typing Shift+A twice never fires', 'a key between the two taps cancels the pair', 'a different modifier going down between taps cancels the pair', 'releasing an unrelated modifier does not cancel the pair'.",
+          limits: "Which real events count as other input is the router's business, judged by KeyGesturesOracle.")
+      case .alone:
+        LawText(
+          statement: "A press made while another modifier is held is not a tap.",
+          authority: "DoubleTapDetector's doc comment ('no other modifier held'); 'Command held through both Shift taps never fires', 'Command held on the second Shift tap only never fires', 'a Command detector ignores taps made with Shift held'.",
+          limits: "Reads the alongside set as given; whether it matches the keys really held is the router's business.")
+      case .onlyCompletion:
+        LawText(
+          statement: "Nothing fires on any other event: a press, other input, another modifier, a release that closes no pair, or a pair whose first tap already finished a double tap.",
+          authority: "'Returns true exactly on the release that completes a double tap'; 'a third tap starts over, and the fourth completes a new pair'; 'a stray release after firing does not fire again'; 'input after a fired double tap starts over'.",
+          limits: "Histories never press the watched modifier twice without a release between.")
+      }
     }
   }
-}
 
-struct DoubleTapSetup {
-  var modifier: Modifier
-  var timing: (maxHold: TimeInterval, maxGap: TimeInterval)?
-}
+  struct Setup {
+    var modifier: Modifier
+    var timing: (maxHold: TimeInterval, maxGap: TimeInterval)?
+  }
 
-private func down(_ time: Double, _ key: Modifier = .shift, alongside: Set<Modifier> = []) -> KeyInput {
-  .modifierDown(key, at: time, alongside: alongside)
+  private static func down(_ time: Double, _ key: Modifier = .shift, alongside: Set<Modifier> = []) -> KeyInput {
+    .modifierDown(key, at: time, alongside: alongside)
+  }
+  private static func up(_ time: Double, _ key: Modifier = .shift) -> KeyInput { .modifierUp(key, at: time) }
+  private static func other(_ time: Double) -> KeyInput { .otherInput(at: time) }
 }
-private func up(_ time: Double, _ key: Modifier = .shift) -> KeyInput { .modifierUp(key, at: time) }
-private func other(_ time: Double) -> KeyInput { .otherInput(at: time) }
 
 enum DoubleTapOracle: Oracle {
-  typealias Setup = DoubleTapSetup
   typealias Action = KeyInput
   typealias Value = Bool
-  typealias Law = DoubleTapLaw
 
   static let id = "double-tap"
   static let owns = ["Sources/MemoCore/DoubleTap.swift"]
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 400
 
-  static func limits(_ setup: DoubleTapSetup) -> (maxHold: TimeInterval, maxGap: TimeInterval) {
+  static func limits(_ setup: Setup) -> (maxHold: TimeInterval, maxGap: TimeInterval) {
     setup.timing ?? (OwnerTiming.maxHold, OwnerTiming.maxGap)
   }
 
@@ -82,7 +82,7 @@ enum DoubleTapOracle: Oracle {
     return judgeTaps(views(history), maxHold: timing.maxHold, maxGap: timing.maxGap)
   }
 
-  static func law(_ judgement: TapJudgement?) -> DoubleTapLaw {
+  static func law(_ judgement: TapJudgement?) -> Law {
     guard let judgement else { return .onlyCompletion }
     let misses = judgement.misses
     if misses.isEmpty { return .completes }
@@ -104,7 +104,7 @@ enum DoubleTapOracle: Oracle {
     drive(history, detector: detector(history.setup), observe)
   }
 
-  static func detector(_ setup: DoubleTapSetup) -> DoubleTapDetector {
+  static func detector(_ setup: Setup) -> DoubleTapDetector {
     guard let timing = setup.timing else { return DoubleTapDetector(modifier: setup.modifier) }
     return DoubleTapDetector(modifier: setup.modifier, maxHold: timing.maxHold, maxGap: timing.maxGap)
   }
@@ -134,7 +134,7 @@ enum DoubleTapOracle: Oracle {
     let watched = random.next(3) == 0 ? Modifier.allCases[random.next(4)] : .shift
     let others = Modifier.allCases.filter { $0 != watched }
     let timing = random.next(4) == 0 ? (maxHold: Double(100 + random.next(400)) / 1000, maxGap: Double(100 + random.next(500)) / 1000) : nil
-    let setup = DoubleTapSetup(modifier: watched, timing: timing)
+    let setup = Setup(modifier: watched, timing: timing)
     let limit = limits(setup)
     var ms = random.next(1000)
     var held = Set<Modifier>()
@@ -166,9 +166,9 @@ enum DoubleTapOracle: Oracle {
     return History(setup: setup, actions: actions)
   }
 
-  static var fixed: [FixedHistory<DoubleTapSetup, KeyInput>] {
-    let shift = DoubleTapSetup(modifier: .shift)
-    func named(_ name: String, _ actions: [KeyInput], _ setup: DoubleTapSetup? = nil) -> FixedHistory<DoubleTapSetup, KeyInput> {
+  static var fixed: [FixedHistory<Setup, KeyInput>] {
+    let shift = Setup(modifier: .shift)
+    func named(_ name: String, _ actions: [KeyInput], _ setup: Setup? = nil) -> FixedHistory<Setup, KeyInput> {
       FixedHistory(name: name, history: History(setup: setup ?? shift, actions: actions))
     }
     let scrollBurst = { (start: Double) -> [KeyInput] in (1...12).map { other(start + Double($0) * 0.01) } }
@@ -194,18 +194,18 @@ enum DoubleTapOracle: Oracle {
       named(
         "a Command detector ignores taps made with Shift held",
         [down(0, .command, alongside: [.shift]), up(0.1, .command), down(0.2, .command, alongside: [.shift]), up(0.3, .command)],
-        DoubleTapSetup(modifier: .command)),
+        Setup(modifier: .command)),
       named("a different modifier going down between taps cancels the pair", [down(0), up(0.1), down(0.2, .command), up(0.25, .command), down(0.3), up(0.4)]),
       named("releasing an unrelated modifier does not cancel the pair", [down(0), up(0.1), up(0.15, .option), down(0.2), up(0.3)]),
       named("a third tap starts over, and the fourth completes a new pair", [down(0), up(0.1), down(0.2), up(0.3), down(0.4), up(0.5), down(0.6), up(0.7)]),
       named("a stray release after firing does not fire again", [down(0), up(0.1), down(0.2), up(0.3), up(0.35)]),
-      named("taps of another modifier are ignored by an option detector", [down(0), up(0.1), down(0.2), up(0.3)], DoubleTapSetup(modifier: .option)),
+      named("taps of another modifier are ignored by an option detector", [down(0), up(0.1), down(0.2), up(0.3)], Setup(modifier: .option)),
       named(
         "an option detector fires on option taps", [down(0, .option), up(0.1, .option), down(0.2, .option), up(0.3, .option)],
-        DoubleTapSetup(modifier: .option)),
+        Setup(modifier: .option)),
       named(
         "custom maxHold and maxGap are honored", [down(0), up(0.4), down(0.5), up(0.8)],
-        DoubleTapSetup(modifier: .shift, timing: (maxHold: 0.5, maxGap: 0.5))),
+        Setup(modifier: .shift, timing: (maxHold: 0.5, maxGap: 0.5))),
     ]
   }
 
@@ -219,9 +219,9 @@ enum DoubleTapOracle: Oracle {
     return (time(pair.firstUp) - time(pair.firstDown), time(pair.secondDown) - time(pair.firstUp), time(release) - time(pair.secondDown))
   }
 
-  static var states: [DeclaredState<DoubleTapSetup, KeyInput>] {
+  static var states: [DeclaredState<Setup, KeyInput>] {
     typealias Test = (_ judgement: TapJudgement, _ release: Int, _ history: Run) -> Bool
-    func some(_ name: String, _ test: @escaping Test) -> DeclaredState<DoubleTapSetup, KeyInput> {
+    func some(_ name: String, _ test: @escaping Test) -> DeclaredState<Setup, KeyInput> {
       DeclaredState(name: name) { history in judged(history).contains { test($0.value, $0.key, history) } }
     }
     func between(_ judgement: TapJudgement, _ release: Int, _ history: Run, _ test: (KeyInput) -> Bool) -> Bool {
@@ -307,7 +307,7 @@ enum DoubleTapOracle: Oracle {
     ]
   }
 
-  static func describe(_ setup: DoubleTapSetup) -> String {
+  static func describe(_ setup: Setup) -> String {
     "\(setup.modifier) detector" + (setup.timing.map { ", maxHold \($0.maxHold), maxGap \($0.maxGap)" } ?? ", default timing")
   }
 
