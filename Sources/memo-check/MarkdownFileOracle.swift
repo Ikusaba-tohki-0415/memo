@@ -1,89 +1,91 @@
 import Foundation
 import MemoCore
 
-enum HandLine {
-  case heading([String], padded: Bool)
-  case bareHeading
-  case item(box: String, [String])
-  case bullet([String])
-  case loose([String])
-  case indented([String])
-  case blank(String)
+extension MarkdownFileOracle {
+  enum HandLine {
+    case heading([String], padded: Bool)
+    case bareHeading
+    case item(box: String, [String])
+    case bullet([String])
+    case loose([String])
+    case indented([String])
+    case blank(String)
 
-  var text: String {
-    switch self {
-    case .heading(let words, let padded): padded ? "##   " + words.joined(separator: " ") + "  " : "## " + words.joined(separator: " ")
-    case .bareHeading: "##"
-    case .item(let box, let words): words.isEmpty ? "- \(box)" : "- \(box) " + words.joined(separator: " ")
-    case .bullet(let words): "- " + words.joined(separator: " ")
-    case .loose(let words): words.joined(separator: " ")
-    case .indented(let words): "  " + words.joined(separator: " ")
-    case .blank(let spaces): spaces
+    var text: String {
+      switch self {
+      case .heading(let words, let padded): padded ? "##   " + words.joined(separator: " ") + "  " : "## " + words.joined(separator: " ")
+      case .bareHeading: "##"
+      case .item(let box, let words): words.isEmpty ? "- \(box)" : "- \(box) " + words.joined(separator: " ")
+      case .bullet(let words): "- " + words.joined(separator: " ")
+      case .loose(let words): words.joined(separator: " ")
+      case .indented(let words): "  " + words.joined(separator: " ")
+      case .blank(let spaces): spaces
+      }
     }
   }
-}
 
-struct HandFile {
-  var lines: [HandLine]
-  var newline: String
-  var byteOrderMark: Bool
-  var finalNewline: Bool
+  struct HandFile {
+    var lines: [HandLine]
+    var newline: String
+    var byteOrderMark: Bool
+    var finalNewline: Bool
 
-  var text: String {
-    (byteOrderMark ? "\u{FEFF}" : "") + lines.map(\.text).joined(separator: newline) + (finalNewline && !lines.isEmpty ? newline : "")
-  }
-}
-
-enum FileProbe {
-  case serialize
-  case roundTrip
-  case reserialize
-  case freshIDs
-  case handWritten(HandFile)
-}
-
-struct HandReading: Equatable {
-  var words: [String]
-  var sections: Int, notes: Int, done: Int
-}
-
-enum FileReading: Equatable {
-  case file(String)
-  case board([SectionSketch])
-  case ids(Int)
-  case hand(HandReading)
-}
-
-enum MarkdownFileLaw: OracleLaw {
-  case layout, roundTrip, freshIDs, losesNothing
-
-  var text: LawText {
-    switch self {
-    case .layout:
-      LawText(
-        statement: "serialize writes each section that has a title or notes, a blank line between them: '## Title' ('##' for an empty one), then each note as '- [ ] ' or '- [x] ' and its first line, later lines indented two spaces, blank lines empty, trailing blank lines dropped; every line ends in a newline, and an empty board is an empty file.",
-        authority: "MarkdownFile's doc comment; markdownItem's ('continuation lines are indented two spaces and blank lines stay empty'); 'serialize writes the documented layout with a trailing newline', 'an empty board serializes to an empty file'.",
-        limits: "Section titles are single lines, as Board's operations keep them.")
-    case .roundTrip:
-      LawText(
-        statement: "Parsing a serialized board gives it back as a user sees it, titles trimmed and each note's blank-only lines emptied and trailing blank lines dropped; serializing that again writes that board's layout, the same file when nothing needed trimming.",
-        authority: "'round trip keeps ...', 'serializing the reparsed board reproduces the same file', 'blank lines at the end of a note are not kept', 'trailing spaces on a line are preserved'.",
-        limits: "Ids are not compared; freshIDs covers them.")
-    case .freshIDs:
-      LawText(
-        statement: "Every parse mints its own id for each note and section, so two parses share none.",
-        authority: "'every parsed note gets its own id', 'ids are fresh on every parse'.",
-        limits: "None.")
-    case .losesNothing:
-      LawText(
-        statement: "A hand-written file loses no word: parse keeps every word of every line in order, one section per heading after the untitled one, a done note per '- [x]' or '- [X]' line, and a new note for each item or bullet, for an indented line with no note open, and for any other line that follows a blank line or no note.",
-        authority: "MarkdownFile's doc comments ('Hand-edited files lose nothing: a plain - bullet becomes an open note, and any other line continues the previous note or starts a note of its own after a blank line'); 'CRLF files parse like LF files', 'a byte order mark does not hide the first heading', 'capital X and bare checkbox lines parse'.",
-        limits: "Judges words, counts and note boundaries, not exact texts; MarkdownFileChecks keeps byte-level parse fixtures for those.")
+    var text: String {
+      (byteOrderMark ? "\u{FEFF}" : "") + lines.map(\.text).joined(separator: newline) + (finalNewline && !lines.isEmpty ? newline : "")
     }
   }
-}
 
-private let handWords = ["milk", "eggs", "卵", "Work", "a1", "買い物"]
+  enum FileProbe {
+    case serialize
+    case roundTrip
+    case reserialize
+    case freshIDs
+    case handWritten(HandFile)
+  }
+
+  struct HandReading: Equatable {
+    var words: [String]
+    var sections: Int, notes: Int, done: Int
+  }
+
+  enum FileReading: Equatable {
+    case file(String)
+    case board([SectionSketch])
+    case ids(Int)
+    case hand(HandReading)
+  }
+
+  enum MarkdownFileLaw: OracleLaw {
+    case layout, roundTrip, freshIDs, losesNothing
+
+    var text: LawText {
+      switch self {
+      case .layout:
+        LawText(
+          statement: "serialize writes each section that has a title or notes, a blank line between them: '## Title' ('##' for an empty one), then each note as '- [ ] ' or '- [x] ' and its first line, later lines indented two spaces, blank lines empty, trailing blank lines dropped; every line ends in a newline, and an empty board is an empty file.",
+          authority: "MarkdownFile's doc comment; markdownItem's ('continuation lines are indented two spaces and blank lines stay empty'); 'serialize writes the documented layout with a trailing newline', 'an empty board serializes to an empty file'.",
+          limits: "Section titles are single lines, as Board's operations keep them.")
+      case .roundTrip:
+        LawText(
+          statement: "Parsing a serialized board gives it back as a user sees it, titles trimmed and each note's blank-only lines emptied and trailing blank lines dropped; serializing that again writes that board's layout, the same file when nothing needed trimming.",
+          authority: "'round trip keeps ...', 'serializing the reparsed board reproduces the same file', 'blank lines at the end of a note are not kept', 'trailing spaces on a line are preserved'.",
+          limits: "Ids are not compared; freshIDs covers them.")
+      case .freshIDs:
+        LawText(
+          statement: "Every parse mints its own id for each note and section, so two parses share none.",
+          authority: "'every parsed note gets its own id', 'ids are fresh on every parse'.",
+          limits: "None.")
+      case .losesNothing:
+        LawText(
+          statement: "A hand-written file loses no word: parse keeps every word of every line in order, one section per heading after the untitled one, a done note per '- [x]' or '- [X]' line, and a new note for each item or bullet, for an indented line with no note open, and for any other line that follows a blank line or no note.",
+          authority: "MarkdownFile's doc comments ('Hand-edited files lose nothing: a plain - bullet becomes an open note, and any other line continues the previous note or starts a note of its own after a blank line'); 'CRLF files parse like LF files', 'a byte order mark does not hide the first heading', 'capital X and bare checkbox lines parse'.",
+          limits: "Judges words, counts and note boundaries, not exact texts; MarkdownFileChecks keeps byte-level parse fixtures for those.")
+      }
+    }
+  }
+
+  private static let handWords = ["milk", "eggs", "卵", "Work", "a1", "買い物"]
+}
 
 enum MarkdownFileOracle: Oracle {
   typealias Setup = [SectionSketch]
