@@ -1,260 +1,262 @@
 import Foundation
 import MemoCore
 
-enum MarkdownBlocksLaw: OracleLaw {
-  case paragraphs, code, quotes, lists, nesting, spoken
+extension MarkdownBlockOracle {
+  enum MarkdownBlocksLaw: OracleLaw {
+    case paragraphs, code, quotes, lists, nesting, spoken
 
-  var text: LawText {
-    switch self {
-    case .paragraphs:
-      LawText(
-        statement: "Lines that open no block join into one paragraph, each line's text kept as written; a blank line ends it.",
-        authority: "MarkdownBlock.parse's doc comment ('every other line belongs to a paragraph, and blank lines separate paragraphs'); 'a blank line separates paragraphs', 'a single newline stays inside the paragraph', 'inline Markdown stays in the paragraph text', 'escaped markers stay text', 'emphasis and rules at a line start are not bullets', 'an empty note has no blocks'.",
-        limits: "A line indented four or more spaces is paragraph text, as the doc comment says; there is no indented code.")
-    case .code:
-      LawText(
-        statement: "A fence of three or more backticks or tildes, indented at most three spaces, opens code that runs to a closing fence of the same character at least as long, or to the end of its container; the info string is not code, and code lines lose only the fence's own indentation.",
-        authority: "CommonMark's fenced code blocks; Fence.content's doc comment; 'fenced code keeps newlines, blank lines and indentation', 'the fence's info string is not code', 'a longer fence holds a shorter one', 'tilde fences are code', 'an unclosed fence runs to the end of the note', 'code loses only the fence's own indentation', 'a fence interrupts a paragraph'.",
-        limits: "A backtick in a backtick fence's info string makes it no fence, as CommonMark says.")
-    case .quotes:
-      LawText(
-        statement: "Consecutive lines starting with > (after at most three spaces) form one quote of their text, less the > and one space after it; a line without > ends the quote.",
-        authority: "'a block quote holds its own paragraphs', 'a quote can hold a list', 'a line without > ends the quote'.",
-        limits: "Unlike CommonMark, a quote takes no lazy continuation lines, as its label says.")
-    case .lists:
-      LawText(
-        statement: "A line starting with -, * or +, or one to nine digits then . or ), then a space or the end, opens a list item showing the number written; items of one kind make one list, a blank line between items keeps it, and an unindented line right after an item's paragraph continues it; only a bullet or a 1 with text interrupts a paragraph.",
-        authority: "parseList's doc comment; ItemStart.canInterruptParagraph's doc comment; the card draws each item's own number; 'bullet list', 'every bullet character starts an item', 'numbered list', 'a numbered list keeps its own numbers', 'a parenthesis ends a number marker too', 'a blank line between items keeps one list', 'an unindented paragraph ends the list', 'an unindented line right after an item continues it', 'a change of marker kind starts a new list', 'a bullet list interrupts a paragraph', 'only a list starting at 1 interrupts a paragraph'.",
-        limits: "Histories never give a marker five or more spaces before its text, nor follow an item that holds only spaces after a paragraph, nor put an unindented line after an item that does not end in a paragraph, nor indent such a line four or more spaces before text that would open a block; CommonMark and the code part ways there and no requirement chooses.")
-    case .nesting:
-      LawText(
-        statement: "An item holds the lines indented at least to its text, which starts one to four spaces after the marker (one when the marker ends the line); quotes and lists nest at most eight deep, and past that their markers stay paragraph text.",
-        authority: "CommonMark's list items; MarkdownBlock.maxDepth's doc comment; 'a list indented under an item nests inside it', 'nesting follows the width of a number marker', 'a two-digit marker needs four spaces to nest', 'an indented paragraph after a blank line stays in the item', 'fenced code inside a list item', 'eight nested quotes still nest', 'a ninth nested quote does not nest', 'a quote marker past the depth cap stays text', 'a ninth nested bullet marker stays text', and the deep-nesting labels.",
-        limits: "The deep fixed histories are 10k markers on a line and 100 indented lines; the depth cap holds at any size, and judging the exact blocks catches a ninth level whatever the input's size.")
-    case .spoken:
-      LawText(
-        statement: "plainText reads one line per paragraph and list item, a paragraph as the card draws it, and code as written.",
-        authority: "MarkdownBlock.plainText's doc comment; the card draws a paragraph with Apple's inlineOnlyPreservingWhitespace Markdown; 'spoken text drops inline Markdown', 'spoken text unescapes escaped characters', 'spoken text reads one line per paragraph and list item', 'spoken text keeps code as written', '... keep the note's text'.",
-        limits: "How Apple draws inline Markdown is Apple's; the law judges that plainText reads what the card draws.")
-    }
-  }
-}
-
-enum NoteCheckpoint: String, CustomStringConvertible {
-  case blocks, spoken
-
-  var description: String { rawValue }
-}
-
-enum NoteView: Equatable {
-  case blocks([MarkdownBlock])
-  case spoken(String)
-}
-
-struct NoteExpectation {
-  var view: NoteView
-  var laws: [[Int]: MarkdownBlocksLaw] = [:]
-}
-
-struct BlockReading {
-  static let maxDepth = 8
-
-  struct ItemOpening {
-    let marker: MarkdownBlock.Marker
-    let textColumn: Int
-    let text: String
-    let blank: Bool
-  }
-
-  struct FenceOpening {
-    let character: Character
-    let length: Int
-    let indent: Int
-  }
-
-  var laws: [[Int]: MarkdownBlocksLaw] = [:]
-  var unspecified = false
-
-  static func spaces(_ line: String) -> Int { line.prefix { $0 == " " }.count }
-  static func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
-
-  static func item(_ line: String) -> ItemOpening? {
-    let indent = spaces(line)
-    guard indent <= 3 else { return nil }
-    let rest = line.dropFirst(indent)
-    let digits = rest.prefix { ("0"..."9").contains($0) }
-    let marker: MarkdownBlock.Marker
-    let width: Int
-    if let first = rest.first, first == "-" || first == "*" || first == "+" {
-      (marker, width) = (.bullet, 1)
-    } else if (1...9).contains(digits.count), let number = Int(digits), [".", ")"].contains(rest.dropFirst(digits.count).first) {
-      (marker, width) = (.number(number), digits.count + 1)
-    } else {
-      return nil
-    }
-    let after = rest.dropFirst(width)
-    guard after.isEmpty || after.first == " " else { return nil }
-    let gap = after.prefix { $0 == " " }.count
-    let blank = gap == after.count
-    let used = blank || gap > 4 ? 1 : gap
-    return ItemOpening(marker: marker, textColumn: indent + width + used, text: String(after.dropFirst(min(gap, used))), blank: blank)
-  }
-
-  static func quote(_ line: String) -> String? {
-    let indent = spaces(line)
-    guard indent <= 3, line.dropFirst(indent).first == ">" else { return nil }
-    let rest = line.dropFirst(indent + 1)
-    return String(rest.first == " " ? rest.dropFirst() : rest)
-  }
-
-  static func fence(_ line: String) -> FenceOpening? {
-    let indent = spaces(line)
-    let rest = line.dropFirst(indent)
-    guard indent <= 3, let first = rest.first, first == "`" || first == "~" else { return nil }
-    let length = rest.prefix { $0 == first }.count
-    guard length >= 3, first == "~" || !rest.dropFirst(length).contains("`") else { return nil }
-    return FenceOpening(character: first, length: length, indent: indent)
-  }
-
-  static func closes(_ fence: FenceOpening, _ line: String) -> Bool {
-    let indent = spaces(line)
-    let rest = line.dropFirst(indent)
-    let run = rest.prefix { $0 == fence.character }.count
-    return indent <= 3 && run >= fence.length && isBlank(String(rest.dropFirst(run)))
-  }
-
-  static func sameKind(_ a: MarkdownBlock.Marker, _ b: MarkdownBlock.Marker) -> Bool {
-    switch (a, b) {
-    case (.bullet, .bullet), (.number, .number): true
-    default: false
-    }
-  }
-
-  static func endsInParagraph(_ blocks: [MarkdownBlock]) -> Bool {
-    switch blocks.last {
-    case .paragraph: true
-    case .list(let items): endsInParagraph(items.last?.blocks ?? [])
-    default: false
-    }
-  }
-
-  mutating func read(_ lines: [String], depth: Int, at path: [Int]) -> [(block: MarkdownBlock, start: Int)] {
-    var blocks: [(block: MarkdownBlock, start: Int)] = []
-    var paragraph: [String] = []
-    var paragraphStart = 0
-    var paragraphLaw = MarkdownBlocksLaw.paragraphs
-    func add(_ block: MarkdownBlock, from start: Int, _ law: MarkdownBlocksLaw) {
-      laws[path + [blocks.count]] = law
-      blocks.append((block, start))
-    }
-    func endParagraph() {
-      if !paragraph.isEmpty { add(.paragraph(paragraph.joined(separator: "\n")), from: paragraphStart, paragraphLaw) }
-      paragraph = []
-      paragraphLaw = .paragraphs
-    }
-    var index = 0
-    while index < lines.count {
-      let line = lines[index]
-      let start = index
-      if Self.isBlank(line) {
-        endParagraph()
-        index += 1
-        continue
+    var text: LawText {
+      switch self {
+      case .paragraphs:
+        LawText(
+          statement: "Lines that open no block join into one paragraph, each line's text kept as written; a blank line ends it.",
+          authority: "MarkdownBlock.parse's doc comment ('every other line belongs to a paragraph, and blank lines separate paragraphs'); 'a blank line separates paragraphs', 'a single newline stays inside the paragraph', 'inline Markdown stays in the paragraph text', 'escaped markers stay text', 'emphasis and rules at a line start are not bullets', 'an empty note has no blocks'.",
+          limits: "A line indented four or more spaces is paragraph text, as the doc comment says; there is no indented code.")
+      case .code:
+        LawText(
+          statement: "A fence of three or more backticks or tildes, indented at most three spaces, opens code that runs to a closing fence of the same character at least as long, or to the end of its container; the info string is not code, and code lines lose only the fence's own indentation.",
+          authority: "CommonMark's fenced code blocks; Fence.content's doc comment; 'fenced code keeps newlines, blank lines and indentation', 'the fence's info string is not code', 'a longer fence holds a shorter one', 'tilde fences are code', 'an unclosed fence runs to the end of the note', 'code loses only the fence's own indentation', 'a fence interrupts a paragraph'.",
+          limits: "A backtick in a backtick fence's info string makes it no fence, as CommonMark says.")
+      case .quotes:
+        LawText(
+          statement: "Consecutive lines starting with > (after at most three spaces) form one quote of their text, less the > and one space after it; a line without > ends the quote.",
+          authority: "'a block quote holds its own paragraphs', 'a quote can hold a list', 'a line without > ends the quote'.",
+          limits: "Unlike CommonMark, a quote takes no lazy continuation lines, as its label says.")
+      case .lists:
+        LawText(
+          statement: "A line starting with -, * or +, or one to nine digits then . or ), then a space or the end, opens a list item showing the number written; items of one kind make one list, a blank line between items keeps it, and an unindented line right after an item's paragraph continues it; only a bullet or a 1 with text interrupts a paragraph.",
+          authority: "parseList's doc comment; ItemStart.canInterruptParagraph's doc comment; the card draws each item's own number; 'bullet list', 'every bullet character starts an item', 'numbered list', 'a numbered list keeps its own numbers', 'a parenthesis ends a number marker too', 'a blank line between items keeps one list', 'an unindented paragraph ends the list', 'an unindented line right after an item continues it', 'a change of marker kind starts a new list', 'a bullet list interrupts a paragraph', 'only a list starting at 1 interrupts a paragraph'.",
+          limits: "Histories never give a marker five or more spaces before its text, nor follow an item that holds only spaces after a paragraph, nor put an unindented line after an item that does not end in a paragraph, nor indent such a line four or more spaces before text that would open a block; CommonMark and the code part ways there and no requirement chooses.")
+      case .nesting:
+        LawText(
+          statement: "An item holds the lines indented at least to its text, which starts one to four spaces after the marker (one when the marker ends the line); quotes and lists nest at most eight deep, and past that their markers stay paragraph text.",
+          authority: "CommonMark's list items; MarkdownBlock.maxDepth's doc comment; 'a list indented under an item nests inside it', 'nesting follows the width of a number marker', 'a two-digit marker needs four spaces to nest', 'an indented paragraph after a blank line stays in the item', 'fenced code inside a list item', 'eight nested quotes still nest', 'a ninth nested quote does not nest', 'a quote marker past the depth cap stays text', 'a ninth nested bullet marker stays text', and the deep-nesting labels.",
+          limits: "The deep fixed histories are 10k markers on a line and 100 indented lines; the depth cap holds at any size, and judging the exact blocks catches a ninth level whatever the input's size.")
+      case .spoken:
+        LawText(
+          statement: "plainText reads one line per paragraph and list item, a paragraph as the card draws it, and code as written.",
+          authority: "MarkdownBlock.plainText's doc comment; the card draws a paragraph with Apple's inlineOnlyPreservingWhitespace Markdown; 'spoken text drops inline Markdown', 'spoken text unescapes escaped characters', 'spoken text reads one line per paragraph and list item', 'spoken text keeps code as written', '... keep the note's text'.",
+          limits: "How Apple draws inline Markdown is Apple's; the law judges that plainText reads what the card draws.")
       }
-      if let fence = Self.fence(line) {
-        endParagraph()
-        var code: [String] = []
-        index += 1
-        while index < lines.count, !Self.closes(fence, lines[index]) {
-          code.append(String(lines[index].dropFirst(min(fence.indent, Self.spaces(lines[index])))))
-          index += 1
-        }
-        index += 1
-        add(.code(code.joined(separator: "\n")), from: start, .code)
-        continue
-      }
-      let nests = depth < Self.maxDepth
-      if let quoted = Self.quote(line) {
-        if nests {
-          endParagraph()
-          var body = [quoted]
-          index += 1
-          while index < lines.count, let more = Self.quote(lines[index]) {
-            body.append(more)
-            index += 1
-          }
-          let inner = read(body, depth: depth + 1, at: path + [blocks.count]).map(\.block)
-          add(.quote(inner), from: start, .quotes)
-          continue
-        }
-        paragraphLaw = .nesting
-      } else if let opening = Self.item(line) {
-        let interrupts = !opening.blank && (opening.marker == .bullet || opening.marker == .number(1))
-        if nests && (paragraph.isEmpty || interrupts) {
-          endParagraph()
-          let items = readList(from: opening, lines, index: &index, depth: depth + 1, at: path + [blocks.count])
-          add(.list(items), from: start, .lists)
-          continue
-        }
-        paragraphLaw = nests ? .lists : .nesting
-      }
-      if paragraph.isEmpty { paragraphStart = start }
-      paragraph.append(line)
-      index += 1
     }
-    endParagraph()
-    return blocks
   }
 
-  mutating func readList(from first: ItemOpening, _ lines: [String], index: inout Int, depth: Int, at path: [Int]) -> [MarkdownBlock.ListItem] {
-    var items: [MarkdownBlock.ListItem] = []
-    var opening = first
-    while true {
-      var body = [opening.text]
-      var indented: Set<Int> = []
-      var blanks = 0
-      index += 1
+  enum NoteCheckpoint: String, CustomStringConvertible {
+    case blocks, spoken
+
+    var description: String { rawValue }
+  }
+
+  enum NoteView: Equatable {
+    case blocks([MarkdownBlock])
+    case spoken(String)
+  }
+
+  struct NoteExpectation {
+    var view: NoteView
+    var laws: [[Int]: MarkdownBlocksLaw] = [:]
+  }
+
+  struct BlockReading {
+    static let maxDepth = 8
+
+    struct ItemOpening {
+      let marker: MarkdownBlock.Marker
+      let textColumn: Int
+      let text: String
+      let blank: Bool
+    }
+
+    struct FenceOpening {
+      let character: Character
+      let length: Int
+      let indent: Int
+    }
+
+    var laws: [[Int]: MarkdownBlocksLaw] = [:]
+    var unspecified = false
+
+    static func spaces(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+    static func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
+
+    static func item(_ line: String) -> ItemOpening? {
+      let indent = spaces(line)
+      guard indent <= 3 else { return nil }
+      let rest = line.dropFirst(indent)
+      let digits = rest.prefix { ("0"..."9").contains($0) }
+      let marker: MarkdownBlock.Marker
+      let width: Int
+      if let first = rest.first, first == "-" || first == "*" || first == "+" {
+        (marker, width) = (.bullet, 1)
+      } else if (1...9).contains(digits.count), let number = Int(digits), [".", ")"].contains(rest.dropFirst(digits.count).first) {
+        (marker, width) = (.number(number), digits.count + 1)
+      } else {
+        return nil
+      }
+      let after = rest.dropFirst(width)
+      guard after.isEmpty || after.first == " " else { return nil }
+      let gap = after.prefix { $0 == " " }.count
+      let blank = gap == after.count
+      let used = blank || gap > 4 ? 1 : gap
+      return ItemOpening(marker: marker, textColumn: indent + width + used, text: String(after.dropFirst(min(gap, used))), blank: blank)
+    }
+
+    static func quote(_ line: String) -> String? {
+      let indent = spaces(line)
+      guard indent <= 3, line.dropFirst(indent).first == ">" else { return nil }
+      let rest = line.dropFirst(indent + 1)
+      return String(rest.first == " " ? rest.dropFirst() : rest)
+    }
+
+    static func fence(_ line: String) -> FenceOpening? {
+      let indent = spaces(line)
+      let rest = line.dropFirst(indent)
+      guard indent <= 3, let first = rest.first, first == "`" || first == "~" else { return nil }
+      let length = rest.prefix { $0 == first }.count
+      guard length >= 3, first == "~" || !rest.dropFirst(length).contains("`") else { return nil }
+      return FenceOpening(character: first, length: length, indent: indent)
+    }
+
+    static func closes(_ fence: FenceOpening, _ line: String) -> Bool {
+      let indent = spaces(line)
+      let rest = line.dropFirst(indent)
+      let run = rest.prefix { $0 == fence.character }.count
+      return indent <= 3 && run >= fence.length && isBlank(String(rest.dropFirst(run)))
+    }
+
+    static func sameKind(_ a: MarkdownBlock.Marker, _ b: MarkdownBlock.Marker) -> Bool {
+      switch (a, b) {
+      case (.bullet, .bullet), (.number, .number): true
+      default: false
+      }
+    }
+
+    static func endsInParagraph(_ blocks: [MarkdownBlock]) -> Bool {
+      switch blocks.last {
+      case .paragraph: true
+      case .list(let items): endsInParagraph(items.last?.blocks ?? [])
+      default: false
+      }
+    }
+
+    mutating func read(_ lines: [String], depth: Int, at path: [Int]) -> [(block: MarkdownBlock, start: Int)] {
+      var blocks: [(block: MarkdownBlock, start: Int)] = []
+      var paragraph: [String] = []
+      var paragraphStart = 0
+      var paragraphLaw = MarkdownBlocksLaw.paragraphs
+      func add(_ block: MarkdownBlock, from start: Int, _ law: MarkdownBlocksLaw) {
+        laws[path + [blocks.count]] = law
+        blocks.append((block, start))
+      }
+      func endParagraph() {
+        if !paragraph.isEmpty { add(.paragraph(paragraph.joined(separator: "\n")), from: paragraphStart, paragraphLaw) }
+        paragraph = []
+        paragraphLaw = .paragraphs
+      }
+      var index = 0
       while index < lines.count {
         let line = lines[index]
+        let start = index
         if Self.isBlank(line) {
-          blanks += 1
-        } else if Self.spaces(line) >= opening.textColumn {
-          body += Array(repeating: "", count: blanks)
-          indented.insert(body.count)
-          body.append(String(line.dropFirst(opening.textColumn)))
-          blanks = 0
-        } else if blanks == 0, Self.item(line) == nil, Self.fence(line) == nil, Self.quote(line) == nil {
-          let continued = line.trimmingCharacters(in: .whitespaces)
-          var probe = BlockReading()
-          let opensBlock = Self.item(continued) != nil || Self.quote(continued) != nil || Self.fence(continued) != nil
-          if opensBlock || !Self.endsInParagraph(probe.read(body, depth: depth, at: []).map(\.block)) { unspecified = true }
-          body.append(continued)
-        } else {
-          break
+          endParagraph()
+          index += 1
+          continue
         }
+        if let fence = Self.fence(line) {
+          endParagraph()
+          var code: [String] = []
+          index += 1
+          while index < lines.count, !Self.closes(fence, lines[index]) {
+            code.append(String(lines[index].dropFirst(min(fence.indent, Self.spaces(lines[index])))))
+            index += 1
+          }
+          index += 1
+          add(.code(code.joined(separator: "\n")), from: start, .code)
+          continue
+        }
+        let nests = depth < Self.maxDepth
+        if let quoted = Self.quote(line) {
+          if nests {
+            endParagraph()
+            var body = [quoted]
+            index += 1
+            while index < lines.count, let more = Self.quote(lines[index]) {
+              body.append(more)
+              index += 1
+            }
+            let inner = read(body, depth: depth + 1, at: path + [blocks.count]).map(\.block)
+            add(.quote(inner), from: start, .quotes)
+            continue
+          }
+          paragraphLaw = .nesting
+        } else if let opening = Self.item(line) {
+          let interrupts = !opening.blank && (opening.marker == .bullet || opening.marker == .number(1))
+          if nests && (paragraph.isEmpty || interrupts) {
+            endParagraph()
+            let items = readList(from: opening, lines, index: &index, depth: depth + 1, at: path + [blocks.count])
+            add(.list(items), from: start, .lists)
+            continue
+          }
+          paragraphLaw = nests ? .lists : .nesting
+        }
+        if paragraph.isEmpty { paragraphStart = start }
+        paragraph.append(line)
         index += 1
       }
-      let itemPath = path + [items.count]
-      let read = read(body, depth: depth, at: itemPath)
-      for (position, child) in read.enumerated() where indented.contains(child.start) {
-        if case .list = child.block { laws[itemPath + [position]] = .nesting }
-      }
-      items.append(MarkdownBlock.ListItem(opening.marker, read.map(\.block)))
-      guard index < lines.count, let next = Self.item(lines[index]), Self.sameKind(next.marker, opening.marker) else { return items }
-      opening = next
+      endParagraph()
+      return blocks
     }
-  }
 
-  static func spoken(_ blocks: [MarkdownBlock]) -> String {
-    blocks.map { block in
-      switch block {
-      case .paragraph(let text):
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? text
-      case .code(let code): code
-      case .quote(let inner): spoken(inner)
-      case .list(let items): items.map { spoken($0.blocks) }.joined(separator: "\n")
+    mutating func readList(from first: ItemOpening, _ lines: [String], index: inout Int, depth: Int, at path: [Int]) -> [MarkdownBlock.ListItem] {
+      var items: [MarkdownBlock.ListItem] = []
+      var opening = first
+      while true {
+        var body = [opening.text]
+        var indented: Set<Int> = []
+        var blanks = 0
+        index += 1
+        while index < lines.count {
+          let line = lines[index]
+          if Self.isBlank(line) {
+            blanks += 1
+          } else if Self.spaces(line) >= opening.textColumn {
+            body += Array(repeating: "", count: blanks)
+            indented.insert(body.count)
+            body.append(String(line.dropFirst(opening.textColumn)))
+            blanks = 0
+          } else if blanks == 0, Self.item(line) == nil, Self.fence(line) == nil, Self.quote(line) == nil {
+            let continued = line.trimmingCharacters(in: .whitespaces)
+            var probe = BlockReading()
+            let opensBlock = Self.item(continued) != nil || Self.quote(continued) != nil || Self.fence(continued) != nil
+            if opensBlock || !Self.endsInParagraph(probe.read(body, depth: depth, at: []).map(\.block)) { unspecified = true }
+            body.append(continued)
+          } else {
+            break
+          }
+          index += 1
+        }
+        let itemPath = path + [items.count]
+        let read = read(body, depth: depth, at: itemPath)
+        for (position, child) in read.enumerated() where indented.contains(child.start) {
+          if case .list = child.block { laws[itemPath + [position]] = .nesting }
+        }
+        items.append(MarkdownBlock.ListItem(opening.marker, read.map(\.block)))
+        guard index < lines.count, let next = Self.item(lines[index]), Self.sameKind(next.marker, opening.marker) else { return items }
+        opening = next
       }
-    }.joined(separator: "\n")
+    }
+
+    static func spoken(_ blocks: [MarkdownBlock]) -> String {
+      blocks.map { block in
+        switch block {
+        case .paragraph(let text):
+          (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? text
+        case .code(let code): code
+        case .quote(let inner): spoken(inner)
+        case .list(let items): items.map { spoken($0.blocks) }.joined(separator: "\n")
+        }
+      }.joined(separator: "\n")
+    }
   }
 }
 
