@@ -1,61 +1,63 @@
 import Foundation
 import MemoCore
 
-enum MarkdownEscapeLaw: OracleLaw {
-  case rendersAsWritten, inlineSyntax, backslash, lineStart, leftAlone, eachLine
+extension MarkdownEscapeOracle {
+  enum MarkdownEscapeLaw: OracleLaw {
+    case rendersAsWritten, inlineSyntax, backslash, lineStart, leftAlone, eachLine
 
-  var text: LawText {
-    switch self {
-    case .rendersAsWritten:
-      LawText(
-        statement: "Escaped text drawn by a note card reads exactly as written: one paragraph per run of non-blank lines, every character kept, no Markdown consumed.",
-        authority: "The note card's parser, MarkdownBlock.parse for blocks and Apple's inlineOnlyPreservingWhitespace Markdown for each paragraph; MarkdownEscape's doc comment ('a capture reads back as it was written').",
-        limits: "Text holding < or & is not drawn here: the doc comment leaves both alone, so an entity or an autolink decodes. Nor is lines() text with a lone ~ on one line and another ~ on another: each line is escaped alone, so the card can strike through across the line break. Headings, setext underlines and thematic breaks are not drawn by the card; lineStart judges them.")
-    case .inlineSyntax:
-      LawText(
-        statement: "Every *, `, [ and ] gets a backslash; an _ does unless a letter or digit stands on both sides; a ~ does when its line holds two or more.",
-        authority: "'asterisks are escaped', 'a lone asterisk is escaped', 'backticks are escaped', 'brackets are escaped', 'underscores that could open or close emphasis are escaped', 'a pair of tildes could strike text through and is escaped', 'a tilde fence is escaped'.",
-        limits: "Counts the tildes of one line, as the escape does.")
-    case .backslash:
-      LawText(
-        statement: "A backslash before ASCII punctuation, or at the end of a line, is doubled.",
-        authority: "'a backslash before punctuation is doubled', 'a trailing backslash is doubled so it is not a line break'; CommonMark's list of backslash-escapable characters.",
-        limits: "None.")
-    case .lineStart:
-      LawText(
-        statement: "After any leading spaces, a line that would open a heading (one to six # then a space, a tab or the end), a quote (>), a bullet (- or + then a space, a tab or the end), a thematic break or setext underline (only - or only = and spaces), or an ordered item (one to nine digits, . or ), then a space, a tab or the end) gets a backslash before that marker, or before the . or ) of a number.",
-        authority: "'a heading marker at the start is escaped', 'six hashes still make a heading', 'a lone hash is escaped', 'a quote marker at the start is escaped', 'a dash bullet ...', 'a plus bullet ...', 'a thematic break is escaped', 'a setext underline is escaped', 'an ordered list marker is escaped', 'a long ordered list number is escaped', '... with a parenthesis is escaped', 'indented markers are still escaped'.",
-        limits: "Only where the text starts a line: atLineStart true, and each line of lines().")
-    case .leftAlone:
-      LawText(
-        statement: "Every other character is written as it is: letters, digits, spaces, < and &, an _ inside a word, a lone ~, a backslash before anything but ASCII punctuation, and markers that start no block.",
-        authority: "'underscores inside words stay', 'a backslash before a letter stays', 'angle brackets and ampersands stay', 'a hashtag is not a heading', 'seven hashes are not a heading', 'a negative number is not a bullet', 'a lone tilde stays', 'a decimal number is not a list', 'a bare number is not a list', 'markers after the start are not line starts', 'line-start markers are left alone mid-line', 'Japanese text is untouched', 'empty text is untouched'.",
-        limits: "None.")
-    case .eachLine:
-      LawText(
-        statement: "lines() turns CRLF and CR into LF and escapes every line as a line start.",
-        authority: "'every line of plain text is escaped at its own start', whose text ends a line in CRLF; MarkdownEscape.lines' doc comment.",
-        limits: "None.")
+    var text: LawText {
+      switch self {
+      case .rendersAsWritten:
+        LawText(
+          statement: "Escaped text drawn by a note card reads exactly as written: one paragraph per run of non-blank lines, every character kept, no Markdown consumed.",
+          authority: "The note card's parser, MarkdownBlock.parse for blocks and Apple's inlineOnlyPreservingWhitespace Markdown for each paragraph; MarkdownEscape's doc comment ('a capture reads back as it was written').",
+          limits: "Text holding < or & is not drawn here: the doc comment leaves both alone, so an entity or an autolink decodes. Nor is lines() text with a lone ~ on one line and another ~ on another: each line is escaped alone, so the card can strike through across the line break. Headings, setext underlines and thematic breaks are not drawn by the card; lineStart judges them.")
+      case .inlineSyntax:
+        LawText(
+          statement: "Every *, `, [ and ] gets a backslash; an _ does unless a letter or digit stands on both sides; a ~ does when its line holds two or more.",
+          authority: "'asterisks are escaped', 'a lone asterisk is escaped', 'backticks are escaped', 'brackets are escaped', 'underscores that could open or close emphasis are escaped', 'a pair of tildes could strike text through and is escaped', 'a tilde fence is escaped'.",
+          limits: "Counts the tildes of one line, as the escape does.")
+      case .backslash:
+        LawText(
+          statement: "A backslash before ASCII punctuation, or at the end of a line, is doubled.",
+          authority: "'a backslash before punctuation is doubled', 'a trailing backslash is doubled so it is not a line break'; CommonMark's list of backslash-escapable characters.",
+          limits: "None.")
+      case .lineStart:
+        LawText(
+          statement: "After any leading spaces, a line that would open a heading (one to six # then a space, a tab or the end), a quote (>), a bullet (- or + then a space, a tab or the end), a thematic break or setext underline (only - or only = and spaces), or an ordered item (one to nine digits, . or ), then a space, a tab or the end) gets a backslash before that marker, or before the . or ) of a number.",
+          authority: "'a heading marker at the start is escaped', 'six hashes still make a heading', 'a lone hash is escaped', 'a quote marker at the start is escaped', 'a dash bullet ...', 'a plus bullet ...', 'a thematic break is escaped', 'a setext underline is escaped', 'an ordered list marker is escaped', 'a long ordered list number is escaped', '... with a parenthesis is escaped', 'indented markers are still escaped'.",
+          limits: "Only where the text starts a line: atLineStart true, and each line of lines().")
+      case .leftAlone:
+        LawText(
+          statement: "Every other character is written as it is: letters, digits, spaces, < and &, an _ inside a word, a lone ~, a backslash before anything but ASCII punctuation, and markers that start no block.",
+          authority: "'underscores inside words stay', 'a backslash before a letter stays', 'angle brackets and ampersands stay', 'a hashtag is not a heading', 'seven hashes are not a heading', 'a negative number is not a bullet', 'a lone tilde stays', 'a decimal number is not a list', 'a bare number is not a list', 'markers after the start are not line starts', 'line-start markers are left alone mid-line', 'Japanese text is untouched', 'empty text is untouched'.",
+          limits: "None.")
+      case .eachLine:
+        LawText(
+          statement: "lines() turns CRLF and CR into LF and escapes every line as a line start.",
+          authority: "'every line of plain text is escaped at its own start', whose text ends a line in CRLF; MarkdownEscape.lines' doc comment.",
+          limits: "None.")
+      }
     }
   }
+
+  enum EscapeCall: CaseIterable {
+    case line, midLine, lines
+  }
+
+  struct EscapePiece {
+    let output: String
+    let law: MarkdownEscapeLaw
+  }
+
+  enum EscapeCheckpoint: String, CustomStringConvertible {
+    case escaped, card
+
+    var description: String { rawValue }
+  }
+
+  private static let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 }
-
-enum EscapeCall: CaseIterable {
-  case line, midLine, lines
-}
-
-struct EscapePiece {
-  let output: String
-  let law: MarkdownEscapeLaw
-}
-
-enum EscapeCheckpoint: String, CustomStringConvertible {
-  case escaped, card
-
-  var description: String { rawValue }
-}
-
-private let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
 enum MarkdownEscapeOracle: Oracle {
   typealias Setup = EscapeCall
