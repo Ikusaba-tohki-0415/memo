@@ -48,7 +48,6 @@ struct PanelState {
   /// Counts the model's moves of the keyboard to another field, so the view applies each one, also a move away and back
   /// within one update.
   var fieldMoves = 0
-  /// The "Delete N done notes?" dialog is up.
   var confirmingDeleteDone = false
 
   func look(of id: NoteID) -> CardLook {
