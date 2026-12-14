@@ -2,407 +2,409 @@ import CoreGraphics
 import Foundation
 import MemoCore
 
-enum SketchAction {
-  case choose(DrawingTool)
-  case color(DrawingColor)
-  case down(CGPoint)
-  case drag(CGPoint)
-  case up(CGPoint)
-  case save
-  case text(String, at: CGPoint)
-  case delete
-  case undo
-  case redo
-}
-
-struct Piece: Equatable {
-  let id: Int
-  var kind: DrawingShape.Kind
-  let color: DrawingColor
-}
-
-struct SketchView: Equatable {
-  var shapes: [Piece]
-  var draft: Piece?
-  var visible: [Int]
-  var tool: DrawingTool
-  var color: DrawingColor
-  var selection: Int?
-  var selected: Int?
-  var canUndo: Bool
-  var canRedo: Bool
-  var isEmpty: Bool
-}
-
-enum SketchTag: String, CaseIterable {
-  case rectangle = "the rectangle tool keeps a box"
-  case ellipse = "the ellipse tool keeps an ellipse"
-  case line = "the line tool keeps a line"
-  case arrow = "the arrow tool keeps an arrow"
-  case upLeft = "a box dragged up and to the left is kept"
-  case tooSmall = "a shape tool click that barely moves adds nothing"
-  case smallest = "a line or box exactly smallestSize across is kept"
-  case penDrops = "the pen drops a point less than a step from the last one kept"
-  case penAtStep = "the pen keeps a point exactly a step from the last one kept"
-  case dot = "a pen click leaves a dot"
-  case dropsDraft = "picking a tool mid-drawing drops the draft"
-  case restoresMove = "picking a tool mid-move puts the shape back"
-  case picked = "the select tool picks a shape"
-  case atTolerance = "a click exactly the pick tolerance from the ink picks"
-  case pastTolerance = "a click just past the pick tolerance picks nothing"
-  case insideMissed = "a click inside a box, clear of its outline, picks nothing"
-  case cleared = "a click on empty canvas clears the selection"
-  case onTop = "a click on two shapes picks the one drawn last"
-  case moved = "a picked shape is moved and kept"
-  case movedBack = "a shape moved back where it was is no undo step"
-  case movedTwice = "a move follows the pointer through two drags"
-  case textMoved = "text is picked and moved"
-  case deleted = "delete removes the picked shape"
-  case deleteNothing = "delete with nothing picked removes nothing"
-  case undoDelete = "undo brings a deleted shape back in its place"
-  case trimmed = "typed text loses blank lines and space at its ends"
-  case keepsLead = "typed text keeps the spaces that start it"
-  case blank = "blank text adds nothing"
-  case endings = "text typed with Windows or old Mac line endings keeps its lines"
-  case undoIgnored = "undo during a gesture is ignored"
-  case redoCleared = "a new edit ends the redo history"
-  case undoToBlank = "undo goes back to a blank canvas past two edits"
-  case redoForward = "redo goes forward past two edits"
-  case saveDraws = "Save mid-drawing keeps the shape"
-  case saveMoves = "Save mid-move keeps the move"
-  case newColor = "a shape drawn after a color change takes the new color"
-  case colorMidDraw = "a color change mid-drawing leaves the draft's color"
-}
-
-struct SketchModel {
-  enum Press {
-    case drawing(DrawingTool, origin: CGPoint, pointer: CGPoint, draft: Piece)
-    case moving(Int, grab: CGPoint, before: [Piece], drags: Int)
+extension DrawingEditorOracle {
+  enum SketchAction {
+    case choose(DrawingTool)
+    case color(DrawingColor)
+    case down(CGPoint)
+    case drag(CGPoint)
+    case up(CGPoint)
+    case save
+    case text(String, at: CGPoint)
+    case delete
+    case undo
+    case redo
   }
 
-  enum Pick {
-    case found(Int?)
-    case unsure
+  struct Piece: Equatable {
+    let id: Int
+    var kind: DrawingShape.Kind
+    let color: DrawingColor
   }
 
-  var shapes: [Piece] = []
-  var tool: DrawingTool = .pen
-  var color: DrawingColor = .ink
-  var selection: Int?
-  var press: Press?
-  var past: [[Piece]] = []
-  var future: [[Piece]] = []
-  var made = 0
-  var tags: Set<SketchTag> = []
-  var unsure = false
-
-  var view: SketchView {
+  struct SketchView: Equatable {
+    var shapes: [Piece]
     var draft: Piece?
-    if case .drawing(_, _, _, let piece)? = press { draft = piece }
-    let selected = shapes.contains { $0.id == selection } ? selection : nil
-    return SketchView(
-      shapes: shapes, draft: draft, visible: (shapes + (draft.map { [$0] } ?? [])).map(\.id), tool: tool, color: color,
-      selection: selection, selected: selected, canUndo: !past.isEmpty && press == nil, canRedo: !future.isEmpty && press == nil,
-      isEmpty: shapes.isEmpty)
+    var visible: [Int]
+    var tool: DrawingTool
+    var color: DrawingColor
+    var selection: Int?
+    var selected: Int?
+    var canUndo: Bool
+    var canRedo: Bool
+    var isEmpty: Bool
   }
 
-  func pick(_ p: CGPoint) -> Pick {
-    for piece in shapes.reversed() {
-      let reach = Ink.reach(piece.kind, from: p)
-      let band: CGFloat = reach.exact ? 0 : 1e-9
-      if reach.within.hi <= OwnerDrawing.pickTolerance - band { return .found(piece.id) }
-      if reach.within.lo <= OwnerDrawing.pickTolerance + band { return .unsure }
+  enum SketchTag: String, CaseIterable {
+    case rectangle = "the rectangle tool keeps a box"
+    case ellipse = "the ellipse tool keeps an ellipse"
+    case line = "the line tool keeps a line"
+    case arrow = "the arrow tool keeps an arrow"
+    case upLeft = "a box dragged up and to the left is kept"
+    case tooSmall = "a shape tool click that barely moves adds nothing"
+    case smallest = "a line or box exactly smallestSize across is kept"
+    case penDrops = "the pen drops a point less than a step from the last one kept"
+    case penAtStep = "the pen keeps a point exactly a step from the last one kept"
+    case dot = "a pen click leaves a dot"
+    case dropsDraft = "picking a tool mid-drawing drops the draft"
+    case restoresMove = "picking a tool mid-move puts the shape back"
+    case picked = "the select tool picks a shape"
+    case atTolerance = "a click exactly the pick tolerance from the ink picks"
+    case pastTolerance = "a click just past the pick tolerance picks nothing"
+    case insideMissed = "a click inside a box, clear of its outline, picks nothing"
+    case cleared = "a click on empty canvas clears the selection"
+    case onTop = "a click on two shapes picks the one drawn last"
+    case moved = "a picked shape is moved and kept"
+    case movedBack = "a shape moved back where it was is no undo step"
+    case movedTwice = "a move follows the pointer through two drags"
+    case textMoved = "text is picked and moved"
+    case deleted = "delete removes the picked shape"
+    case deleteNothing = "delete with nothing picked removes nothing"
+    case undoDelete = "undo brings a deleted shape back in its place"
+    case trimmed = "typed text loses blank lines and space at its ends"
+    case keepsLead = "typed text keeps the spaces that start it"
+    case blank = "blank text adds nothing"
+    case endings = "text typed with Windows or old Mac line endings keeps its lines"
+    case undoIgnored = "undo during a gesture is ignored"
+    case redoCleared = "a new edit ends the redo history"
+    case undoToBlank = "undo goes back to a blank canvas past two edits"
+    case redoForward = "redo goes forward past two edits"
+    case saveDraws = "Save mid-drawing keeps the shape"
+    case saveMoves = "Save mid-move keeps the move"
+    case newColor = "a shape drawn after a color change takes the new color"
+    case colorMidDraw = "a color change mid-drawing leaves the draft's color"
+  }
+
+  struct SketchModel {
+    enum Press {
+      case drawing(DrawingTool, origin: CGPoint, pointer: CGPoint, draft: Piece)
+      case moving(Int, grab: CGPoint, before: [Piece], drags: Int)
     }
-    return .found(nil)
-  }
 
-  func decides(_ p: CGPoint) -> Bool {
-    var after = self
-    after.cancel()
-    if case .found = after.pick(p) { return true }
-    return false
-  }
-
-  static func shape(_ tool: DrawingTool, from a: CGPoint, to b: CGPoint) -> DrawingShape.Kind {
-    let corner = CGPoint(x: min(a.x, b.x), y: min(a.y, b.y))
-    let box = CGRect(origin: corner, size: CGSize(width: max(a.x, b.x) - corner.x, height: max(a.y, b.y) - corner.y))
-    switch tool {
-    case .rectangle: return .rectangle(box)
-    case .ellipse: return .ellipse(box)
-    case .arrow: return .arrow(from: a, to: b)
-    default: return .line(from: a, to: b)
+    enum Pick {
+      case found(Int?)
+      case unsure
     }
-  }
 
-  static func typed(_ text: String) -> String? {
-    var scalars = String.UnicodeScalarView()
-    var afterReturn = false
-    for scalar in text.unicodeScalars {
-      if scalar == "\n", afterReturn {
-        afterReturn = false
-        continue
-      }
-      afterReturn = scalar == "\r"
-      scalars.append(afterReturn ? "\n" : scalar)
+    var shapes: [Piece] = []
+    var tool: DrawingTool = .pen
+    var color: DrawingColor = .ink
+    var selection: Int?
+    var press: Press?
+    var past: [[Piece]] = []
+    var future: [[Piece]] = []
+    var made = 0
+    var tags: Set<SketchTag> = []
+    var unsure = false
+
+    var view: SketchView {
+      var draft: Piece?
+      if case .drawing(_, _, _, let piece)? = press { draft = piece }
+      let selected = shapes.contains { $0.id == selection } ? selection : nil
+      return SketchView(
+        shapes: shapes, draft: draft, visible: (shapes + (draft.map { [$0] } ?? [])).map(\.id), tool: tool, color: color,
+        selection: selection, selected: selected, canUndo: !past.isEmpty && press == nil, canRedo: !future.isEmpty && press == nil,
+        isEmpty: shapes.isEmpty)
     }
-    var characters = Array(String(scalars))
-    while characters.last?.isWhitespace == true { characters.removeLast() }
-    guard let words = characters.firstIndex(where: { !$0.isWhitespace }) else { return nil }
-    let lineStart = characters[..<words].lastIndex(of: "\n").map { $0 + 1 } ?? 0
-    return String(characters[lineStart...])
-  }
 
-  mutating func cancel() {
-    if case .moving(_, _, let before, _)? = press { shapes = before }
-    press = nil
-  }
-
-  mutating func commit(_ next: [Piece]) {
-    if !future.isEmpty { tags.insert(.redoCleared) }
-    past.append(shapes)
-    future = []
-    shapes = next
-  }
-
-  mutating func follow(_ p: CGPoint) {
-    switch press {
-    case .drawing(let tool, let origin, _, var draft)?:
-      if case .stroke(var points) = draft.kind {
-        let last = points[points.count - 1]
-        let squared = (p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y)
-        let step = OwnerDrawing.penStep * OwnerDrawing.penStep
-        if squared >= step {
-          points.append(p)
-          if squared == step { tags.insert(.penAtStep) }
-        } else if squared > 0 {
-          tags.insert(.penDrops)
-        }
-        draft.kind = .stroke(points)
-      } else {
-        draft.kind = Self.shape(tool, from: origin, to: p)
+    func pick(_ p: CGPoint) -> Pick {
+      for piece in shapes.reversed() {
+        let reach = Ink.reach(piece.kind, from: p)
+        let band: CGFloat = reach.exact ? 0 : 1e-9
+        if reach.within.hi <= OwnerDrawing.pickTolerance - band { return .found(piece.id) }
+        if reach.within.lo <= OwnerDrawing.pickTolerance + band { return .unsure }
       }
-      press = .drawing(tool, origin: origin, pointer: p, draft: draft)
-    case .moving(let id, let grab, let before, let drags)?:
-      guard let original = before.first(where: { $0.id == id }), let index = shapes.firstIndex(where: { $0.id == id }) else { return }
-      shapes[index].kind = Ink.moved(original.kind, by: CGVector(dx: p.x - grab.x, dy: p.y - grab.y))
-      let moves = shapes[index] != original ? drags + 1 : drags
-      if moves >= 2 { tags.insert(.movedTwice) }
-      press = .moving(id, grab: grab, before: before, drags: moves)
-    case nil:
-      break
+      return .found(nil)
     }
-  }
 
-  mutating func end(bySave: Bool) {
-    guard let current = press else { return }
-    press = nil
-    switch current {
-    case .drawing(let tool, let origin, let pointer, let draft):
-      guard Ink.worthKeeping(draft.kind) else {
-        tags.insert(.tooSmall)
-        return
-      }
-      if shapes.contains(where: { $0.color != draft.color }) { tags.insert(.newColor) }
-      commit(shapes + [draft])
-      if bySave { tags.insert(.saveDraws) }
-      switch draft.kind {
-      case .stroke(let points): if points.count == 1 { tags.insert(.dot) }
-      case .line(let a, let b), .arrow(let a, let b):
-        tags.insert(tool == .line ? .line : .arrow)
-        if (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) == OwnerDrawing.smallestSize * OwnerDrawing.smallestSize { tags.insert(.smallest) }
-      case .rectangle(let r), .ellipse(let r):
-        tags.insert(tool == .rectangle ? .rectangle : .ellipse)
-        if max(r.width, r.height) == OwnerDrawing.smallestSize { tags.insert(.smallest) }
-        if pointer.x < origin.x, pointer.y < origin.y { tags.insert(.upLeft) }
-      case .text: break
-      }
-    case .moving(let id, _, let before, let drags):
-      if shapes != before {
-        if !future.isEmpty { tags.insert(.redoCleared) }
-        past.append(before)
-        future = []
-        tags.insert(.moved)
-        if bySave { tags.insert(.saveMoves) }
-        if case .text? = shapes.first(where: { $0.id == id })?.kind { tags.insert(.textMoved) }
-      } else if drags > 0 {
-        tags.insert(.movedBack)
-      }
+    func decides(_ p: CGPoint) -> Bool {
+      var after = self
+      after.cancel()
+      if case .found = after.pick(p) { return true }
+      return false
     }
-  }
 
-  mutating func show(_ restored: [Piece]) {
-    shapes = restored
-    if let selection, !restored.contains(where: { $0.id == selection }) { self.selection = nil }
-  }
-
-  var pressLaw: SketchLaw {
-    switch press {
-    case .drawing?: .draws
-    case .moving?: .moves
-    case nil: tool == .select ? .moves : tool == .text ? .text : .draws
-    }
-  }
-
-  mutating func apply(_ action: SketchAction) -> SketchLaw {
-    switch action {
-    case .choose(let next):
-      switch press {
-      case .drawing?: tags.insert(.dropsDraft)
-      case .moving(_, _, let before, _)? where before != shapes: tags.insert(.restoresMove)
-      default: break
-      }
-      cancel()
-      tool = next
-      if next != .select { selection = nil }
-      return .tools
-    case .color(let next):
-      if case .drawing(_, _, _, let draft)? = press, draft.color != next { tags.insert(.colorMidDraw) }
-      color = next
-      return .tools
-    case .down(let p):
-      cancel()
+    static func shape(_ tool: DrawingTool, from a: CGPoint, to b: CGPoint) -> DrawingShape.Kind {
+      let corner = CGPoint(x: min(a.x, b.x), y: min(a.y, b.y))
+      let box = CGRect(origin: corner, size: CGSize(width: max(a.x, b.x) - corner.x, height: max(a.y, b.y) - corner.y))
       switch tool {
-      case .select:
-        guard case .found(let id) = pick(p) else {
-          unsure = true
-          return .picks
+      case .rectangle: return .rectangle(box)
+      case .ellipse: return .ellipse(box)
+      case .arrow: return .arrow(from: a, to: b)
+      default: return .line(from: a, to: b)
+      }
+    }
+
+    static func typed(_ text: String) -> String? {
+      var scalars = String.UnicodeScalarView()
+      var afterReturn = false
+      for scalar in text.unicodeScalars {
+        if scalar == "\n", afterReturn {
+          afterReturn = false
+          continue
         }
-        note(pickAt: p, found: id)
-        selection = id
-        if let id { press = .moving(id, grab: p, before: shapes, drags: 0) }
-        return .picks
-      case .text:
-        selection = nil
-        return .text
-      default:
-        made += 1
-        let kind = tool == .pen ? DrawingShape.Kind.stroke([p]) : Self.shape(tool, from: p, to: p)
-        press = .drawing(tool, origin: p, pointer: p, draft: Piece(id: made, kind: kind, color: color))
-        return .draws
+        afterReturn = scalar == "\r"
+        scalars.append(afterReturn ? "\n" : scalar)
       }
-    case .drag(let p):
-      let law = pressLaw
-      follow(p)
-      return law
-    case .up(let p):
-      let law = pressLaw
-      guard press != nil else { return law }
-      follow(p)
-      end(bySave: false)
-      return law
-    case .save:
-      end(bySave: true)
-      return .save
-    case .text(let text, let p):
-      let clean = Self.typed(text)
-      if clean == nil { tags.insert(.blank) }
-      guard press == nil, let clean else { return .text }
-      if clean != text { tags.insert(.trimmed) }
-      if clean.first?.isWhitespace == true { tags.insert(.keepsLead) }
-      if text.contains("\r") && clean.contains("\n") { tags.insert(.endings) }
-      made += 1
-      commit(shapes + [Piece(id: made, kind: .text(clean, at: p), color: color)])
-      return .text
-    case .delete:
-      guard press == nil, let selection, shapes.contains(where: { $0.id == selection }) else {
-        if press == nil, selection == nil, !shapes.isEmpty { tags.insert(.deleteNothing) }
-        return .deletes
-      }
-      commit(shapes.filter { $0.id != selection })
-      self.selection = nil
-      tags.insert(.deleted)
-      return .deletes
-    case .undo:
-      if press != nil, !past.isEmpty { tags.insert(.undoIgnored) }
-      guard press == nil, let previous = past.popLast() else { return .history }
-      if previous.count == shapes.count + 1, previous.dropLast().map(\.id) != shapes.map(\.id) { tags.insert(.undoDelete) }
-      future.append(shapes)
-      if previous.isEmpty, future.count >= 2 { tags.insert(.undoToBlank) }
-      show(previous)
-      return .history
-    case .redo:
-      guard press == nil, let next = future.popLast() else { return .history }
-      if past.count >= 2 { tags.insert(.redoForward) }
+      var characters = Array(String(scalars))
+      while characters.last?.isWhitespace == true { characters.removeLast() }
+      guard let words = characters.firstIndex(where: { !$0.isWhitespace }) else { return nil }
+      let lineStart = characters[..<words].lastIndex(of: "\n").map { $0 + 1 } ?? 0
+      return String(characters[lineStart...])
+    }
+
+    mutating func cancel() {
+      if case .moving(_, _, let before, _)? = press { shapes = before }
+      press = nil
+    }
+
+    mutating func commit(_ next: [Piece]) {
+      if !future.isEmpty { tags.insert(.redoCleared) }
       past.append(shapes)
-      show(next)
-      return .history
+      future = []
+      shapes = next
     }
-  }
 
-  mutating func note(pickAt p: CGPoint, found: Int?) {
-    let tolerance = OwnerDrawing.pickTolerance
-    let reaches = shapes.map { Ink.reach($0.kind, from: p) }
-    if let found {
-      tags.insert(.picked)
-      if let reach = shapes.firstIndex(where: { $0.id == found }).map({ reaches[$0] }), reach.exact, reach.within.hi == tolerance { tags.insert(.atTolerance) }
-      if reaches.filter({ $0.within.hi <= tolerance }).count >= 2 { tags.insert(.onTop) }
-    } else {
-      if selection != nil { tags.insert(.cleared) }
-      if reaches.contains(where: { $0.exact && $0.within.lo > tolerance && $0.within.lo <= tolerance + 0.5 }) { tags.insert(.pastTolerance) }
-      let inside = shapes.contains { piece in
-        switch piece.kind {
-        case .rectangle(let r), .ellipse(let r): r.insetBy(dx: 1, dy: 1).contains(p)
-        default: false
+    mutating func follow(_ p: CGPoint) {
+      switch press {
+      case .drawing(let tool, let origin, _, var draft)?:
+        if case .stroke(var points) = draft.kind {
+          let last = points[points.count - 1]
+          let squared = (p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y)
+          let step = OwnerDrawing.penStep * OwnerDrawing.penStep
+          if squared >= step {
+            points.append(p)
+            if squared == step { tags.insert(.penAtStep) }
+          } else if squared > 0 {
+            tags.insert(.penDrops)
+          }
+          draft.kind = .stroke(points)
+        } else {
+          draft.kind = Self.shape(tool, from: origin, to: p)
+        }
+        press = .drawing(tool, origin: origin, pointer: p, draft: draft)
+      case .moving(let id, let grab, let before, let drags)?:
+        guard let original = before.first(where: { $0.id == id }), let index = shapes.firstIndex(where: { $0.id == id }) else { return }
+        shapes[index].kind = Ink.moved(original.kind, by: CGVector(dx: p.x - grab.x, dy: p.y - grab.y))
+        let moves = shapes[index] != original ? drags + 1 : drags
+        if moves >= 2 { tags.insert(.movedTwice) }
+        press = .moving(id, grab: grab, before: before, drags: moves)
+      case nil:
+        break
+      }
+    }
+
+    mutating func end(bySave: Bool) {
+      guard let current = press else { return }
+      press = nil
+      switch current {
+      case .drawing(let tool, let origin, let pointer, let draft):
+        guard Ink.worthKeeping(draft.kind) else {
+          tags.insert(.tooSmall)
+          return
+        }
+        if shapes.contains(where: { $0.color != draft.color }) { tags.insert(.newColor) }
+        commit(shapes + [draft])
+        if bySave { tags.insert(.saveDraws) }
+        switch draft.kind {
+        case .stroke(let points): if points.count == 1 { tags.insert(.dot) }
+        case .line(let a, let b), .arrow(let a, let b):
+          tags.insert(tool == .line ? .line : .arrow)
+          if (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) == OwnerDrawing.smallestSize * OwnerDrawing.smallestSize { tags.insert(.smallest) }
+        case .rectangle(let r), .ellipse(let r):
+          tags.insert(tool == .rectangle ? .rectangle : .ellipse)
+          if max(r.width, r.height) == OwnerDrawing.smallestSize { tags.insert(.smallest) }
+          if pointer.x < origin.x, pointer.y < origin.y { tags.insert(.upLeft) }
+        case .text: break
+        }
+      case .moving(let id, _, let before, let drags):
+        if shapes != before {
+          if !future.isEmpty { tags.insert(.redoCleared) }
+          past.append(before)
+          future = []
+          tags.insert(.moved)
+          if bySave { tags.insert(.saveMoves) }
+          if case .text? = shapes.first(where: { $0.id == id })?.kind { tags.insert(.textMoved) }
+        } else if drags > 0 {
+          tags.insert(.movedBack)
         }
       }
-      if inside { tags.insert(.insideMissed) }
+    }
+
+    mutating func show(_ restored: [Piece]) {
+      shapes = restored
+      if let selection, !restored.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+
+    var pressLaw: SketchLaw {
+      switch press {
+      case .drawing?: .draws
+      case .moving?: .moves
+      case nil: tool == .select ? .moves : tool == .text ? .text : .draws
+      }
+    }
+
+    mutating func apply(_ action: SketchAction) -> SketchLaw {
+      switch action {
+      case .choose(let next):
+        switch press {
+        case .drawing?: tags.insert(.dropsDraft)
+        case .moving(_, _, let before, _)? where before != shapes: tags.insert(.restoresMove)
+        default: break
+        }
+        cancel()
+        tool = next
+        if next != .select { selection = nil }
+        return .tools
+      case .color(let next):
+        if case .drawing(_, _, _, let draft)? = press, draft.color != next { tags.insert(.colorMidDraw) }
+        color = next
+        return .tools
+      case .down(let p):
+        cancel()
+        switch tool {
+        case .select:
+          guard case .found(let id) = pick(p) else {
+            unsure = true
+            return .picks
+          }
+          note(pickAt: p, found: id)
+          selection = id
+          if let id { press = .moving(id, grab: p, before: shapes, drags: 0) }
+          return .picks
+        case .text:
+          selection = nil
+          return .text
+        default:
+          made += 1
+          let kind = tool == .pen ? DrawingShape.Kind.stroke([p]) : Self.shape(tool, from: p, to: p)
+          press = .drawing(tool, origin: p, pointer: p, draft: Piece(id: made, kind: kind, color: color))
+          return .draws
+        }
+      case .drag(let p):
+        let law = pressLaw
+        follow(p)
+        return law
+      case .up(let p):
+        let law = pressLaw
+        guard press != nil else { return law }
+        follow(p)
+        end(bySave: false)
+        return law
+      case .save:
+        end(bySave: true)
+        return .save
+      case .text(let text, let p):
+        let clean = Self.typed(text)
+        if clean == nil { tags.insert(.blank) }
+        guard press == nil, let clean else { return .text }
+        if clean != text { tags.insert(.trimmed) }
+        if clean.first?.isWhitespace == true { tags.insert(.keepsLead) }
+        if text.contains("\r") && clean.contains("\n") { tags.insert(.endings) }
+        made += 1
+        commit(shapes + [Piece(id: made, kind: .text(clean, at: p), color: color)])
+        return .text
+      case .delete:
+        guard press == nil, let selection, shapes.contains(where: { $0.id == selection }) else {
+          if press == nil, selection == nil, !shapes.isEmpty { tags.insert(.deleteNothing) }
+          return .deletes
+        }
+        commit(shapes.filter { $0.id != selection })
+        self.selection = nil
+        tags.insert(.deleted)
+        return .deletes
+      case .undo:
+        if press != nil, !past.isEmpty { tags.insert(.undoIgnored) }
+        guard press == nil, let previous = past.popLast() else { return .history }
+        if previous.count == shapes.count + 1, previous.dropLast().map(\.id) != shapes.map(\.id) { tags.insert(.undoDelete) }
+        future.append(shapes)
+        if previous.isEmpty, future.count >= 2 { tags.insert(.undoToBlank) }
+        show(previous)
+        return .history
+      case .redo:
+        guard press == nil, let next = future.popLast() else { return .history }
+        if past.count >= 2 { tags.insert(.redoForward) }
+        past.append(shapes)
+        show(next)
+        return .history
+      }
+    }
+
+    mutating func note(pickAt p: CGPoint, found: Int?) {
+      let tolerance = OwnerDrawing.pickTolerance
+      let reaches = shapes.map { Ink.reach($0.kind, from: p) }
+      if let found {
+        tags.insert(.picked)
+        if let reach = shapes.firstIndex(where: { $0.id == found }).map({ reaches[$0] }), reach.exact, reach.within.hi == tolerance { tags.insert(.atTolerance) }
+        if reaches.filter({ $0.within.hi <= tolerance }).count >= 2 { tags.insert(.onTop) }
+      } else {
+        if selection != nil { tags.insert(.cleared) }
+        if reaches.contains(where: { $0.exact && $0.within.lo > tolerance && $0.within.lo <= tolerance + 0.5 }) { tags.insert(.pastTolerance) }
+        let inside = shapes.contains { piece in
+          switch piece.kind {
+          case .rectangle(let r), .ellipse(let r): r.insetBy(dx: 1, dy: 1).contains(p)
+          default: false
+          }
+        }
+        if inside { tags.insert(.insideMissed) }
+      }
     }
   }
-}
 
-enum SketchLaw: OracleLaw {
-  case tools, draws, picks, moves, text, deletes, history, save
+  enum SketchLaw: OracleLaw {
+    case tools, draws, picks, moves, text, deletes, history, save
 
-  var text: LawText {
-    switch self {
-    case .tools:
-      LawText(
-        statement: "A drawing opens empty with the pen in hand and ink color. Picking a tool ends any gesture without keeping it, a moved shape going back where it was, and a tool other than select clears the selection. A color change leaves every shape already drawn, and the draft, alone.",
-        authority: "DrawingEditor.choose(_:)'s doc comment; 'the pen is in hand when a drawing opens', 'a new drawing is empty and has nothing to undo', 'picking a tool in the middle of a drag drops the shape being drawn', 'picking another tool in the middle of a move puts the shape back', 'a drawing tool clears the selection', 'changing the color leaves the shapes already drawn alone'.",
-        limits: "None.")
-    case .draws:
-      LawText(
-        statement: "A press with a drawing tool starts a draft in the color in hand, which the canvas shows on top and which follows the pointer: the box between press and pointer for a rectangle or ellipse, the two ends in order for a line or arrow, and for the pen every point at least penStep from the last one kept. Letting go keeps it as one undo step when it is worth keeping; a stroke always is, so a pen click is a dot.",
-        authority: "DrawingEditor's doc comment ('a drag is one edit', 'the draft until the pointer lets go'); pointerDragged's 'points a hair apart'; DrawingShape.isSubstantial; penStep 1.5 and smallestSize 3, taken as the owner's numbers; the labels of checkDrawingTools.",
-        limits: "Judges the editor's public state; how the window draws it is DrawingRenderChecks'.")
-    case .picks:
-      LawText(
-        statement: "A press with the select tool picks the topmost shape whose ink is within the pick tolerance, so an outline is picked at its line and not inside, text anywhere in its box, and the shape drawn last wins. A press on nothing clears the selection. A press with the text tool clears it too. Picking alone is no edit.",
-        authority: "DrawingEditor.shape(at:tolerance:)'s doc comment and its default tolerance of 6; 'the select tool picks the shape under the pointer', 'picking a shape without moving it is not an undo step', 'a click inside an empty box picks nothing, since only its outline counts', 'a click a few points from a line still picks it', 'the shape drawn last is on top, so it is the one picked'.",
-        limits: "Histories press only where the model is sure of the answer, which leaves out clicks near an ellipse's outline the approximation could call either way, and near the edge of a text box, whose size the model knows only to OwnerDrawing's brackets.")
-    case .moves:
-      LawText(
-        statement: "While the pointer is down on a picked shape, the shape is where it was when picked, moved by how far the pointer is from where it was pressed. Letting go keeps it there as one undo step, and no step when it ends where it began.",
-        authority: "DrawingEditor's doc comment ('a moved shape follows the pointer from where it started'); 'dragging a picked shape moves it with the pointer', 'the move follows the pointer from where it was picked, not step by step', 'the shape stays where the pointer let go', 'a whole drag is a single undo step, and only the move is undone', 'text is picked anywhere in its box and moves like any shape'.",
-        limits: "None.")
-    case .text:
-      LawText(
-        statement: "Typed text becomes one shape at the point given, in the color in hand, as one undo step: line endings become newlines, blank lines before the first words and blank space after the last go, and the first line keeps its leading spaces. Blank text, or text typed during a gesture, adds nothing.",
-        authority: "DrawingEditor.addText(_:at:)'s doc comment; 'text keeps its lines and the spaces that start it, and loses blank lines and space at its ends', 'blank text adds nothing', 'Windows and old Mac line endings become newlines, so pasted text keeps its lines', 'text takes the color in hand'.",
-        limits: "Blank means Character.isWhitespace.")
-    case .deletes:
-      LawText(
-        statement: "Delete removes the picked shape as one undo step and leaves nothing picked; with nothing picked, or during a gesture, it does nothing.",
-        authority: "'delete with nothing picked removes nothing', 'delete removes the picked shape', 'nothing is picked after a delete'.",
-        limits: "None.")
-    case .history:
-      LawText(
-        statement: "Undo puts back the shapes as they were before the latest kept edit and redo walks forward again; a new edit ends the redo history; neither works during a gesture; a selected shape that undo or redo takes away is no longer selected.",
-        authority: "'undo takes the latest edits back one at a time', 'an undone edit can be redone', 'a new edit ends the redo history', 'undo goes all the way back to a blank canvas', 'undo brings it back in its place in the stack', 'undo is ignored while a shape is being drawn'.",
-        limits: "None.")
-    case .save:
-      LawText(
-        statement: "Save during a gesture ends it where the pointer last was, as letting go there would: a draft worth keeping is kept and a move stays, each one undo step.",
-        authority: "DrawingEditor.endGesture()'s doc comment; 'a stroke still being drawn when Save is pressed is part of the drawing, and one undo step', 'a move under way when Save is pressed ends as a move'.",
-        limits: "None.")
+    var text: LawText {
+      switch self {
+      case .tools:
+        LawText(
+          statement: "A drawing opens empty with the pen in hand and ink color. Picking a tool ends any gesture without keeping it, a moved shape going back where it was, and a tool other than select clears the selection. A color change leaves every shape already drawn, and the draft, alone.",
+          authority: "DrawingEditor.choose(_:)'s doc comment; 'the pen is in hand when a drawing opens', 'a new drawing is empty and has nothing to undo', 'picking a tool in the middle of a drag drops the shape being drawn', 'picking another tool in the middle of a move puts the shape back', 'a drawing tool clears the selection', 'changing the color leaves the shapes already drawn alone'.",
+          limits: "None.")
+      case .draws:
+        LawText(
+          statement: "A press with a drawing tool starts a draft in the color in hand, which the canvas shows on top and which follows the pointer: the box between press and pointer for a rectangle or ellipse, the two ends in order for a line or arrow, and for the pen every point at least penStep from the last one kept. Letting go keeps it as one undo step when it is worth keeping; a stroke always is, so a pen click is a dot.",
+          authority: "DrawingEditor's doc comment ('a drag is one edit', 'the draft until the pointer lets go'); pointerDragged's 'points a hair apart'; DrawingShape.isSubstantial; penStep 1.5 and smallestSize 3, taken as the owner's numbers; the labels of checkDrawingTools.",
+          limits: "Judges the editor's public state; how the window draws it is DrawingRenderChecks'.")
+      case .picks:
+        LawText(
+          statement: "A press with the select tool picks the topmost shape whose ink is within the pick tolerance, so an outline is picked at its line and not inside, text anywhere in its box, and the shape drawn last wins. A press on nothing clears the selection. A press with the text tool clears it too. Picking alone is no edit.",
+          authority: "DrawingEditor.shape(at:tolerance:)'s doc comment and its default tolerance of 6; 'the select tool picks the shape under the pointer', 'picking a shape without moving it is not an undo step', 'a click inside an empty box picks nothing, since only its outline counts', 'a click a few points from a line still picks it', 'the shape drawn last is on top, so it is the one picked'.",
+          limits: "Histories press only where the model is sure of the answer, which leaves out clicks near an ellipse's outline the approximation could call either way, and near the edge of a text box, whose size the model knows only to OwnerDrawing's brackets.")
+      case .moves:
+        LawText(
+          statement: "While the pointer is down on a picked shape, the shape is where it was when picked, moved by how far the pointer is from where it was pressed. Letting go keeps it there as one undo step, and no step when it ends where it began.",
+          authority: "DrawingEditor's doc comment ('a moved shape follows the pointer from where it started'); 'dragging a picked shape moves it with the pointer', 'the move follows the pointer from where it was picked, not step by step', 'the shape stays where the pointer let go', 'a whole drag is a single undo step, and only the move is undone', 'text is picked anywhere in its box and moves like any shape'.",
+          limits: "None.")
+      case .text:
+        LawText(
+          statement: "Typed text becomes one shape at the point given, in the color in hand, as one undo step: line endings become newlines, blank lines before the first words and blank space after the last go, and the first line keeps its leading spaces. Blank text, or text typed during a gesture, adds nothing.",
+          authority: "DrawingEditor.addText(_:at:)'s doc comment; 'text keeps its lines and the spaces that start it, and loses blank lines and space at its ends', 'blank text adds nothing', 'Windows and old Mac line endings become newlines, so pasted text keeps its lines', 'text takes the color in hand'.",
+          limits: "Blank means Character.isWhitespace.")
+      case .deletes:
+        LawText(
+          statement: "Delete removes the picked shape as one undo step and leaves nothing picked; with nothing picked, or during a gesture, it does nothing.",
+          authority: "'delete with nothing picked removes nothing', 'delete removes the picked shape', 'nothing is picked after a delete'.",
+          limits: "None.")
+      case .history:
+        LawText(
+          statement: "Undo puts back the shapes as they were before the latest kept edit and redo walks forward again; a new edit ends the redo history; neither works during a gesture; a selected shape that undo or redo takes away is no longer selected.",
+          authority: "'undo takes the latest edits back one at a time', 'an undone edit can be redone', 'a new edit ends the redo history', 'undo goes all the way back to a blank canvas', 'undo brings it back in its place in the stack', 'undo is ignored while a shape is being drawn'.",
+          limits: "None.")
+      case .save:
+        LawText(
+          statement: "Save during a gesture ends it where the pointer last was, as letting go there would: a draft worth keeping is kept and a move stays, each one undo step.",
+          authority: "DrawingEditor.endGesture()'s doc comment; 'a stroke still being drawn when Save is pressed is part of the drawing, and one undo step', 'a move under way when Save is pressed ends as a move'.",
+          limits: "None.")
+      }
     }
   }
-}
 
-private func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+  private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
-private func drag(_ from: CGPoint, via: [CGPoint] = [], to: CGPoint) -> [SketchAction] {
-  [.down(from)] + via.map { .drag($0) } + [.up(to)]
+  private static func drag(_ from: CGPoint, via: [CGPoint] = [], to: CGPoint) -> [SketchAction] {
+    [.down(from)] + via.map { .drag($0) } + [.up(to)]
+  }
 }
 
 enum DrawingEditorOracle: Oracle {
