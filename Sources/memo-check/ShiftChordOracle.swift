@@ -140,7 +140,7 @@ enum ShiftChordOracle: Oracle {
     var held = Set<Modifier>()
     var actions: [ShiftChordInput] = []
     for _ in 0..<(2 + random.next(12)) {
-      ms += delayMilliseconds(&random, nearLimits: [maxSkew ?? OwnerTiming.maxSkew])
+      ms += random.near([maxSkew ?? OwnerTiming.maxSkew])
       let time = Double(ms) / 1000
       switch random.next(20) {
       case 0..<6: keys.left.toggle()

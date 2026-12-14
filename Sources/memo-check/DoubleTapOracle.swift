@@ -55,17 +55,6 @@ func judgeTaps(_ views: [TapView], maxHold: TimeInterval, maxGap: TimeInterval) 
   return judged
 }
 
-func delayMilliseconds(_ random: inout Lcg, nearLimits limits: [TimeInterval]) -> Int {
-  switch random.next(10) {
-  case 0..<4: return 5 + random.next(120)
-  case 4..<7:
-    let limit = Int((limits[random.next(limits.count)] * 1000).rounded())
-    return limit + [-1, 0, 0, 1, random.next(41) - 20][random.next(5)]
-  case 7..<9: return 120 + random.next(220)
-  default: return 400 + random.next(600)
-  }
-}
-
 enum DoubleTapLaw: OracleLaw {
   case completes, hold, gap, interrupted, alone, onlyCompletion
 
@@ -213,12 +202,12 @@ enum DoubleTapOracle: Oracle {
       }
     }
     for _ in 0..<(2 + random.next(10)) {
-      ms += delayMilliseconds(&random, nearLimits: [limit.maxHold, limit.maxGap])
+      ms += random.near([limit.maxHold, limit.maxGap])
       let extra = random.next(10) == 0 ? others[random.next(others.count)] : nil
       switch random.next(20) {
       case 0..<8 where !held.contains(watched):
         move(watched, at: Double(ms) / 1000, extra: extra)
-        ms += delayMilliseconds(&random, nearLimits: [limit.maxHold, limit.maxGap])
+        ms += random.near([limit.maxHold, limit.maxGap])
         move(watched, at: Double(ms) / 1000)
       case 0..<11: move(watched, at: Double(ms) / 1000, extra: extra)
       case 11..<14: actions.append(.otherInput(at: Double(ms) / 1000))

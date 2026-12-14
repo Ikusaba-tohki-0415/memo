@@ -316,18 +316,18 @@ enum KeyGesturesOracle: Oracle {
       }
     }
     for _ in 0..<(2 + random.next(10)) {
-      ms += UInt64(delayMilliseconds(&random, nearLimits: limits))
+      ms += UInt64(random.near(limits))
       switch random.next(20) {
       case 0..<7:
         let key = tapped[random.next(tapped.count)]
         toggle(key)
-        ms += UInt64(delayMilliseconds(&random, nearLimits: limits))
+        ms += UInt64(random.near(limits))
         toggle(key)
       case 7..<10:
         let order: [Key] = random.next(2) == 0 ? [.leftShift, .rightShift] : [.rightShift, .leftShift]
         for key in order + (random.next(2) == 0 ? order : order.reversed()) {
           toggle(key)
-          ms += UInt64(random.next(4) == 0 ? delayMilliseconds(&random, nearLimits: limits) : 5 + random.next(60))
+          ms += UInt64(random.next(4) == 0 ? random.near(limits) : 5 + random.next(60))
         }
       case 10..<15: toggle(moved[random.next(moved.count)])
       case 15..<18: if !quiet { events.append(.other(at: 1_000_000_000 + ms * 1_000_000)) }
