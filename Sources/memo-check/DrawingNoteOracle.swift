@@ -269,58 +269,53 @@ enum DrawingNoteOracle: Oracle {
     let m = history.setup.moment
     let start = Calendar(identifier: .gregorian).date(
       from: DateComponents(year: m.year, month: m.month, day: m.day, hour: m.hour, minute: m.minute, second: m.second))!
-    let actions = history.actions
-    var views: [(Step, DeskView)] = []
-    MainActor.assumeIsolated {
-      let store = BoardStore(fileURL: url, fallbackFolders: [dir])
-      @MainActor func view(_ answer: DeskAnswer) -> DeskView {
-        let folder = store.attachments.url
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let files = Dictionary(uniqueKeysWithValues: names.map { name in
-          (name, FileManager.default.contents(atPath: folder.appending(path: name).path).flatMap { pictures.firstIndex(of: $0) }.map(FolderFile.picture) ?? .notAPicture)
-        })
-        return DeskView(shelves: store.board.sections.map { Shelf(title: $0.title, notes: $0.notes.map(\.text)) }, folder: files, answer: answer)
-      }
-      @MainActor func section(_ aim: Aim) -> SectionID {
-        switch wrong.aim(aim) {
-        case .section(let index): store.board.sections[index].id
-        case .gone: SectionID()
-        }
-      }
-      @MainActor func place(_ id: NoteID) -> NotePlace {
-        store.board.sections.enumerated().lazy.compactMap { s, sec in sec.notes.firstIndex { $0.id == id }.map { NotePlace.at(section: s, index: $0) } }.first
-          ?? .offBoard
-      }
-      @MainActor func save(_ picture: Int, after: Int, to aim: Aim) -> DeskAnswer {
-        let date = wrong.date(start.addingTimeInterval(TimeInterval(after)))
-        let added = store.attachments.addAll([.image(pictures[picture], title: "Drawing", at: date)]).added
-        return .saved(names: added.map(\.name), note: store.addNote(referencing: added, to: section(aim)).map(place))
-      }
-      views.append((.start, view(.none)))
-      for (index, action) in actions.enumerated() {
-        let answer: DeskAnswer
-        switch action {
-        case .save(let picture, let after, let aim): answer = save(picture, after: after, to: aim)
-        case .saveNothing(let aim):
-          if wrong.nothingSaves {
-            answer = save(0, after: 0, to: aim)
-          } else {
-            answer = .saved(names: [], note: store.addNote(referencing: store.attachments.addAll([]).added, to: section(aim)).map(place))
-          }
-        case .undo:
-          if !wrong.skipUndo { store.undo() }
-          answer = .none
-        case .redo:
-          store.redo()
-          answer = .none
-        case .flush:
-          if !wrong.skipFlush { store.flush() }
-          answer = .written(readBack(read(url) ?? ""))
-        }
-        views.append((.action(index), view(answer)))
+    let store = BoardStore(fileURL: url, fallbackFolders: [dir])
+    func view(_ answer: DeskAnswer) -> DeskView {
+      let folder = store.attachments.url
+      let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+      let files = Dictionary(uniqueKeysWithValues: names.map { name in
+        (name, FileManager.default.contents(atPath: folder.appending(path: name).path).flatMap { pictures.firstIndex(of: $0) }.map(FolderFile.picture) ?? .notAPicture)
+      })
+      return DeskView(shelves: store.board.sections.map { Shelf(title: $0.title, notes: $0.notes.map(\.text)) }, folder: files, answer: answer)
+    }
+    func section(_ aim: Aim) -> SectionID {
+      switch wrong.aim(aim) {
+      case .section(let index): store.board.sections[index].id
+      case .gone: SectionID()
       }
     }
-    for (checkpoint, value) in views { observe(checkpoint, value) }
+    func place(_ id: NoteID) -> NotePlace {
+      store.board.sections.enumerated().lazy.compactMap { s, sec in sec.notes.firstIndex { $0.id == id }.map { NotePlace.at(section: s, index: $0) } }.first
+        ?? .offBoard
+    }
+    func save(_ picture: Int, after: Int, to aim: Aim) -> DeskAnswer {
+      let date = wrong.date(start.addingTimeInterval(TimeInterval(after)))
+      let added = store.attachments.addAll([.image(pictures[picture], title: "Drawing", at: date)]).added
+      return .saved(names: added.map(\.name), note: store.addNote(referencing: added, to: section(aim)).map(place))
+    }
+    observe(.start, view(.none))
+    for (index, action) in history.actions.enumerated() {
+      let answer: DeskAnswer
+      switch action {
+      case .save(let picture, let after, let aim): answer = save(picture, after: after, to: aim)
+      case .saveNothing(let aim):
+        if wrong.nothingSaves {
+          answer = save(0, after: 0, to: aim)
+        } else {
+          answer = .saved(names: [], note: store.addNote(referencing: store.attachments.addAll([]).added, to: section(aim)).map(place))
+        }
+      case .undo:
+        if !wrong.skipUndo { store.undo() }
+        answer = .none
+      case .redo:
+        store.redo()
+        answer = .none
+      case .flush:
+        if !wrong.skipFlush { store.flush() }
+        answer = .written(readBack(read(url) ?? ""))
+      }
+      observe(.action(index), view(answer))
+    }
   }
 
   static let moments = [

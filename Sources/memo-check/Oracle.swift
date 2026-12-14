@@ -1,5 +1,6 @@
 import Foundation
 
+@MainActor
 func registeredOracles() -> [OracleEntry] {
   [
     OracleEntry(DoubleTapOracle.self),
@@ -94,9 +95,9 @@ struct Violation<Law: OracleLaw> {
 
 struct Calibration<O: Oracle> {
   enum Wrong {
-    case trace((O.Run, [Observed<O>]) -> [Observed<O>])
+    case trace(@MainActor (O.Run, [Observed<O>]) -> [Observed<O>])
     /// Also gets production's own trace of the history, so it can reuse the answers it does not get wrong.
-    case driver((O.Run, [Observed<O>], (O.Checkpoint, O.Value) -> Void) -> Void)
+    case driver(@MainActor (O.Run, [Observed<O>], (O.Checkpoint, O.Value) -> Void) -> Void)
   }
 
   let law: O.Law
@@ -104,6 +105,7 @@ struct Calibration<O: Oracle> {
   let answer: Wrong
 }
 
+@MainActor
 protocol Oracle {
   associatedtype Setup
   associatedtype Action
@@ -310,18 +312,20 @@ struct OracleEntry {
   let id: String
   let owns: [String]
   let laws: [(name: String, text: LawText)]
-  let campaign: () -> Void
+  let campaign: @MainActor () -> Void
 
+  @MainActor
   init<O: Oracle>(_ oracle: O.Type) {
     type = String(describing: O.self)
     id = O.id
     owns = O.owns
     laws = O.Law.allCases.map { ("\($0)", $0.text) }
-    campaign = O.campaign
+    campaign = { O.campaign() }
   }
 }
 
 /// Each type in memo-check's sources that conforms to Oracle and is missing from `registered`, as "path:line: what to do".
+@MainActor
 func unregisteredOracles(root: URL = repoRoot, registered: [String] = registeredOracles().map(\.type)) -> [String] {
   let folder = root.appending(path: "Sources/memo-check")
   let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -337,10 +341,12 @@ func unregisteredOracles(root: URL = repoRoot, registered: [String] = registered
   }
 }
 
+@MainActor
 func checkOracles() {
   for oracle in registeredOracles() { oracle.campaign() }
 }
 
+@MainActor
 func runOracleCommand(_ id: String) -> Never {
   let oracles = registeredOracles()
   if id == "list" {

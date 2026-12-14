@@ -166,6 +166,7 @@ func repoViolations(root: URL = repoRoot, rules: [RepoRule] = repoRules) -> [Str
     + scriptsWithoutHeader(root: root).map { "\($0):2: says nothing about what the script does; make line 2 a comment that does" }
 }
 
+@MainActor
 func checkRepo() {
   let found = repoViolations()
   for violation in found { print("  \(violation)") }

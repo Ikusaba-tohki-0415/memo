@@ -475,10 +475,6 @@ struct StoreModel {
 
 }
 
-struct Handed<T>: @unchecked Sendable {
-  let value: T
-}
-
 @MainActor
 final class StoreScene {
   let dir = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/store-oracle/\(UUID().uuidString)")
@@ -638,14 +634,10 @@ enum StoreOracle: Oracle {
   static func drive(_ history: Run, _ observe: (Step, StoreView) -> Void) { drive(history, StoreDriver(), observe) }
 
   static func drive(_ history: Run, _ driver: StoreDriver, _ observe: (Step, StoreView) -> Void) {
-    withoutActuallyEscaping(observe) { observe in
-      let handed = Handed(value: (history, driver, observe))
-      MainActor.assumeIsolated { play(handed.value.0, handed.value.1, handed.value.2) }
-    }
+    play(history, driver, observe)
     RunLoop.main.run(until: Date())
   }
 
-  @MainActor
   static func play(_ history: Run, _ driver: StoreDriver, _ observe: (Step, StoreView) -> Void) {
     let scene = StoreScene(history.setup)
     defer { scene.clear() }

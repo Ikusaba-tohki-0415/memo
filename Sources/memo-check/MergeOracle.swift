@@ -94,7 +94,7 @@ enum MergeOracle: Oracle {
   static let owns = ["Sources/MemoCore/Board+Merge.swift"]
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 400
-  static let cap = 24
+  nonisolated static let cap = 24
 
   static func readings(_ base: [String], _ side: [String]) -> [Reading]? {
     let (n, m) = (base.count, side.count)
