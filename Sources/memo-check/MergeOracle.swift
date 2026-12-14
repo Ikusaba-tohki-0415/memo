@@ -9,7 +9,7 @@ struct MergeCase {
 
 enum MergeSide { case ours, theirs }
 
-enum MergeProbe {
+enum MergeProbe: Hashable {
   case sameEdit(MergeSide)
   case alone(MergeSide)
   case merge
@@ -24,24 +24,14 @@ struct MergeOutcome: Hashable {
 
 enum MergeSight: Equatable {
   case outcome(MergeOutcome)
-  case oneOf(Set<MergeOutcome>)
-  case counts([String: Int])
-  case within([String: ClosedRange<Int>])
-  case swapGap(String)
+  case swapped(oursFirst: MergeOutcome, theirsFirst: MergeOutcome)
+}
 
-  static func == (lhs: MergeSight, rhs: MergeSight) -> Bool {
-    switch (lhs, rhs) {
-    case (.outcome(let a), .outcome(let b)): a == b
-    case (.oneOf(let set), .outcome(let one)), (.outcome(let one), .oneOf(let set)): set.contains(one)
-    case (.oneOf(let a), .oneOf(let b)): a == b
-    case (.counts(let a), .counts(let b)): a == b
-    case (.within(let bounds), .counts(let counts)), (.counts(let counts), .within(let bounds)):
-      Set(bounds.keys).union(counts.keys).allSatisfy { (bounds[$0] ?? 0...0).contains(counts[$0] ?? 0) }
-    case (.within(let a), .within(let b)): a == b
-    case (.swapGap(let a), .swapGap(let b)): a == b
-    default: false
-    }
-  }
+enum MergeExpectation {
+  case exact(MergeOutcome)
+  case oneOf(Set<MergeOutcome>)
+  case within([String: ClosedRange<Int>])
+  case commutes
 }
 
 enum MergeLaw: OracleLaw {
@@ -97,6 +87,7 @@ enum MergeOracle: Oracle {
   typealias Setup = MergeCase
   typealias Action = MergeProbe
   typealias Value = MergeSight
+  typealias Expectation = MergeExpectation
   typealias Law = MergeLaw
 
   static let id = "merge"
@@ -204,24 +195,36 @@ enum MergeOracle: Oracle {
     }
   }
 
-  static func model(_ history: Run) -> [Expected<MergeSight, MergeLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let merge = history.setup
     return history.actions.enumerated().map { index, probe in
       switch probe {
       case .sameEdit(let side):
-        Expected(checkpoint: "\(index) same edit by \(side)", value: .outcome(MergeOutcome(tokens: side == .ours ? merge.ours : merge.theirs, conflicted: false)), law: .identity)
+        Expected(checkpoint: .action(index), value: .exact(MergeOutcome(tokens: side == .ours ? merge.ours : merge.theirs, conflicted: false)), law: .identity)
       case .alone(let side):
-        Expected(checkpoint: "\(index) only \(side) changed", value: .outcome(MergeOutcome(tokens: side == .ours ? merge.ours : merge.theirs, conflicted: false)), law: .oneSided)
-      case .merge: Expected(checkpoint: "\(index) merge", value: .oneOf(outcomes(merge)), law: .merges)
-      case .counts: Expected(checkpoint: "\(index) counts", value: .within(bounds(merge)), law: .counts)
-      case .swapped: Expected(checkpoint: "\(index) swapped", value: .swapGap(""), law: .commutes)
+        Expected(checkpoint: .action(index), value: .exact(MergeOutcome(tokens: side == .ours ? merge.ours : merge.theirs, conflicted: false)), law: .oneSided)
+      case .merge: Expected(checkpoint: .action(index), value: .oneOf(outcomes(merge)), law: .merges)
+      case .counts: Expected(checkpoint: .action(index), value: .within(bounds(merge)), law: .counts)
+      case .swapped: Expected(checkpoint: .action(index), value: .commutes, law: .commutes)
       }
     }
   }
 
-  static func broken(_ expected: Expected<MergeSight, MergeLaw>, observed: MergeSight) -> MergeLaw {
-    guard case .oneOf(let allowed) = expected.value, case .outcome(let seen) = observed else { return expected.law }
-    return allowed.contains { $0.tokens == seen.tokens } ? .conflict : .merges
+  static func verdict(_ expected: Expected<Self>, _ observed: MergeSight) -> MergeLaw? {
+    switch (expected.value, observed) {
+    case (.exact(let outcome), .outcome(let seen)):
+      return outcome == seen ? nil : expected.law
+    case (.oneOf(let allowed), .outcome(let seen)):
+      if allowed.contains(seen) { return nil }
+      return allowed.contains { $0.tokens == seen.tokens } ? .conflict : .merges
+    case (.within(let bounds), .outcome(let seen)):
+      let counts = seen.tokens.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+      return Set(bounds.keys).union(counts.keys).allSatisfy { (bounds[$0] ?? 0...0).contains(counts[$0] ?? 0) } ? nil : expected.law
+    case (.commutes, .swapped(let first, let second)):
+      return first.tokens.sorted() == second.tokens.sorted() && first.conflicted == second.conflicted ? nil : expected.law
+    default:
+      return expected.law
+    }
   }
 
   static func board(_ tokens: [String]) -> Board {
@@ -246,21 +249,17 @@ enum MergeOracle: Oracle {
     return MergeOutcome(tokens: tokens(result.board), conflicted: result.conflicted)
   }
 
-  static func drive(_ history: Run, _ observe: (String, MergeSight) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, MergeSight) -> Void) {
     let (base, ours, theirs) = (history.setup.base, history.setup.ours, history.setup.theirs)
     for (index, probe) in history.actions.enumerated() {
       switch probe {
       case .sameEdit(let side):
         let edit = side == .ours ? ours : theirs
-        observe("\(index) same edit by \(side)", .outcome(merged(base, edit, edit)))
-      case .alone(.ours): observe("\(index) only ours changed", .outcome(merged(base, ours, base)))
-      case .alone(.theirs): observe("\(index) only theirs changed", .outcome(merged(base, base, theirs)))
-      case .merge: observe("\(index) merge", .outcome(merged(base, ours, theirs)))
-      case .counts: observe("\(index) counts", .counts(merged(base, ours, theirs).tokens.reduce(into: [:]) { $0[$1, default: 0] += 1 }))
-      case .swapped:
-        let (first, second) = (merged(base, ours, theirs), merged(base, theirs, ours))
-        let same = first.tokens.sorted() == second.tokens.sorted() && first.conflicted == second.conflicted
-        observe("\(index) swapped", .swapGap(same ? "" : "ours first \(first), theirs first \(second)"))
+        observe(.action(index), .outcome(merged(base, edit, edit)))
+      case .alone(.ours): observe(.action(index), .outcome(merged(base, ours, base)))
+      case .alone(.theirs): observe(.action(index), .outcome(merged(base, base, theirs)))
+      case .merge, .counts: observe(.action(index), .outcome(merged(base, ours, theirs)))
+      case .swapped: observe(.action(index), .swapped(oursFirst: merged(base, ours, theirs), theirsFirst: merged(base, theirs, ours)))
       }
     }
   }
@@ -392,25 +391,28 @@ enum MergeOracle: Oracle {
   }
 
   static var calibrations: [Calibration<MergeOracle>] {
-    func corrupt(_ law: MergeLaw, _ wrong: String, _ prefix: String, _ change: @escaping (MergeCase, MergeSight) -> MergeSight) -> Calibration<MergeOracle> {
+    func corrupt(_ law: MergeLaw, _ wrong: String, at probes: Set<MergeProbe>, _ change: @escaping (MergeCase, MergeSight) -> MergeSight) -> Calibration<MergeOracle> {
       Calibration(law: law, wrong: wrong, answer: .trace { history, observed in
-        observed.map { $0.checkpoint.contains(prefix) ? Observed(checkpoint: $0.checkpoint, value: change(history.setup, $0.value)) : $0 }
+        observed.map { point in
+          guard case .action(let index) = point.checkpoint, probes.contains(history.actions[index]) else { return point }
+          return Observed(checkpoint: point.checkpoint, value: change(history.setup, point.value))
+        }
       })
     }
     let base = { (merge: MergeCase, _: MergeSight) in MergeSight.outcome(MergeOutcome(tokens: merge.base, conflicted: false)) }
     return [
-      corrupt(.identity, "the base, for an edit both sides made", "same edit", base),
-      corrupt(.oneSided, "the base, when only one side changed", "changed", base),
-      Calibration(law: .merges, wrong: "theirs taken as ours", answer: .trace { history, observed in
-        let swapped = merged(history.setup.base, history.setup.theirs, history.setup.ours)
-        return observed.map { $0.checkpoint.hasSuffix(" merge") ? Observed(checkpoint: $0.checkpoint, value: .outcome(swapped)) : $0 }
-      }),
-      corrupt(.conflict, "a merge that never reports a conflict", " merge") { _, seen in
+      corrupt(.identity, "the base, for an edit both sides made", at: [.sameEdit(.ours), .sameEdit(.theirs)], base),
+      corrupt(.oneSided, "the base, when only one side changed", at: [.alone(.ours), .alone(.theirs)], base),
+      corrupt(.merges, "theirs taken as ours", at: [.merge]) { merge, _ in .outcome(merged(merge.base, merge.theirs, merge.ours)) },
+      corrupt(.conflict, "a merge that never reports a conflict", at: [.merge]) { _, seen in
         guard case .outcome(let outcome) = seen else { return seen }
         return .outcome(MergeOutcome(tokens: outcome.tokens, conflicted: false))
       },
-      corrupt(.counts, "a merge that loses every entry", "counts") { _, _ in .counts([:]) },
-      corrupt(.commutes, "a merge whose sides do not commute", "swapped") { _, _ in .swapGap("differs") },
+      corrupt(.counts, "a merge that loses every entry", at: [.counts]) { _, _ in .outcome(MergeOutcome(tokens: [], conflicted: false)) },
+      corrupt(.commutes, "a merge whose sides do not commute", at: [.swapped]) { _, seen in
+        guard case .swapped(let first, _) = seen else { return seen }
+        return .swapped(oursFirst: first, theirsFirst: MergeOutcome(tokens: first.tokens, conflicted: !first.conflicted))
+      },
     ]
   }
 
@@ -418,13 +420,21 @@ enum MergeOracle: Oracle {
     "base [\(merge.base.joined(separator: " "))], ours [\(merge.ours.joined(separator: " "))], theirs [\(merge.theirs.joined(separator: " "))]"
   }
 
+  static func show(_ outcome: MergeOutcome) -> String { "[\(outcome.tokens.joined(separator: " "))]\(outcome.conflicted ? " conflicted" : "")" }
+
   static func show(_ value: MergeSight) -> String {
     switch value {
-    case .outcome(let outcome): "[\(outcome.tokens.joined(separator: " "))]\(outcome.conflicted ? " conflicted" : "")"
-    case .oneOf(let set): set.map { show(.outcome($0)) }.sorted().joined(separator: " or ")
-    case .counts(let counts): counts.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: " ")
+    case .outcome(let outcome): show(outcome)
+    case .swapped(let first, let second): "ours first \(show(first)), theirs first \(show(second))"
+    }
+  }
+
+  static func show(expected: MergeExpectation) -> String {
+    switch expected {
+    case .exact(let outcome): show(outcome)
+    case .oneOf(let set): set.map(show).sorted().joined(separator: " or ")
     case .within(let bounds): bounds.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value.lowerBound)...\($0.value.upperBound)" }.joined(separator: " ")
-    case .swapGap(let gap): gap.isEmpty ? "the same" : gap
+    case .commutes: "the same entries and conflict either way round"
     }
   }
 }

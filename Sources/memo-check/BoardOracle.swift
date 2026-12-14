@@ -1,28 +1,48 @@
 import Foundation
 import MemoCore
 
-struct NoteSight: Equatable {
-  var key: Int?
+/// The key a board shows for an id: the one the history named it by, or none for an id production minted on its own.
+enum SightKey: Equatable, CustomStringConvertible {
+  case named(Int)
+  case unnamed
+
+  init(_ key: Int?) { self = key.map(SightKey.named) ?? .unnamed }
+
+  var description: String {
+    switch self {
+    case .named(let key): "\(key)"
+    case .unnamed: "?"
+    }
+  }
+}
+
+struct NoteSight<Key: Equatable>: Equatable {
+  var key: Key
   var text: String
   var done: Bool
 }
 
-struct SectionSight: Equatable {
-  var key: Int?
+struct SectionSight<Key: Equatable>: Equatable {
+  var key: Key
   var title: String?
-  var notes: [NoteSight]
+  var notes: [NoteSight<Key>]
+}
+
+extension SectionSight<Int> {
+  var sighted: SectionSight<SightKey> {
+    SectionSight<SightKey>(key: .named(key), title: title, notes: notes.map { NoteSight(key: .named($0.key), text: $0.text, done: $0.done) })
+  }
 }
 
 struct BoardSight: Equatable {
-  var sections: [SectionSight]
+  var sections: [SectionSight<SightKey>]
   var answer: String?
 }
 
-func render(_ sections: [SectionSight]) -> String {
-  func key(_ key: Int?) -> String { key.map(String.init) ?? "?" }
-  return sections.map { section in
-    let notes = section.notes.map { " \($0.text.debugDescription)#\(key($0.key))\($0.done ? "✓" : "")" }
-    return (section.title.map { "## \($0.debugDescription)" } ?? "·") + "#\(key(section.key)):" + notes.joined()
+func render<Key>(_ sections: [SectionSight<Key>]) -> String {
+  sections.map { section in
+    let notes = section.notes.map { " \($0.text.debugDescription)#\($0.key)\($0.done ? "✓" : "")" }
+    return (section.title.map { "## \($0.debugDescription)" } ?? "·") + "#\(section.key):" + notes.joined()
   }.joined(separator: " / ")
 }
 
@@ -128,13 +148,14 @@ enum BoardLaw: OracleLaw {
 }
 
 struct BoardModel {
-  var sections: [SectionSight]
+  var sections: [SectionSight<Int>]
 
-  init(_ setup: [SectionSight]) {
+  init(_ setup: [SectionSight<Int>]) {
     sections = setup.first.map { $0.title == nil } == true ? setup : [SectionSight(key: 0, title: nil, notes: [])] + setup
   }
 
-  var notes: [NoteSight] { sections.flatMap(\.notes) }
+  var notes: [NoteSight<Int>] { sections.flatMap(\.notes) }
+  var sighted: [SectionSight<SightKey>] { sections.map(\.sighted) }
   func has(_ key: Int) -> Bool { notes.contains { $0.key == key } }
   func section(_ key: Int) -> Int? { sections.firstIndex { $0.key == key } }
   func owner(of key: Int) -> Int? { sections.firstIndex { $0.notes.contains { $0.key == key } } }
@@ -152,7 +173,7 @@ struct BoardModel {
     case .below(let note):
       guard let owner = owner(of: note), let index = sections[owner].notes.firstIndex(where: { $0.key == note }) else { return nil }
       let next = sections[owner].notes.dropFirst(index + 1).first
-      return next.map { .before($0.key!) } ?? .end(sections[owner].key!)
+      return next.map { .before($0.key) } ?? .end(sections[owner].key)
     }
   }
 
@@ -167,10 +188,10 @@ struct BoardModel {
       guard let found = owner(of: anchor) else { return }
       destination = found
       let from = sections[found].notes.firstIndex { $0.key == anchor }!
-      stays = sections[found].notes[from...].first { !keys.contains($0.key!) }?.key
+      stays = sections[found].notes[from...].first { !keys.contains($0.key) }?.key
     }
-    let moving = notes.filter { keys.contains($0.key!) }
-    for index in sections.indices { sections[index].notes.removeAll { keys.contains($0.key!) } }
+    let moving = notes.filter { keys.contains($0.key) }
+    for index in sections.indices { sections[index].notes.removeAll { keys.contains($0.key) } }
     let at = stays.flatMap { key in sections[destination].notes.firstIndex { $0.key == key } } ?? sections[destination].notes.count
     sections[destination].notes.insert(contentsOf: moving, at: at)
   }
@@ -229,7 +250,7 @@ struct BoardModel {
     })
   }
 
-  func filtered(_ query: String) -> [SectionSight] {
+  func filtered(_ query: String) -> [SectionSight<Int>] {
     let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty else { return sections }
     let needle = Self.fold(query)
@@ -248,7 +269,7 @@ struct BoardModel {
     return ([head] + lines.dropFirst().map { $0.isEmpty ? "" : "  " + $0 }).joined(separator: "\n")
   }
 
-  func doneKeys() -> String { notes.filter(\.done).map { $0.key! }.sorted().map(String.init).joined(separator: ",") }
+  func doneKeys() -> String { notes.filter(\.done).map { $0.key }.sorted().map(String.init).joined(separator: ",") }
 
   mutating func apply(_ action: BoardAction) -> String? {
     switch action {
@@ -265,24 +286,24 @@ struct BoardModel {
         if let landing { move([newKey], to: landing) }
       }
     case .toggleDone(let keys):
-      let selected = notes.filter { keys.contains($0.key!) }
+      let selected = notes.filter { keys.contains($0.key) }
       guard !selected.isEmpty else { return nil }
       let done = !selected.allSatisfy(\.done)
       for s in sections.indices {
-        for n in sections[s].notes.indices where keys.contains(sections[s].notes[n].key!) { sections[s].notes[n].done = done }
+        for n in sections[s].notes.indices where keys.contains(sections[s].notes[n].key) { sections[s].notes[n].done = done }
       }
     case .delete(let keys):
-      for s in sections.indices { sections[s].notes.removeAll { keys.contains($0.key!) } }
+      for s in sections.indices { sections[s].notes.removeAll { keys.contains($0.key) } }
     case .merge(let keys):
-      let selected = notes.filter { keys.contains($0.key!) }
+      let selected = notes.filter { keys.contains($0.key) }
       guard let survivor = selected.first else { return "survivor none" }
-      let others = Set(selected.dropFirst().map { $0.key! })
-      for s in sections.indices { sections[s].notes.removeAll { others.contains($0.key!) } }
-      setText(Self.join(selected.map(\.text)), of: survivor.key!)
-      return "survivor \(survivor.key!)"
+      let others = Set(selected.dropFirst().map { $0.key })
+      for s in sections.indices { sections[s].notes.removeAll { others.contains($0.key) } }
+      setText(Self.join(selected.map(\.text)), of: survivor.key)
+      return "survivor \(survivor.key)"
     case .moveToSection(let keys, let section):
       guard let index = self.section(section) else { return nil }
-      let there = Set(sections[index].notes.map { $0.key! })
+      let there = Set(sections[index].notes.map { $0.key })
       move(Set(keys).subtracting(there), to: .end(section))
     case .move(let keys, let slot):
       if let landing = target(slot) { move(Set(keys), to: landing) }
@@ -301,10 +322,10 @@ struct BoardModel {
     case .filter(let query):
       return render(filtered(query))
     case .copy(let keys, let asList):
-      let texts = notes.filter { keys.contains($0.key!) }.map(\.text)
+      let texts = notes.filter { keys.contains($0.key) }.map(\.text)
       return asList ? texts.map { Self.item("- ", $0) }.joined(separator: "\n") : texts.joined(separator: "\n\n")
     case .find(let key):
-      let found = notes.first { $0.key == key }.map { "\($0.text.debugDescription) done \($0.done) in \(sections[owner(of: key)!].key!)" }
+      let found = notes.first { $0.key == key }.map { "\($0.text.debugDescription) done \($0.done) in \(sections[owner(of: key)!].key)" }
       return (found ?? "none") + "; done notes " + doneKeys()
     case .slotBelow(let key, let hidingDone):
       let shown = sections.map { section in
@@ -312,7 +333,7 @@ struct BoardModel {
       }
       guard let owner = shown.firstIndex(where: { $0.notes.contains { $0.key == key } }) else { return "none" }
       let index = shown[owner].notes.firstIndex { $0.key == key }!
-      return shown[owner].notes.dropFirst(index + 1).first.map { "before \($0.key!)" } ?? "end \(shown[owner].key!)"
+      return shown[owner].notes.dropFirst(index + 1).first.map { "before \($0.key)" } ?? "end \(shown[owner].key)"
     case .carry(let keys):
       return keys.map(String.init).joined(separator: ",")
     case .composer(let text):
@@ -355,12 +376,12 @@ private struct BoardPlayer {
   var notes: [Int: NoteID] = [:]
   var sections: [Int: SectionID] = [:]
 
-  init(_ setup: [SectionSight], extraUntitled: Bool) {
+  init(_ setup: [SectionSight<Int>], extraUntitled: Bool) {
     var given: [Section] = []
     for sight in setup {
       let made = Section(title: sight.title, notes: sight.notes.map { Note(text: $0.text, isDone: $0.done) })
-      for (note, made) in zip(sight.notes, made.notes) { notes[note.key!] = made.id }
-      sections[sight.key!] = made.id
+      for (note, made) in zip(sight.notes, made.notes) { notes[note.key] = made.id }
+      sections[sight.key] = made.id
       given.append(made)
     }
     board = Board(sections: extraUntitled ? [Section(title: nil)] + given : given)
@@ -373,9 +394,11 @@ private struct BoardPlayer {
   func key(_ id: NoteID) -> Int? { notes.first { $0.value == id }?.key }
   func key(_ id: SectionID) -> Int? { sections.filter { $0.value == id }.map(\.key).min() }
 
-  func sight(_ sections: [Section]) -> [SectionSight] {
+  func sight(_ sections: [Section]) -> [SectionSight<SightKey>] {
     sections.map { section in
-      SectionSight(key: key(section.id), title: section.title, notes: section.notes.map { NoteSight(key: key($0.id), text: $0.text, done: $0.isDone) })
+      SectionSight(
+        key: SightKey(key(section.id)), title: section.title,
+        notes: section.notes.map { NoteSight(key: SightKey(key($0.id)), text: $0.text, done: $0.isDone) })
     }
   }
 
@@ -450,8 +473,8 @@ private struct BoardPlayer {
 
 private let sampleNames = ["u1", "u2", "w1", "w2", "w3", "h1", "h2"]
 
-private var sample: [SectionSight] {
-  func notes(_ names: String...) -> [NoteSight] {
+private var sample: [SectionSight<Int>] {
+  func notes(_ names: String...) -> [NoteSight<Int>] {
     names.map { NoteSight(key: sampleNames.firstIndex(of: $0)!, text: $0, done: $0 == "u2") }
   }
   return [
@@ -468,7 +491,7 @@ private let unknownNote = 999, unknownSection = 999
 private let letters: [String] = ["a", "b", "e", "A", "É", "é", "á", "ａ", "Ｂ", "か", "が", "メ", "1"]
 
 enum BoardOracle: Oracle {
-  typealias Setup = [SectionSight]
+  typealias Setup = [SectionSight<Int>]
   typealias Action = BoardAction
   typealias Value = BoardSight
   typealias Law = BoardLaw
@@ -478,36 +501,36 @@ enum BoardOracle: Oracle {
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 300
 
-  static func model(_ history: Run) -> [Expected<BoardSight, BoardLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var board = BoardModel(history.setup)
-    var expected = [Expected(checkpoint: "setup", value: BoardSight(sections: board.sections, answer: nil), law: BoardLaw.invariant)]
+    var expected: [Expected<Self>] = [Expected(checkpoint: .start, value: BoardSight(sections: board.sighted, answer: nil), law: .invariant)]
     for (index, action) in history.actions.enumerated() {
       let answer = board.apply(action)
-      expected.append(Expected(checkpoint: "action \(index)", value: BoardSight(sections: board.sections, answer: answer), law: action.law))
+      expected.append(Expected(checkpoint: .action(index), value: BoardSight(sections: board.sighted, answer: answer), law: action.law))
     }
     return expected
   }
 
-  static func drive(_ history: Run, _ observe: (String, BoardSight) -> Void) { drive(history, observe: observe) }
+  static func drive(_ history: Run, _ observe: (Step, BoardSight) -> Void) { drive(history, observe: observe) }
 
   static func drive(
-    _ history: Run, extraUntitled: Bool = false, rewrite: (BoardAction) -> BoardAction? = { $0 }, observe: (String, BoardSight) -> Void
+    _ history: Run, extraUntitled: Bool = false, rewrite: (BoardAction) -> BoardAction? = { $0 }, observe: (Step, BoardSight) -> Void
   ) {
     var player = BoardPlayer(history.setup, extraUntitled: extraUntitled)
-    observe("setup", BoardSight(sections: player.sight(player.board.sections), answer: nil))
+    observe(.start, BoardSight(sections: player.sight(player.board.sections), answer: nil))
     for (index, action) in history.actions.enumerated() {
       let answer = rewrite(action).flatMap { player.apply($0) }
-      observe("action \(index)", BoardSight(sections: player.sight(player.board.sections), answer: answer))
+      observe(.action(index), BoardSight(sections: player.sight(player.board.sections), answer: answer))
     }
   }
 
   static func wellFormed(_ history: Run) -> Bool {
     let setup = history.setup
-    guard setup.dropFirst().allSatisfy({ $0.title != nil }), setup.allSatisfy({ $0.key != nil && $0.notes.allSatisfy { $0.key != nil } }) else { return false }
+    guard setup.dropFirst().allSatisfy({ $0.title != nil }) else { return false }
     var board = BoardModel(setup)
-    var named = Set(board.notes.map { $0.key! })
+    var named = Set(board.notes.map { $0.key })
     var present = named
-    var sectionKeys = Set(board.sections.map { $0.key! })
+    var sectionKeys = Set(board.sections.map { $0.key })
     for action in history.actions {
       if let key = action.namedKey {
         guard !named.contains(key) else { return false }
@@ -522,7 +545,7 @@ enum BoardOracle: Oracle {
       default: break
       }
       _ = board.apply(action)
-      present.formUnion(board.notes.map { $0.key! })
+      present.formUnion(board.notes.map { $0.key })
     }
     return true
   }
@@ -539,7 +562,7 @@ enum BoardOracle: Oracle {
   }
 
   static func generate(_ random: inout Lcg) -> Run {
-    var setup: [SectionSight] = []
+    var setup: [SectionSight<Int>] = []
     var nextNote = 0
     var nextSection = 1
     let titles = ["Work", "Home", "Archive", "日本語"]
@@ -562,7 +585,7 @@ enum BoardOracle: Oracle {
     var created = Array(0..<nextNote)
 
     func note() -> Int {
-      let live = board.notes.map { $0.key! }
+      let live = board.notes.map { $0.key }
       switch random.next(10) {
       case 0: return unknownNote
       case 1 where !created.isEmpty: return created[random.next(created.count)]
@@ -570,7 +593,7 @@ enum BoardOracle: Oracle {
       }
     }
     func selection() -> [Int] {
-      let live = board.notes.map { $0.key! }
+      let live = board.notes.map { $0.key }
       if random.next(8) == 0 || live.isEmpty { return random.next(2) == 0 ? [] : [note()] }
       var picked = live.filter { _ in random.next(3) == 0 }
       if picked.isEmpty { picked = [live[random.next(live.count)]] }
@@ -578,7 +601,7 @@ enum BoardOracle: Oracle {
       return Array(Set(picked)).sorted()
     }
     func section() -> Int {
-      let live = board.sections.map { $0.key! }
+      let live = board.sections.map { $0.key }
       return random.next(8) == 0 ? unknownSection : live[random.next(live.count)]
     }
     func slot() -> Slot {
@@ -634,18 +657,18 @@ enum BoardOracle: Oracle {
         action = .composer(["## Docs Review", "##   Spaced   ", "## 日本語の見出し", "Docs Review", "# Docs", "### Deep", "##Docs", "## ", "##", "## one\ntwo", "see ## here"][random.next(11)])
       }
       _ = board.apply(action)
-      for key in board.notes.map({ $0.key! }) where !created.contains(key) { created.append(key) }
+      for key in board.notes.map({ $0.key }) where !created.contains(key) { created.append(key) }
       actions.append(action)
     }
     return History(setup: setup, actions: actions)
   }
 
-  static var fixed: [FixedHistory<[SectionSight], BoardAction>] {
-    func named(_ name: String, _ actions: [BoardAction], from setup: [SectionSight] = sample) -> FixedHistory<[SectionSight], BoardAction> {
+  static var fixed: [FixedHistory<[SectionSight<Int>], BoardAction>] {
+    func named(_ name: String, _ actions: [BoardAction], from setup: [SectionSight<Int>] = sample) -> FixedHistory<[SectionSight<Int>], BoardAction> {
       FixedHistory(name: name, history: History(setup: setup, actions: actions))
     }
-    var fenced: [SectionSight] { [SectionSight(key: 1, title: "Work", notes: [])] }
-    let searchable: [SectionSight] = [
+    var fenced: [SectionSight<Int>] { [SectionSight(key: 1, title: "Work", notes: [])] }
+    let searchable: [SectionSight<Int>] = [
       SectionSight(key: 0, title: nil, notes: [NoteSight(key: 0, text: "Café au lait", done: false)]),
       SectionSight(key: 1, title: "Work", notes: [
         NoteSight(key: 1, text: "Résumé draft\nsecond line about Budget", done: false), NoteSight(key: 2, text: "日本語のメモ", done: false),
@@ -786,9 +809,9 @@ enum BoardOracle: Oracle {
     ]
   }
 
-  typealias Step = (before: BoardModel, action: BoardAction, after: BoardModel)
+  typealias Transition = (before: BoardModel, action: BoardAction, after: BoardModel)
 
-  static func steps(_ history: Run) -> [Step] {
+  static func steps(_ history: Run) -> [Transition] {
     var board = BoardModel(history.setup)
     return history.actions.map { action in
       let before = board
@@ -797,11 +820,11 @@ enum BoardOracle: Oracle {
     }
   }
 
-  static var states: [DeclaredState<[SectionSight], BoardAction>] {
-    func some(_ name: String, _ test: @escaping (Step) -> Bool) -> DeclaredState<[SectionSight], BoardAction> {
+  static var states: [DeclaredState<[SectionSight<Int>], BoardAction>] {
+    func some(_ name: String, _ test: @escaping (Transition) -> Bool) -> DeclaredState<[SectionSight<Int>], BoardAction> {
       DeclaredState(name: name) { steps($0).contains(where: test) }
     }
-    func setup(_ name: String, _ test: @escaping ([SectionSight]) -> Bool) -> DeclaredState<[SectionSight], BoardAction> {
+    func setup(_ name: String, _ test: @escaping ([SectionSight<Int>]) -> Bool) -> DeclaredState<[SectionSight<Int>], BoardAction> {
       DeclaredState(name: name) { test($0.setup) }
     }
     return [
@@ -833,12 +856,12 @@ enum BoardOracle: Oracle {
       },
       some("toggleDone marks a mixed selection done") { step in
         guard case .toggleDone(let keys) = step.action else { return false }
-        let picked = step.before.notes.filter { keys.contains($0.key!) }
+        let picked = step.before.notes.filter { keys.contains($0.key) }
         return picked.contains(where: \.done) && picked.contains { !$0.done }
       },
       some("toggleDone unmarks an all-done selection of several") { step in
         guard case .toggleDone(let keys) = step.action else { return false }
-        let picked = step.before.notes.filter { keys.contains($0.key!) }
+        let picked = step.before.notes.filter { keys.contains($0.key) }
         return picked.count > 1 && picked.allSatisfy(\.done)
       },
       some("delete removes notes from two sections") { step in
@@ -851,12 +874,12 @@ enum BoardOracle: Oracle {
       },
       some("merge closes a fence a text left open") { step in
         guard case .merge(let keys) = step.action else { return false }
-        let texts = step.before.notes.filter { keys.contains($0.key!) }.map(\.text)
+        let texts = step.before.notes.filter { keys.contains($0.key) }.map(\.text)
         return texts.count > 1 && BoardModel.join(texts) != texts.joined(separator: "\n\n")
       },
       some("merge keeps a done survivor") { step in
         guard case .merge(let keys) = step.action else { return false }
-        let picked = step.before.notes.filter { keys.contains($0.key!) }
+        let picked = step.before.notes.filter { keys.contains($0.key) }
         return picked.count > 1 && picked[0].done
       },
       some("merge selects no live note") { step in
@@ -871,13 +894,13 @@ enum BoardOracle: Oracle {
         guard case .move(let keys, .before(let a)) = step.action, keys.contains(a), let owner = step.before.owner(of: a) else { return false }
         let notes = step.before.sections[owner].notes
         let from = notes.firstIndex { $0.key == a }!
-        return notes[from...].contains { !keys.contains($0.key!) } && keys.contains { step.before.has($0) && step.before.owner(of: $0) != owner }
+        return notes[from...].contains { !keys.contains($0.key) } && keys.contains { step.before.has($0) && step.before.owner(of: $0) != owner }
       },
       some("a move before a moving anchor with no staying note after it lands at the section's end") { step in
         guard case .move(let keys, .before(let a)) = step.action, keys.contains(a), let owner = step.before.owner(of: a) else { return false }
         let notes = step.before.sections[owner].notes
         let from = notes.firstIndex { $0.key == a }!
-        return notes[from...].allSatisfy { keys.contains($0.key!) } && step.before.sections != step.after.sections
+        return notes[from...].allSatisfy { keys.contains($0.key) } && step.before.sections != step.after.sections
       },
       some("a move to the slot below a note changes the board") { step in
         if case .move(_, .below) = step.action { step.before.sections != step.after.sections } else { false }
@@ -937,7 +960,7 @@ enum BoardOracle: Oracle {
       },
       some("a list copy of a note with a blank line and a continuation") { step in
         guard case .copy(let keys, true) = step.action else { return false }
-        return step.before.notes.contains { keys.contains($0.key!) && $0.text.contains("\n\n") && $0.text.split(separator: "\n").count > 1 }
+        return step.before.notes.contains { keys.contains($0.key) && $0.text.contains("\n\n") && $0.text.split(separator: "\n").count > 1 }
       },
       some("a plain copy of notes from two sections") { step in
         guard case .copy(let keys, false) = step.action else { return false }
@@ -945,7 +968,7 @@ enum BoardOracle: Oracle {
       },
       some("a list copy of a note with trailing blank lines") { step in
         guard case .copy(let keys, true) = step.action else { return false }
-        return step.before.notes.contains { keys.contains($0.key!) && $0.text.hasSuffix("\n") }
+        return step.before.notes.contains { keys.contains($0.key) && $0.text.hasSuffix("\n") }
       },
       some("the slot below a hidden note is none") { step in
         if case .slotBelow(let key, true) = step.action { step.before.notes.first { $0.key == key }?.done == true } else { false }
@@ -966,10 +989,10 @@ enum BoardOracle: Oracle {
 
   static var calibrations: [Calibration<BoardOracle>] {
     func rewriting(_ law: BoardLaw, _ wrong: String, _ rewrite: @escaping (BoardAction) -> BoardAction?) -> Calibration<BoardOracle> {
-      Calibration(law: law, wrong: wrong, answer: .driver { history, observe in drive(history, rewrite: rewrite, observe: observe) })
+      Calibration(law: law, wrong: wrong, answer: .driver { history, _, observe in drive(history, rewrite: rewrite, observe: observe) })
     }
     return [
-      Calibration(law: .invariant, wrong: "a board given an untitled section first gains another", answer: .driver { history, observe in
+      Calibration(law: .invariant, wrong: "a board given an untitled section first gains another", answer: .driver { history, _, observe in
         drive(history, extraUntitled: true, observe: observe)
       }),
       rewriting(.adds, "add always appends to the last section") { if case .add(let t, _, let key) = $0 { .add(t, to: nil, key: key) } else { $0 } },
@@ -981,8 +1004,8 @@ enum BoardOracle: Oracle {
       rewriting(.reorders, "reorder one index too far") { if case .reorder(let key, let index) = $0 { .reorder(key, to: index + 1) } else { $0 } },
       rewriting(.sections, "deleteSection that does nothing") { if case .deleteSection = $0 { nil } else { $0 } },
       Calibration(law: .filters, wrong: "a filter that answers the whole board", answer: .trace { history, observed in
-        observed.enumerated().map { index, seen in
-          guard index > 0, case .filter = history.actions[index - 1] else { return seen }
+        observed.map { seen in
+          guard case .action(let index) = seen.checkpoint, case .filter = history.actions[index] else { return seen }
           return Observed(checkpoint: seen.checkpoint, value: BoardSight(sections: seen.value.sections, answer: render(seen.value.sections)))
         }
       }),
@@ -994,7 +1017,7 @@ enum BoardOracle: Oracle {
     ]
   }
 
-  static func describe(_ setup: [SectionSight]) -> String { render(setup) }
+  static func describe(_ setup: [SectionSight<Int>]) -> String { render(setup) }
 
   static func show(_ value: BoardSight) -> String {
     render(value.sections) + (value.answer.map { " answering \($0.debugDescription)" } ?? "")

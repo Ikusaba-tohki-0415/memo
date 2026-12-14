@@ -58,10 +58,18 @@ enum SoupVocabulary: CaseIterable {
   }
 }
 
+enum Converted: CustomStringConvertible {
+  case markdown
+
+  var description: String { "the Markdown" }
+}
+
 enum HTMLShapeOracle: Oracle {
   typealias Setup = SoupVocabulary
   typealias Action = String
-  typealias Value = [String]
+  typealias Checkpoint = Converted
+  typealias Value = String
+  typealias Expectation = [HTMLShapeLaw]
   typealias Law = HTMLShapeLaw
 
   static let id = "html-shape"
@@ -69,13 +77,8 @@ enum HTMLShapeOracle: Oracle {
   static let seeds: [UInt64] = [7, 11, 13]
   static let runs = 600
 
-  static let checkpoints: [(name: String, law: HTMLShapeLaw)] = [
-    ("whitespace at the start", .trimmed), ("whitespace at the end", .trimmed), ("second blank lines outside code", .oneBlankLine),
-    ("lines ending in whitespace", .noTrailingWhitespace), ("stand-ins", .noStandIn), ("fences left open", .fencesClose),
-  ]
-
-  static func model(_ history: Run) -> [Expected<[String], HTMLShapeLaw>] {
-    checkpoints.map { Expected(checkpoint: $0.name, value: [], law: $0.law) }
+  static func model(_ history: Run) -> [Expected<Self>] {
+    [Expected(checkpoint: .markdown, value: HTMLShapeLaw.allCases, law: .trimmed)]
   }
 
   /// A fence line after any indentation, quote markers and list markers, by CommonMark: three or more backticks or
@@ -101,37 +104,38 @@ enum HTMLShapeOracle: Oracle {
     return (first, length, info.allSatisfy { $0 == " " || $0 == "\t" })
   }
 
-  static func shape(_ markdown: String) -> [(String, [String])] {
+  static func keeps(_ law: HTMLShapeLaw, _ markdown: String) -> Bool {
     let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
-    let numbered = { (index: Int) in "line \(index + 1): \(String(lines[index]).debugDescription)" }
-    var open: (character: Character, length: Int, line: Int)?
-    var secondBlanks: [String] = []
+    var open: (character: Character, length: Int)?
+    var secondBlank = false
     for (index, line) in lines.enumerated() {
       if let current = open {
         if let close = fence(line), close.bare, close.character == current.character, close.length >= current.length { open = nil }
       } else if let start = fence(line) {
-        open = (start.character, start.length, index)
+        open = (start.character, start.length)
       } else if index > 0, line.isEmpty, lines[index - 1].isEmpty {
-        secondBlanks.append("line \(index + 1)")
+        secondBlank = true
       }
     }
-    let edge = { (whitespace: Substring) in whitespace.isEmpty ? [] : [String(whitespace).debugDescription] }
-    return [
-      ("whitespace at the start", edge(markdown.prefix { $0.isWhitespace })),
-      ("whitespace at the end", edge(Substring(markdown.reversed().prefix { $0.isWhitespace }.reversed()))),
-      ("second blank lines outside code", secondBlanks),
-      ("lines ending in whitespace", lines.indices.filter { lines[$0].last == " " || lines[$0].last == "\t" }.map(numbered)),
-      ("stand-ins", markdown.unicodeScalars.filter { (0xE000...0xE002).contains($0.value) }.map { String(format: "U+%04X", $0.value) }),
-      ("fences left open", open.map { [numbered($0.line)] } ?? []),
-    ]
+    switch law {
+    case .trimmed: return markdown.first?.isWhitespace != true && markdown.last?.isWhitespace != true
+    case .oneBlankLine: return !secondBlank
+    case .noTrailingWhitespace: return !lines.contains { $0.last == " " || $0.last == "\t" }
+    case .noStandIn: return !markdown.unicodeScalars.contains { (0xE000...0xE002).contains($0.value) }
+    case .fencesClose: return open == nil
+    }
   }
 
-  static func drive(_ history: Run, _ observe: (String, [String]) -> Void) {
+  static func verdict(_ expected: Expected<Self>, _ observed: String) -> HTMLShapeLaw? {
+    expected.value.first { !keeps($0, observed) }
+  }
+
+  static func drive(_ history: Run, _ observe: (Converted, String) -> Void) {
     drive(history, convert: HTMLToMarkdown.convert, observe)
   }
 
-  static func drive(_ history: Run, convert: (String) -> String, _ observe: (String, [String]) -> Void) {
-    for (checkpoint, found) in shape(convert(history.actions.joined())) { observe(checkpoint, found) }
+  static func drive(_ history: Run, convert: (String) -> String, _ observe: (Converted, String) -> Void) {
+    observe(.markdown, convert(history.actions.joined()))
   }
 
   static func wellFormed(_ history: Run) -> Bool { history.actions.allSatisfy(history.setup.tokens.contains) }
@@ -185,7 +189,7 @@ enum HTMLShapeOracle: Oracle {
 
   static var calibrations: [Calibration<HTMLShapeOracle>] {
     let changed = { (change: @escaping (String) -> String) in
-      Calibration<HTMLShapeOracle>.Wrong.driver { history, observe in drive(history, convert: { change(HTMLToMarkdown.convert($0)) }, observe) }
+      Calibration<HTMLShapeOracle>.Wrong.driver { history, _, observe in drive(history, convert: { change(HTMLToMarkdown.convert($0)) }, observe) }
     }
     return [
       Calibration(law: .trimmed, wrong: "a converter that ends with a line break", answer: changed { $0 + "\n" }),
@@ -209,4 +213,6 @@ enum HTMLShapeOracle: Oracle {
 
   static func describe(_ vocabulary: SoupVocabulary) -> String { "\(vocabulary) soup" }
   static func describe(_ token: String) -> String { token.debugDescription }
+  static func show(_ markdown: String) -> String { markdown.debugDescription }
+  static func show(expected: [HTMLShapeLaw]) -> String { "Markdown that keeps \(expected.map { "\($0)" }.joined(separator: ", "))" }
 }

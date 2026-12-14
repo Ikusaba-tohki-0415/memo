@@ -81,7 +81,8 @@ enum StoreDisk: Equatable {
   case missing
   case folder
   case text(String, means: BoardSketch)
-  case bytes(Data, text: String?, means: BoardSketch?)
+  case bytes(Data, text: String, means: BoardSketch)
+  case undecodable(Data)
 }
 
 struct StoreSetup {
@@ -239,7 +240,7 @@ struct StoreModel {
     case .missing: file = .missing
     case .folder: file = .folder
     case .text(let text, _): file = fileLocked ? .unreadable : .bytes(Data(text.utf8))
-    case .bytes(let bytes, _, _): file = fileLocked ? .unreadable : .bytes(bytes)
+    case .bytes(let bytes, _, _), .undecodable(let bytes): file = fileLocked ? .unreadable : .bytes(bytes)
     }
     let link: String? = switch path {
     case .symlink: "real/notes.md"
@@ -283,7 +284,7 @@ struct StoreModel {
     case _ where fileLocked:
       failure = .unreadable
       return .unreadable
-    case .bytes(let bytes, _, nil):
+    case .undecodable(let bytes):
       if bytes != keptUndecodable, keep(bytes, as: "unreadable") { keptUndecodable = bytes }
       failure = .unreadable
       return .unreadable
@@ -295,7 +296,7 @@ struct StoreModel {
       if text != seen { law = takeIn(text, theirs) }
       if text.isEmpty && heldEmpty { law = .emptyRead }
       previous = Data(text.utf8)
-    case .bytes(let bytes, let text?, let theirs?):
+    case .bytes(let bytes, let text, let theirs):
       law = .encoding
       if text != seen {
         guard keep(bytes, as: "unreadable") else {
@@ -305,7 +306,6 @@ struct StoreModel {
         _ = takeIn(text, theirs)
       }
       rewrite = true
-    case .bytes: preconditionFailure("decoded bytes always carry their text and board")
     }
     guard rewrite || unsaved else {
       failure = nil
@@ -467,7 +467,7 @@ struct StoreModel {
     case .missing: .launch
     case .folder: .unreadable
     case _ where locked: .unreadable
-    case .bytes(_, nil, _): .unreadable
+    case .undecodable: .unreadable
     case .bytes: .encoding
     case .text: .launch
     }
@@ -514,7 +514,7 @@ final class StoreScene {
     case .missing: break
     case .folder: try? FileManager.default.createDirectory(at: target.appending(path: "inside"), withIntermediateDirectories: true)
     case .text(let text, _): FileManager.default.createFile(atPath: target.path, contents: Data(text.utf8))
-    case .bytes(let bytes, _, _): FileManager.default.createFile(atPath: target.path, contents: bytes)
+    case .bytes(let bytes, _, _), .undecodable(let bytes): FileManager.default.createFile(atPath: target.path, contents: bytes)
     }
   }
 
@@ -605,18 +605,21 @@ enum StoreOracle: Oracle {
   static let seeds: [UInt64] = [1, 2]
   static let runs = 40
 
-  static func model(_ history: Run) -> [Expected<StoreView, StoreLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var model = StoreModel(history.setup)
-    var expected = [Expected(checkpoint: "launch", value: model.view, law: StoreModel.launchLaw(history.setup.start, locked: history.setup.startLocked))]
+    var expected: [Expected<Self>] = [
+      Expected(checkpoint: .start, value: model.view, law: StoreModel.launchLaw(history.setup.start, locked: history.setup.startLocked))
+    ]
     for (index, action) in history.actions.enumerated() {
       let law = model.step(action)
-      expected.append(Expected(checkpoint: "action \(index)", value: model.view, law: law))
+      expected.append(Expected(checkpoint: .action(index), value: model.view, law: law))
     }
     return expected
   }
 
-  static func broken(_ expected: Expected<StoreView, StoreLaw>, observed: StoreView) -> StoreLaw {
+  static func verdict(_ expected: Expected<Self>, _ observed: StoreView) -> StoreLaw? {
     let want = expected.value
+    guard want != observed else { return nil }
     if want.firstRun != observed.firstRun { return .launch }
     if want.board != observed.board || want.file != observed.file || want.link != observed.link { return expected.law }
     if want.failure != observed.failure { return want.failure == .unreadable || observed.failure == .unreadable ? .unreadable : .failure }
@@ -632,9 +635,9 @@ enum StoreOracle: Oracle {
     return want.backup != observed.backup ? .backup : expected.law
   }
 
-  static func drive(_ history: Run, _ observe: (String, StoreView) -> Void) { drive(history, StoreDriver(), observe) }
+  static func drive(_ history: Run, _ observe: (Step, StoreView) -> Void) { drive(history, StoreDriver(), observe) }
 
-  static func drive(_ history: Run, _ driver: StoreDriver, _ observe: (String, StoreView) -> Void) {
+  static func drive(_ history: Run, _ driver: StoreDriver, _ observe: (Step, StoreView) -> Void) {
     withoutActuallyEscaping(observe) { observe in
       let handed = Handed(value: (history, driver, observe))
       MainActor.assumeIsolated { play(handed.value.0, handed.value.1, handed.value.2) }
@@ -643,17 +646,17 @@ enum StoreOracle: Oracle {
   }
 
   @MainActor
-  static func play(_ history: Run, _ driver: StoreDriver, _ observe: (String, StoreView) -> Void) {
+  static func play(_ history: Run, _ driver: StoreDriver, _ observe: (Step, StoreView) -> Void) {
     let scene = StoreScene(history.setup)
     defer { scene.clear() }
     driver.beforeLaunch(scene)
     scene.launch(fallbacks: driver.fallbacks)
     driver.afterEach(scene)
-    observe("launch", scene.view)
+    observe(.start, scene.view)
     for (index, action) in history.actions.enumerated() {
       if action == .relaunch { scene.launch(fallbacks: driver.fallbacks) } else { scene.play(action, undo: driver.undo) }
       driver.afterEach(scene)
-      observe("action \(index)", scene.view)
+      observe(.action(index), scene.view)
     }
   }
 
@@ -663,7 +666,7 @@ enum StoreOracle: Oracle {
     for action in history.actions {
       var fileThere: Bool {
         switch model.disk {
-        case .text, .bytes: true
+        case .text, .bytes, .undecodable: true
         case .missing, .folder: false
         }
       }
@@ -700,7 +703,7 @@ enum StoreOracle: Oracle {
   }
 
   static func undecodable(_ sketch: BoardSketch) -> StoreDisk {
-    .bytes(Data(sketch.markdown.utf8) + Data("- [ ] caf".utf8) + Data([0xE9]) + Data(" au lait\n".utf8), text: nil, means: nil)
+    .undecodable(Data(sketch.markdown.utf8) + Data("- [ ] caf".utf8) + Data([0xE9]) + Data(" au lait\n".utf8))
   }
 
   static func generate(_ random: inout Lcg) -> Run {
@@ -761,7 +764,7 @@ enum StoreOracle: Oracle {
     var actions: [StoreAction] = []
     func meaning() -> BoardSketch {
       switch model.disk {
-      case .text(_, let means), .bytes(_, _, let means?): means
+      case .text(_, let means), .bytes(_, _, let means): means
       default: model.base
       }
     }
@@ -826,7 +829,10 @@ enum StoreOracle: Oracle {
       }
       let texts = model.board.notes.map(\.text)
       let note = texts.isEmpty ? nil : texts[random.next(texts.count)]
-      let fileThere = { if case .text = model.disk { true } else if case .bytes = model.disk { true } else { false } }()
+      let fileThere = switch model.disk {
+      case .text, .bytes, .undecodable: true
+      case .missing, .folder: false
+      }
       var action: StoreAction?
       switch random.next(40) {
       case 0..<5:
@@ -913,10 +919,10 @@ extension StoreOracle {
         [.add("captured while unreadable", to: nil), .unlockFile, .flush]),
       named(
         "a notes file no known encoding reads back exactly is unreadable and never written over; its original is kept once, byte for byte, however often MEMO looks",
-        StoreSetup(path: .plain, start: .bytes(cafe, text: nil, means: nil)), [.add("captured meanwhile", to: nil), .flush, .flush]),
+        StoreSetup(path: .plain, start: .undecodable(cafe)), [.add("captured meanwhile", to: nil), .flush, .flush]),
       named(
         "notes captured while the file could not be decoded join the fixed file",
-        StoreSetup(path: .plain, start: .bytes(cafe, text: nil, means: nil)),
+        StoreSetup(path: .plain, start: .undecodable(cafe)),
         [.add("captured meanwhile", to: nil), .write(file(board(("Work", ["café au lait"])))), .flush]),
     ] + encodings.map { name, bytes in
       named("a \(name) notes file reads without loss, is rewritten as UTF-8, and its original is kept", StoreSetup(path: .plain, start: .bytes(bytes, text: japaneseText, means: japaneseBoard)), [])
@@ -972,7 +978,7 @@ extension StoreOracle {
         plain, [.add("b", to: "Work"), .flush, .add("c", to: "Work"), .flush, .relaunch, .add("d", to: "Work"), .flush]),
       named(
         "a file that is not UTF-8 is kept as its own copy and never replaces the good backup",
-        plain, [.add("b", to: "Work"), .flush, .relaunch, .add("c", to: "Work"), .flush, .write(.bytes(Data("- [ ] caf".utf8) + Data([0xE9]), text: nil, means: nil)), .relaunch]),
+        plain, [.add("b", to: "Work"), .flush, .relaunch, .add("c", to: "Work"), .flush, .write(.undecodable(Data("- [ ] caf".utf8) + Data([0xE9]))), .relaunch]),
       named(
         "undo takes back a whole run of 150 keystrokes at once, a long typing run leaves earlier undo history in place, and redo restores the whole run",
         ab, [.add("kept", to: nil)] + run + [.undo, .undo, .redo, .redo]),
@@ -1040,7 +1046,7 @@ extension StoreOracle {
         flush(step) && step.before.failure == .unreadable && step.after.failure == nil && step.law == .merge
       },
       some("an undecodable file is kept once across two looks") { step in
-        guard step.law == .unreadable, case .bytes(_, nil, _) = step.before.disk else { return false }
+        guard step.law == .unreadable, case .undecodable = step.before.disk else { return false }
         return step.before.keptUndecodable != nil && !keptKind(step, "unreadable")
       },
       some("a file in another encoding is converted") { step in step.law == .encoding && keptKind(step, "unreadable") },
@@ -1072,17 +1078,18 @@ extension StoreOracle {
 
   static var calibrations: [Calibration<StoreOracle>] {
     func corrupting(_ law: StoreLaw, _ change: @escaping (inout StoreView) -> Void) -> Calibration<StoreOracle>.Wrong {
-      .driver { history, observe in
-        for expected in model(history) {
-          var value = expected.value
-          if expected.law == law { change(&value) }
-          observe(expected.checkpoint, value)
+      .trace { history, production in
+        let laws = Dictionary(uniqueKeysWithValues: model(history).map { ($0.checkpoint, $0.law) })
+        return production.map { seen in
+          var value = seen.value
+          if laws[seen.checkpoint] == law { change(&value) }
+          return Observed(checkpoint: seen.checkpoint, value: value)
         }
       }
     }
     let tamper = { (view: inout StoreView) in view.board.sections.append(SectionSketch(title: "tampered")) }
     return [
-      Calibration(law: .launch, wrong: "an empty file where nothing was", answer: .driver { history, observe in
+      Calibration(law: .launch, wrong: "an empty file where nothing was", answer: .driver { history, _, observe in
         drive(history, StoreDriver(beforeLaunch: { scene in
           if !FileManager.default.fileExists(atPath: scene.target.path) {
             try? FileManager.default.createDirectory(at: scene.folder, withIntermediateDirectories: true)
@@ -1090,7 +1097,7 @@ extension StoreOracle {
           }
         }), observe)
       }),
-      Calibration(law: .history, wrong: "undo that does nothing", answer: .driver { history, observe in drive(history, StoreDriver(undo: false), observe) }),
+      Calibration(law: .history, wrong: "undo that does nothing", answer: .driver { history, _, observe in drive(history, StoreDriver(undo: false), observe) }),
       Calibration(law: .save, wrong: "a save that writes something else", answer: corrupting(.save) { $0.file = .bytes(Data("tampered".utf8)) }),
       Calibration(law: .outside, wrong: "an outside edit shown with an extra section", answer: corrupting(.outside, tamper)),
       Calibration(law: .merge, wrong: "a merge shown with an extra section", answer: corrupting(.merge, tamper)),
@@ -1098,8 +1105,8 @@ extension StoreOracle {
       Calibration(law: .unreadable, wrong: "an unreadable file reported as fine", answer: corrupting(.unreadable) { $0.failure = nil }),
       Calibration(law: .encoding, wrong: "a converted file shown with an extra section", answer: corrupting(.encoding, tamper)),
       Calibration(law: .failure, wrong: "a failed save not reported", answer: corrupting(.failure) { $0.failure = nil }),
-      Calibration(law: .unsaved, wrong: "no fallback folders", answer: .driver { history, observe in drive(history, StoreDriver(fallbacks: false), observe) }),
-      Calibration(law: .backup, wrong: "a store that keeps no backup", answer: .driver { history, observe in
+      Calibration(law: .unsaved, wrong: "no fallback folders", answer: .driver { history, _, observe in drive(history, StoreDriver(fallbacks: false), observe) }),
+      Calibration(law: .backup, wrong: "a store that keeps no backup", answer: .driver { history, _, observe in
         drive(history, StoreDriver(afterEach: { scene in try? FileManager.default.removeItem(atPath: scene.target.path + ".bak") }), observe)
       }),
       Calibration(law: .editAcross, wrong: "a saved edit shown with an extra section", answer: corrupting(.editAcross, tamper)),
@@ -1115,7 +1122,8 @@ extension StoreOracle {
     case .missing: "nothing"
     case .folder: "a folder"
     case .text(let text, _): "text \(String(reflecting: text))"
-    case .bytes(let bytes, let text, _): text.map { "\(bytes.count) bytes of \(String(reflecting: $0)) in another encoding" } ?? "\(bytes.count) undecodable bytes"
+    case .bytes(let bytes, let text, _): "\(bytes.count) bytes of \(String(reflecting: text)) in another encoding"
+    case .undecodable(let bytes): "\(bytes.count) undecodable bytes"
     }
   }
 

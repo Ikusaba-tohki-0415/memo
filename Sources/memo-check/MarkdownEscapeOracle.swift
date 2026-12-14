@@ -49,11 +49,10 @@ struct EscapePiece {
   let law: MarkdownEscapeLaw
 }
 
-struct EscapeView: Equatable {
-  let text: String
-  var pieces: [EscapePiece] = []
+enum EscapeCheckpoint: String, CustomStringConvertible {
+  case escaped, card
 
-  static func == (left: EscapeView, right: EscapeView) -> Bool { left.text == right.text }
+  var description: String { rawValue }
 }
 
 private let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
@@ -61,7 +60,9 @@ private let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 enum MarkdownEscapeOracle: Oracle {
   typealias Setup = EscapeCall
   typealias Action = Character
-  typealias Value = EscapeView
+  typealias Checkpoint = EscapeCheckpoint
+  typealias Value = String
+  typealias Expectation = [EscapePiece]
   typealias Law = MarkdownEscapeLaw
 
   static let id = "markdown-escape"
@@ -144,9 +145,9 @@ enum MarkdownEscapeOracle: Oracle {
 
   static let cardPrefix = "x"
 
-  static func model(_ history: Run) -> [Expected<EscapeView, MarkdownEscapeLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let pieces = pieces(history)
-    let escaped = Expected(checkpoint: "escaped", value: EscapeView(text: pieces.map(\.output).joined(), pieces: pieces), law: MarkdownEscapeLaw.leftAlone)
+    let escaped = Expected<Self>(checkpoint: .escaped, value: pieces, law: .leftAlone)
     let written = text(history)
     guard drawnByCard(history.setup, written) else { return [escaped] }
     let paragraphs: [String]
@@ -160,13 +161,15 @@ enum MarkdownEscapeOracle: Oracle {
       }
       paragraphs = runs.filter { !$0.isEmpty }.map { $0.joined(separator: "\n") }
     }
-    return [escaped, Expected(checkpoint: "card", value: EscapeView(text: paragraphs.map { "¶" + $0 }.joined()), law: .rendersAsWritten)]
+    let card = EscapePiece(output: paragraphs.map { "¶" + $0 }.joined(), law: .rendersAsWritten)
+    return [escaped, Expected(checkpoint: .card, value: [card], law: .rendersAsWritten)]
   }
 
-  static func broken(_ expected: Expected<EscapeView, MarkdownEscapeLaw>, observed: EscapeView) -> MarkdownEscapeLaw {
-    let got = Array(observed.text)
+  static func verdict(_ expected: Expected<Self>, _ observed: String) -> MarkdownEscapeLaw? {
+    guard expected.value.map(\.output).joined() != observed else { return nil }
+    let got = Array(observed)
     var at = 0
-    for piece in expected.value.pieces {
+    for piece in expected.value {
       let want = Array(piece.output)
       if Array(got.dropFirst(at).prefix(want.count)) != want { return piece.law }
       at += want.count
@@ -190,17 +193,17 @@ enum MarkdownEscapeOracle: Oracle {
     }.joined()
   }
 
-  static func drive(_ history: Run, _ observe: (String, EscapeView) -> Void) { drive(history, escape: production, observe) }
+  static func drive(_ history: Run, _ observe: (EscapeCheckpoint, String) -> Void) { drive(history, escape: production, observe) }
 
   static func drive(
-    _ history: Run, escape: (EscapeCall, String) -> String, drawn: ((String) -> String)? = nil, _ observe: (String, EscapeView) -> Void
+    _ history: Run, escape: (EscapeCall, String) -> String, drawn: ((String) -> String)? = nil, _ observe: (EscapeCheckpoint, String) -> Void
   ) {
     let written = text(history)
     let escaped = escape(history.setup, written)
-    observe("escaped", EscapeView(text: escaped))
+    observe(.escaped, escaped)
     guard drawnByCard(history.setup, written) else { return }
     let shown = drawn?(written) ?? escaped
-    observe("card", EscapeView(text: card(history.setup == .midLine ? cardPrefix + shown : shown)))
+    observe(.card, card(history.setup == .midLine ? cardPrefix + shown : shown))
   }
 
   static func wellFormed(_ history: Run) -> Bool { history.setup == .lines || !history.actions.contains(where: isBreak) }
@@ -323,28 +326,28 @@ enum MarkdownEscapeOracle: Oracle {
 
   static var calibrations: [Calibration<MarkdownEscapeOracle>] {
     [
-      Calibration(law: .rendersAsWritten, wrong: "a card shown the text before it is escaped", answer: .driver { history, observe in
+      Calibration(law: .rendersAsWritten, wrong: "a card shown the text before it is escaped", answer: .driver { history, _, observe in
         drive(history, escape: production, drawn: { $0 }, observe)
       }),
       Calibration(law: .inlineSyntax, wrong: "an escape that leaves * alone", answer: .trace { _, observed in
-        observed.map { $0.checkpoint == "escaped" ? Observed(checkpoint: $0.checkpoint, value: EscapeView(text: $0.value.text.replacingOccurrences(of: "\\*", with: "*"))) : $0 }
+        observed.map { $0.checkpoint == .escaped ? Observed(checkpoint: $0.checkpoint, value: $0.value.replacingOccurrences(of: "\\*", with: "*")) : $0 }
       }),
-      Calibration(law: .backslash, wrong: "an escape that leaves a trailing backslash single", answer: .driver { history, observe in
+      Calibration(law: .backslash, wrong: "an escape that leaves a trailing backslash single", answer: .driver { history, _, observe in
         drive(history, escape: { call, text in
           let escaped = production(call, text)
           return call != .lines && text.hasSuffix("\\") ? String(escaped.dropLast()) : escaped
         }, observe)
       }),
-      Calibration(law: .lineStart, wrong: "an escape that ignores where a line starts", answer: .driver { history, observe in
+      Calibration(law: .lineStart, wrong: "an escape that ignores where a line starts", answer: .driver { history, _, observe in
         drive(history, escape: { _, text in lines(text).map { MarkdownEscape.text(String($0), atLineStart: false) }.joined(separator: "\n") }, observe)
       }),
-      Calibration(law: .leftAlone, wrong: "an escape that backslashes every ASCII punctuation character", answer: .driver { history, observe in
+      Calibration(law: .leftAlone, wrong: "an escape that backslashes every ASCII punctuation character", answer: .driver { history, _, observe in
         drive(history, escape: { call, text in
           let all = text.map { asciiPunctuation.contains($0) ? "\\\($0)" : String($0) }.joined()
           return call == .lines ? lines(all).map { String($0) }.joined(separator: "\n") : all
         }, observe)
       }),
-      Calibration(law: .eachLine, wrong: "lines() that keeps each line's own CR or CRLF", answer: .driver { history, observe in
+      Calibration(law: .eachLine, wrong: "lines() that keeps each line's own CR or CRLF", answer: .driver { history, _, observe in
         drive(history, escape: { call, text in
           guard call == .lines else { return production(call, text) }
           var escaped = ""
@@ -372,5 +375,6 @@ enum MarkdownEscapeOracle: Oracle {
   }
 
   static func describe(_ character: Character) -> String { String(character).debugDescription }
-  static func show(_ value: EscapeView) -> String { value.text.debugDescription }
+  static func show(_ value: String) -> String { value.debugDescription }
+  static func show(expected: [EscapePiece]) -> String { show(expected.map(\.output).joined()) }
 }

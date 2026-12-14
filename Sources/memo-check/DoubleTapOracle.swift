@@ -158,14 +158,14 @@ enum DoubleTapOracle: Oracle {
     return .onlyCompletion
   }
 
-  static func model(_ history: Run) -> [Expected<Bool, DoubleTapLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let judged = judged(history)
     return history.actions.indices.map { index in
-      Expected(checkpoint: "event \(index)", value: judged[index]?.fires ?? false, law: law(judged[index]))
+      Expected(checkpoint: .action(index), value: judged[index]?.fires ?? false, law: law(judged[index]))
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, Bool) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, Bool) -> Void) {
     drive(history, detector: detector(history.setup), observe)
   }
 
@@ -174,10 +174,10 @@ enum DoubleTapOracle: Oracle {
     return DoubleTapDetector(modifier: setup.modifier, maxHold: timing.maxHold, maxGap: timing.maxGap)
   }
 
-  static func drive(_ history: Run, detector: DoubleTapDetector, feeding: (KeyInput) -> KeyInput? = { $0 }, _ observe: (String, Bool) -> Void) {
+  static func drive(_ history: Run, detector: DoubleTapDetector, feeding: (KeyInput) -> KeyInput? = { $0 }, _ observe: (Step, Bool) -> Void) {
     var detector = detector
     for (index, input) in history.actions.enumerated() {
-      observe("event \(index)", feeding(input).map { detector.feed($0) } ?? false)
+      observe(.action(index), feeding(input).map { detector.feed($0) } ?? false)
     }
   }
 
@@ -350,18 +350,18 @@ enum DoubleTapOracle: Oracle {
       Calibration(law: .completes, wrong: "each double tap reported one event late", answer: .trace { _, observed in
         observed.indices.map { Observed(checkpoint: observed[$0].checkpoint, value: $0 > 0 && observed[$0 - 1].value) }
       }),
-      Calibration(law: .hold, wrong: "a detector that allows 0.1 s more hold", answer: .driver { history, observe in
+      Calibration(law: .hold, wrong: "a detector that allows 0.1 s more hold", answer: .driver { history, _, observe in
         let timing = limits(history.setup)
         drive(history, detector: DoubleTapDetector(modifier: history.setup.modifier, maxHold: timing.maxHold + 0.1, maxGap: timing.maxGap), observe)
       }),
-      Calibration(law: .gap, wrong: "a detector that allows 0.15 s more gap", answer: .driver { history, observe in
+      Calibration(law: .gap, wrong: "a detector that allows 0.15 s more gap", answer: .driver { history, _, observe in
         let timing = limits(history.setup)
         drive(history, detector: DoubleTapDetector(modifier: history.setup.modifier, maxHold: timing.maxHold, maxGap: timing.maxGap + 0.15), observe)
       }),
-      Calibration(law: .interrupted, wrong: "a detector that never hears other input", answer: .driver { history, observe in
+      Calibration(law: .interrupted, wrong: "a detector that never hears other input", answer: .driver { history, _, observe in
         drive(history, detector: detector(history.setup), feeding: { if case .otherInput = $0 { nil } else { $0 } }, observe)
       }),
-      Calibration(law: .alone, wrong: "a detector told nothing about other modifiers held", answer: .driver { history, observe in
+      Calibration(law: .alone, wrong: "a detector told nothing about other modifiers held", answer: .driver { history, _, observe in
         drive(history, detector: detector(history.setup), feeding: { input in
           if case .modifierDown(let key, let time, _) = input { .modifierDown(key, at: time, alongside: []) } else { input }
         }, observe)

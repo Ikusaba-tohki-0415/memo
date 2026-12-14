@@ -52,20 +52,32 @@ enum DrawingSave {
   case flush
 }
 
-struct NotePosition: Equatable {
-  let section: Int
-  let index: Int
+enum NotePlace: Equatable {
+  case at(section: Int, index: Int)
+  case offBoard
 }
 
 enum DeskAnswer: Equatable {
   case none
-  case saved(names: [String], note: NotePosition?)
+  case saved(names: [String], note: NotePlace?)
   case written([Shelf])
+}
+
+enum FolderFile: Equatable, CustomStringConvertible {
+  case picture(Int)
+  case notAPicture
+
+  var description: String {
+    switch self {
+    case .picture(let index): "picture \(index)"
+    case .notAPicture: "not a picture"
+    }
+  }
 }
 
 struct DeskView: Equatable {
   var shelves: [Shelf]
-  var folder: [String: Int]
+  var folder: [String: FolderFile]
   var answer: DeskAnswer
 }
 
@@ -105,7 +117,7 @@ enum NoteLaw: OracleLaw {
 
 struct DeskModel {
   var shelves: [Shelf]
-  var folder: [String: Int] = [:]
+  var folder: [String: FolderFile] = [:]
   var past: [[Shelf]] = []
   var future: [[Shelf]] = []
   var tags: Set<String> = []
@@ -128,7 +140,7 @@ struct DeskModel {
       if when.day != moment.day { tags.insert("a stamp rolls over into the next day") }
       if when.year != moment.year { tags.insert("a stamp rolls over into the next year") }
       if when.month == 2, when.day == 29 { tags.insert("a stamp on a leap day") }
-      folder[name] = picture
+      folder[name] = .picture(picture)
       let target: Int
       switch aim {
       case .section(let index):
@@ -143,7 +155,7 @@ struct DeskModel {
       past.append(shelves)
       future = []
       shelves[target].notes.append("![](attachments/\(name))")
-      return (.saved(names: [name], note: NotePosition(section: target, index: shelves[target].notes.count - 1)), .placed)
+      return (.saved(names: [name], note: .at(section: target, index: shelves[target].notes.count - 1)), .placed)
     case .saveNothing:
       tags.insert("nothing to reference adds no note")
       return (.saved(names: [], note: nil), .nothing)
@@ -201,19 +213,20 @@ enum DrawingNoteOracle: Oracle {
     }
   }
 
-  static func model(_ history: Run) -> [Expected<DeskView, NoteLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var model = DeskModel(shelves: history.setup.shelves)
-    var expected = [Expected(checkpoint: "start", value: model.view, law: NoteLaw.placed)]
+    var expected: [Expected<Self>] = [Expected(checkpoint: .start, value: model.view, law: .placed)]
     for (index, action) in history.actions.enumerated() {
       let (answer, law) = model.apply(action, at: history.setup.moment)
       var view = model.view
       view.answer = answer
-      expected.append(Expected(checkpoint: "action \(index)", value: view, law: law))
+      expected.append(Expected(checkpoint: .action(index), value: view, law: law))
     }
     return expected
   }
 
-  static func broken(_ expected: Expected<DeskView, NoteLaw>, observed: DeskView) -> NoteLaw {
+  static func verdict(_ expected: Expected<Self>, _ observed: DeskView) -> NoteLaw? {
+    guard expected.value != observed else { return nil }
     guard expected.law == .placed else { return expected.law }
     if case .saved(let names, _) = expected.value.answer, case .saved(let seen, _) = observed.answer, names != seen { return .named }
     return expected.value.folder != observed.folder ? .named : .placed
@@ -245,9 +258,9 @@ enum DrawingNoteOracle: Oracle {
     var skipFlush = false
   }
 
-  static func drive(_ history: Run, _ observe: (String, DeskView) -> Void) { drive(history, as: Save(), observe) }
+  static func drive(_ history: Run, _ observe: (Step, DeskView) -> Void) { drive(history, as: Save(), observe) }
 
-  static func drive(_ history: Run, as wrong: Save, _ observe: (String, DeskView) -> Void) {
+  static func drive(_ history: Run, as wrong: Save, _ observe: (Step, DeskView) -> Void) {
     let dir = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/drawing-note-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -257,14 +270,14 @@ enum DrawingNoteOracle: Oracle {
     let start = Calendar(identifier: .gregorian).date(
       from: DateComponents(year: m.year, month: m.month, day: m.day, hour: m.hour, minute: m.minute, second: m.second))!
     let actions = history.actions
-    var views: [(String, DeskView)] = []
+    var views: [(Step, DeskView)] = []
     MainActor.assumeIsolated {
       let store = BoardStore(fileURL: url, fallbackFolders: [dir])
       @MainActor func view(_ answer: DeskAnswer) -> DeskView {
         let folder = store.attachments.url
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         let files = Dictionary(uniqueKeysWithValues: names.map { name in
-          (name, FileManager.default.contents(atPath: folder.appending(path: name).path).flatMap { pictures.firstIndex(of: $0) } ?? -1)
+          (name, FileManager.default.contents(atPath: folder.appending(path: name).path).flatMap { pictures.firstIndex(of: $0) }.map(FolderFile.picture) ?? .notAPicture)
         })
         return DeskView(shelves: store.board.sections.map { Shelf(title: $0.title, notes: $0.notes.map(\.text)) }, folder: files, answer: answer)
       }
@@ -274,17 +287,16 @@ enum DrawingNoteOracle: Oracle {
         case .gone: SectionID()
         }
       }
+      @MainActor func place(_ id: NoteID) -> NotePlace {
+        store.board.sections.enumerated().lazy.compactMap { s, sec in sec.notes.firstIndex { $0.id == id }.map { NotePlace.at(section: s, index: $0) } }.first
+          ?? .offBoard
+      }
       @MainActor func save(_ picture: Int, after: Int, to aim: Aim) -> DeskAnswer {
         let date = wrong.date(start.addingTimeInterval(TimeInterval(after)))
         let added = store.attachments.addAll([.image(pictures[picture], title: "Drawing", at: date)]).added
-        let note = store.addNote(referencing: added, to: section(aim))
-        let slot = note.map { id in
-          store.board.sections.enumerated().lazy.compactMap { s, sec in sec.notes.firstIndex { $0.id == id }.map { NotePosition(section: s, index: $0) } }.first
-            ?? NotePosition(section: -1, index: -1)
-        }
-        return .saved(names: added.map(\.name), note: slot)
+        return .saved(names: added.map(\.name), note: store.addNote(referencing: added, to: section(aim)).map(place))
       }
-      views.append(("start", view(.none)))
+      views.append((.start, view(.none)))
       for (index, action) in actions.enumerated() {
         let answer: DeskAnswer
         switch action {
@@ -293,8 +305,7 @@ enum DrawingNoteOracle: Oracle {
           if wrong.nothingSaves {
             answer = save(0, after: 0, to: aim)
           } else {
-            let note = store.addNote(referencing: store.attachments.addAll([]).added, to: section(aim))
-            answer = .saved(names: [], note: note.map { _ in NotePosition(section: -1, index: -1) })
+            answer = .saved(names: [], note: store.addNote(referencing: store.attachments.addAll([]).added, to: section(aim)).map(place))
           }
         case .undo:
           if !wrong.skipUndo { store.undo() }
@@ -306,7 +317,7 @@ enum DrawingNoteOracle: Oracle {
           if !wrong.skipFlush { store.flush() }
           answer = .written(readBack(read(url) ?? ""))
         }
-        views.append(("action \(index)", view(answer)))
+        views.append((.action(index), view(answer)))
       }
     }
     for (checkpoint, value) in views { observe(checkpoint, value) }
@@ -369,7 +380,7 @@ enum DrawingNoteOracle: Oracle {
       var save = Save()
       change(&save)
       let fixedSave = save
-      return .driver { history, observe in drive(history, as: fixedSave, observe) }
+      return .driver { history, _, observe in drive(history, as: fixedSave, observe) }
     }
     return [
       Calibration(law: .named, wrong: "a drawing stamped a second late", answer: wrong { $0.date = { $0.addingTimeInterval(1) } }),
@@ -386,7 +397,7 @@ enum DrawingNoteOracle: Oracle {
   }
 
   static func show(_ view: DeskView) -> String {
-    let folder = view.folder.sorted { $0.key < $1.key }.map { "\($0.key)=picture \($0.value)" }
+    let folder = view.folder.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
     return "sections \(view.shelves.map { "\($0.title ?? "(untitled)") \($0.notes)" }), folder \(folder), answer \(view.answer)"
   }
 }

@@ -116,9 +116,22 @@ private func press(_ key: Key, _ ms: UInt64) -> KeyEvent { .press(key, at: 1_000
 private func release(_ key: Key, _ ms: UInt64) -> KeyEvent { .release(key, at: 1_000_000_000 + ms * 1_000_000) }
 private func other(_ ms: UInt64) -> KeyEvent { .other(at: 1_000_000_000 + ms * 1_000_000) }
 
+enum KeyCheckpoint: Hashable, CustomStringConvertible {
+  case event(Int)
+  case replay(Int)
+
+  var description: String {
+    switch self {
+    case .event(let index): "event \(index)"
+    case .replay(let index): "replay \(index)"
+    }
+  }
+}
+
 enum KeyGesturesOracle: Oracle {
   typealias Setup = KeySetup
   typealias Action = KeyEvent
+  typealias Checkpoint = KeyCheckpoint
   typealias Value = KeyGesture?
   typealias Law = KeyGesturesLaw
 
@@ -200,7 +213,7 @@ enum KeyGesturesOracle: Oracle {
     !history.actions.contains { if case .other = $0 { true } else { false } }
   }
 
-  static func model(_ history: Run) -> [Expected<KeyGesture?, KeyGesturesLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let judged = judged(history)
     let live = history.actions.indices.map { index in
       let gesture = gesture(judged, at: index)
@@ -209,13 +222,14 @@ enum KeyGesturesOracle: Oracle {
         else if judged.command[index] != nil { .commandTap }
         else if judged.chords[index] != nil { .chord }
         else { .captureTap }
-      return Expected(checkpoint: "event \(index)", value: gesture, law: law)
+      return Expected<Self>(checkpoint: .event(index), value: gesture, law: law)
     }
     guard replays(history) else { return live }
-    return live + live.indices.map { Expected(checkpoint: "replay \($0)", value: live[$0].value, law: .replay) }
+    return live + live.indices.map { Expected<Self>(checkpoint: .replay($0), value: live[$0].value, law: .replay) }
   }
 
-  static func broken(_ expected: Expected<KeyGesture?, KeyGesturesLaw>, observed: KeyGesture?) -> KeyGesturesLaw {
+  static func verdict(_ expected: Expected<Self>, _ observed: KeyGesture?) -> KeyGesturesLaw? {
+    guard expected.value != observed else { return nil }
     guard expected.law != .replay, let involved = expected.value ?? observed else { return expected.law }
     return law(of: involved)
   }
@@ -239,22 +253,22 @@ enum KeyGesturesOracle: Oracle {
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, KeyGesture?) -> Void) {
+  static func drive(_ history: Run, _ observe: (KeyCheckpoint, KeyGesture?) -> Void) {
     drive(history, capture: Modifier(captureSetting: history.setup.captureSetting), observe)
   }
 
-  static func drive(_ history: Run, capture: Modifier, replayClock: (UInt64) -> UInt64 = { $0 }, _ observe: (String, KeyGesture?) -> Void) {
+  static func drive(_ history: Run, capture: Modifier, replayClock: (UInt64) -> UInt64 = { $0 }, _ observe: (KeyCheckpoint, KeyGesture?) -> Void) {
     let recorded = recording(history)
     var gestures = KeyGestures(modifier: capture)
     for (index, event) in history.actions.enumerated() {
       let made =
         if let key = recorded[index] { gestures.flagsChanged(keyCode: key.keyCode, flags: key.flags, at: TimeInterval(key.t) / 1e9) }
         else { gestures.otherInput(at: TimeInterval(event.time) / 1e9) }
-      observe("event \(index)", made)
+      observe(.event(index), made)
     }
     guard replays(history) else { return }
     let replayed = KeyGestures.replay(recorded.compactMap { $0 }.map { RecordedKey(keyCode: $0.keyCode, flags: $0.flags, t: replayClock($0.t)) }, modifier: capture)
-    for index in history.actions.indices { observe("replay \(index)", replayed.first { $0.index == index }?.gesture) }
+    for index in history.actions.indices { observe(.replay(index), replayed.first { $0.index == index }?.gesture) }
   }
 
   static func wellFormed(_ history: Run) -> Bool {
@@ -544,12 +558,12 @@ enum KeyGesturesOracle: Oracle {
       .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: $0.value == from ? to : $0.value) } }
     }
     return [
-      Calibration(law: .captureTap, wrong: "a key tap that ignores the stored setting", answer: .driver { history, observe in
+      Calibration(law: .captureTap, wrong: "a key tap that ignores the stored setting", answer: .driver { history, _, observe in
         drive(history, capture: .shift, observe)
       }),
       Calibration(law: .commandTap, wrong: "a router that sends a Command double tap to capture", answer: swapped(.commandDoubleTap, .doubleTap)),
       Calibration(law: .chord, wrong: "a router that forgets Command at the chord", answer: swapped(.commandBothShifts, .bothShifts)),
-      Calibration(law: .replay, wrong: "a replay that reads timestamps as microseconds", answer: .driver { history, observe in
+      Calibration(law: .replay, wrong: "a replay that reads timestamps as microseconds", answer: .driver { history, _, observe in
         drive(history, capture: Modifier(captureSetting: history.setup.captureSetting), replayClock: { $0 / 1000 }, observe)
       }),
     ]

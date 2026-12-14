@@ -62,10 +62,10 @@ enum NotesLockOracle: Oracle {
   static let seeds: [UInt64] = [1]
   static let runs = 30
 
-  static func model(_ history: Run) -> [Expected<Bool, NotesLockLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var holder: [LockPath: (start: Int, path: LockPath)] = [:]
     var freed = Set<LockPath>()
-    var expected: [Expected<Bool, NotesLockLaw>] = []
+    var expected: [Expected<Self>] = []
     for (index, action) in history.actions.enumerated() {
       switch action {
       case .start(let path), .ask(let path):
@@ -76,7 +76,7 @@ enum NotesLockOracle: Oracle {
           else if let held { held.path == path ? .exclusive : .symlink }
           else if freed.contains(path.file) { .released }
           else { path == .link ? .symlink : .exclusive }
-        expected.append(Expected(checkpoint: "action \(index)", value: held == nil, law: law))
+        expected.append(Expected(checkpoint: .action(index), value: held == nil, law: law))
       case .quit(let started):
         for (file, held) in holder where held.start == started {
           holder[file] = nil
@@ -87,12 +87,14 @@ enum NotesLockOracle: Oracle {
     return expected
   }
 
-  static func drive(_ history: Run, _ observe: (String, Bool) -> Void) {
-    drive(history, start: { NotesLock(notesURL: $0) }, quit: true, asking: true, observe)
+  static func drive(_ history: Run, _ observe: (Step, Bool) -> Void) {
+    drive(history, start: { NotesLock(notesURL: $0) }, quit: true, reusing: [], observe)
   }
 
-  static func drive(_ history: Run, start: (URL) -> NotesLock?, quit: Bool, asking: Bool = false, _ observe: (String, Bool) -> Void) {
-    let answers = asking ? [:] : Dictionary(uniqueKeysWithValues: model(history).map { ($0.checkpoint, $0.value) })
+  static func drive(
+    _ history: Run, start: (URL) -> NotesLock?, quit: Bool, reusing production: [Observed<Self>], _ observe: (Step, Bool) -> Void
+  ) {
+    let answers = Dictionary(production.map { ($0.checkpoint, $0.value) }) { first, _ in first }
     let dir = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/lock-oracle/\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -104,9 +106,9 @@ enum NotesLockOracle: Oracle {
       case .start(let path):
         let lock = path == .fifo ? quietly { start(dir.appending(path: path.name)) } : start(dir.appending(path: path.name))
         if let lock { running[index] = lock }
-        observe("action \(index)", lock != nil)
+        observe(.action(index), lock != nil)
       case .quit(let started): if quit { running[started] = nil }
-      case .ask(let path): observe("action \(index)", answers["action \(index)"] ?? otherProcessCanLock(dir.appending(path: path.name)))
+      case .ask(let path): observe(.action(index), answers[.action(index)] ?? otherProcessCanLock(dir.appending(path: path.name)))
       }
     }
     withExtendedLifetime(running) {}
@@ -197,7 +199,7 @@ enum NotesLockOracle: Oracle {
 
   static var calibrations: [Calibration<NotesLockOracle>] {
     [
-      Calibration(law: .exclusive, wrong: "a second MEMO on other.md given a lock of its own", answer: .driver { history, observe in
+      Calibration(law: .exclusive, wrong: "a second MEMO on other.md given a lock of its own", answer: .driver { history, production, observe in
         let elsewhere = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/lock-oracle/\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: elsewhere) }
         var started: [String: Int] = [:]
@@ -206,18 +208,18 @@ enum NotesLockOracle: Oracle {
           started[name, default: 0] += 1
           let again = started[name]! > 1 && name == LockPath.other.name
           return NotesLock(notesURL: again ? elsewhere.appending(path: "\(started[name]!)/\(name)") : url)
-        }, quit: true, observe)
+        }, quit: true, reusing: production, observe)
       }),
-      Calibration(law: .symlink, wrong: "a lock that does not follow the link", answer: .driver { history, observe in
+      Calibration(law: .symlink, wrong: "a lock that does not follow the link", answer: .driver { history, production, observe in
         drive(history, start: { url in
           NotesLock(notesURL: url.lastPathComponent == LockPath.link.name ? url.deletingLastPathComponent().appending(path: "link-itself.md") : url)
-        }, quit: true, observe)
+        }, quit: true, reusing: production, observe)
       }),
-      Calibration(law: .released, wrong: "a lock kept after its MEMO quits", answer: .driver { history, observe in
-        drive(history, start: { NotesLock(notesURL: $0) }, quit: false, observe)
+      Calibration(law: .released, wrong: "a lock kept after its MEMO quits", answer: .driver { history, production, observe in
+        drive(history, start: { NotesLock(notesURL: $0) }, quit: false, reusing: production, observe)
       }),
-      Calibration(law: .unlockable, wrong: "an unlockable lock file taken for a second MEMO", answer: .driver { history, observe in
-        drive(history, start: { url in url.lastPathComponent == LockPath.fifo.name ? nil : NotesLock(notesURL: url) }, quit: true, observe)
+      Calibration(law: .unlockable, wrong: "an unlockable lock file taken for a second MEMO", answer: .driver { history, production, observe in
+        drive(history, start: { url in url.lastPathComponent == LockPath.fifo.name ? nil : NotesLock(notesURL: url) }, quit: true, reusing: production, observe)
       }),
     ]
   }

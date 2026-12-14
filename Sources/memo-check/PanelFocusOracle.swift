@@ -92,7 +92,7 @@ enum PanelFocusOracle: Oracle {
     }
   }
 
-  static func model(_ history: Run) -> [Expected<PanelFocusView, PanelFocusLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var place = history.setup.start
     var pressed: FocusPlace?
     return history.actions.enumerated().map { index, action in
@@ -112,12 +112,13 @@ enum PanelFocusOracle: Oracle {
         }
         pressed = nil
       }
-      return Expected(checkpoint: "action \(index)", value: view(place), law: law)
+      return Expected(checkpoint: .action(index), value: view(place), law: law)
     }
   }
 
-  static func broken(_ expected: Expected<PanelFocusView, PanelFocusLaw>, observed: PanelFocusView) -> PanelFocusLaw {
-    expected.value.focus == observed.focus ? .field : expected.law
+  static func verdict(_ expected: Expected<Self>, _ observed: PanelFocusView) -> PanelFocusLaw? {
+    guard expected.value != observed else { return nil }
+    return expected.value.focus == observed.focus ? .field : expected.law
   }
 
   static func focus(_ place: FocusPlace, _ setup: PanelFocusSetup) -> Focus {
@@ -140,11 +141,11 @@ enum PanelFocusOracle: Oracle {
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, PanelFocusView) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, PanelFocusView) -> Void) {
     drive(history, afterClick: { $0.afterClick(on: $1, pressedWhile: $2) }, observe)
   }
 
-  static func drive(_ history: Run, afterClick: (Focus, PanelClick, Focus) -> Focus, _ observe: (String, PanelFocusView) -> Void) {
+  static func drive(_ history: Run, afterClick: (Focus, PanelClick, Focus) -> Focus, _ observe: (Step, PanelFocusView) -> Void) {
     let setup = history.setup
     var focus = focus(setup.start, setup)
     var pressed: Focus?
@@ -157,7 +158,7 @@ enum PanelFocusOracle: Oracle {
         focus = afterClick(focus, click, pressed ?? focus)
         pressed = nil
       }
-      observe("action \(index)", PanelFocusView(focus: place(focus, setup), field: focus.field, isEditing: focus.isEditing))
+      observe(.action(index), PanelFocusView(focus: place(focus, setup), field: focus.field, isEditing: focus.isEditing))
     }
   }
 
@@ -255,13 +256,13 @@ enum PanelFocusOracle: Oracle {
 
   static var calibrations: [Calibration<PanelFocusOracle>] {
     [
-      Calibration(law: .listClick, wrong: "a list click that keeps an edit whose draft changed", answer: .driver { history, observe in
+      Calibration(law: .listClick, wrong: "a list click that keeps an edit whose draft changed", answer: .driver { history, _, observe in
         drive(history, afterClick: { focus, click, pressed in click == .list && focus == pressed ? .list : focus }, observe)
       }),
-      Calibration(law: .otherClick, wrong: "a text field click that takes the keyboard to the list", answer: .driver { history, observe in
+      Calibration(law: .otherClick, wrong: "a text field click that takes the keyboard to the list", answer: .driver { history, _, observe in
         drive(history, afterClick: { focus, click, pressed in focus.afterClick(on: click == .textField ? .list : click, pressedWhile: pressed) }, observe)
       }),
-      Calibration(law: .movedFocus, wrong: "every list click takes the keyboard to the list", answer: .driver { history, observe in
+      Calibration(law: .movedFocus, wrong: "every list click takes the keyboard to the list", answer: .driver { history, _, observe in
         drive(history, afterClick: { focus, click, _ in click == .list ? .list : focus }, observe)
       }),
       Calibration(law: .field, wrong: "a rename reported as the note editor", answer: .trace { _, observed in

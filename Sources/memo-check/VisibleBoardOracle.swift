@@ -95,13 +95,13 @@ enum VisibleBoardOracle: Oracle {
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 300
 
-  static func model(_ history: Run) -> [Expected<VisibleBoardView, VisibleBoardLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let sketch = history.setup
     let notes = sketch.notes
     var panel = PanelSketch(sketch, query: "", showDone: true)
-    var expected: [Expected<VisibleBoardView, VisibleBoardLaw>] = []
+    var expected: [Expected<Self>] = []
     for (index, action) in history.actions.enumerated() {
-      let checkpoint = "action \(index)"
+      let checkpoint = Step.action(index)
       let shown = panel.notes
       switch action {
       case .show(let query, let showDone):
@@ -127,7 +127,8 @@ enum VisibleBoardOracle: Oracle {
     return expected
   }
 
-  static func broken(_ expected: Expected<VisibleBoardView, VisibleBoardLaw>, observed: VisibleBoardView) -> VisibleBoardLaw {
+  static func verdict(_ expected: Expected<Self>, _ observed: VisibleBoardView) -> VisibleBoardLaw? {
+    guard expected.value != observed else { return nil }
     guard case .shown(let want, let wantNotes, let wantHidden) = expected.value, case .shown(let got, let gotNotes, let gotHidden) = observed
     else { return expected.law }
     if want.map(\.title) != got.map(\.title) { return .sections }
@@ -135,20 +136,20 @@ enum VisibleBoardOracle: Oracle {
     return wantHidden == gotHidden ? expected.law : .hiddenCount
   }
 
-  static func drive(_ history: Run, _ observe: (String, VisibleBoardView) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, VisibleBoardView) -> Void) {
     drive(history, hiddenDone: { visible, _, _ in visible.hiddenDoneCount }, neighbor: { $0.neighbor(after: $1) }, observe)
   }
 
   static func drive(
     _ history: Run, hiddenDone: (VisibleBoard, Board, Bool) -> Int, neighbor: (VisibleBoard, Set<NoteID>) -> NoteID?,
-    _ observe: (String, VisibleBoardView) -> Void
+    _ observe: (Step, VisibleBoardView) -> Void
   ) {
     let board = history.setup.board()
     let ids = board.allNotes.map(\.id)
     let text = { (id: NoteID) in board.note(id)?.text ?? "?" }
     var visible = VisibleBoard(board: board, query: "", showDone: true)
     for (index, action) in history.actions.enumerated() {
-      let checkpoint = "action \(index)"
+      let checkpoint = Step.action(index)
       switch action {
       case .show(let query, let showDone):
         visible = VisibleBoard(board: board, query: query, showDone: showDone)
@@ -343,7 +344,7 @@ enum VisibleBoardOracle: Oracle {
         let flipped = sections.map { SectionSketch(title: $0.title, notes: $0.notes.reversed()) }
         return .shown(flipped, notes: flipped.flatMap(\.notes).map(\.text), hiddenDone: hidden)
       }),
-      Calibration(law: .hiddenCount, wrong: "a hidden count of every done note, found by the search or not", answer: .driver { history, observe in
+      Calibration(law: .hiddenCount, wrong: "a hidden count of every done note, found by the search or not", answer: .driver { history, _, observe in
         drive(history, hiddenDone: { _, board, showDone in VisibleBoard(board: board, query: "", showDone: showDone).hiddenDoneCount }, neighbor: { $0.neighbor(after: $1) }, observe)
       }),
       Calibration(law: .lookup, wrong: "places counted from one", answer: each { view in
@@ -353,7 +354,7 @@ enum VisibleBoardOracle: Oracle {
       Calibration(law: .ordered, wrong: "ordered bottom up", answer: each { view in
         if case .ordered(let texts) = view { .ordered(texts.reversed()) } else { view }
       }),
-      Calibration(law: .neighbor, wrong: "the cursor goes to the first note left", answer: .driver { history, observe in
+      Calibration(law: .neighbor, wrong: "the cursor goes to the first note left", answer: .driver { history, _, observe in
         drive(history, hiddenDone: { visible, _, _ in visible.hiddenDoneCount }, neighbor: { visible, ids in
           visible.notes.contains { ids.contains($0.id) } ? visible.notes.first { !ids.contains($0.id) }?.id : nil
         }, observe)

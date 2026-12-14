@@ -60,7 +60,7 @@ enum HandBackOracle: Oracle {
   static let runs = 300
   static let apps: [Int32?] = [10, 20, 30, nil]
 
-  static func model(_ history: Run) -> [Expected<HandBackAnswer, HandBackLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let me = history.setup.me
     var onItsWay: (app: Int32, atMs: Int)?
     var landed = false
@@ -68,9 +68,9 @@ enum HandBackOracle: Oracle {
       guard let way = onItsWay else { return (nil, landed ? .landed : .pending) }
       return front == me && ms - way.atMs < 1000 ? (way.app, .pending) : (nil, .pending)
     }
-    var expected: [Expected<HandBackAnswer, HandBackLaw>] = []
+    var expected: [Expected<Self>] = []
     for (index, action) in history.actions.enumerated() {
-      let checkpoint = "action \(index)"
+      let checkpoint = Step.action(index)
       switch action {
       case .handedBack(let app, let ms): (onItsWay, landed) = ((app, ms), false)
       case .cameForward(let app):
@@ -92,19 +92,19 @@ enum HandBackOracle: Oracle {
 
   static func seconds(_ ms: Int) -> TimeInterval { 100 + Double(ms) / 1000 }
 
-  static func drive(_ history: Run, _ observe: (String, HandBackAnswer) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, HandBackAnswer) -> Void) {
     drive(history, now: seconds, forward: { $0.appCameForward($1, me: $2) }, observe)
   }
 
   static func drive(
     _ history: Run, now: (Int) -> TimeInterval, forward: (inout HandBack, Int32, Int32) -> Void, rivals: Set<Int32>? = nil,
     previous: (HandBack, TimeInterval, Int32?, Int32) -> Int32? = { $0.previous(now: $1, front: $2, me: $3) },
-    _ observe: (String, HandBackAnswer) -> Void
+    _ observe: (Step, HandBackAnswer) -> Void
   ) {
     let me = history.setup.me
     var handBack = HandBack()
     for (index, action) in history.actions.enumerated() {
-      let checkpoint = "action \(index)"
+      let checkpoint = Step.action(index)
       switch action {
       case .handedBack(let app, let ms): handBack.handedBack(to: app, at: seconds(ms))
       case .cameForward(let app): forward(&handBack, app, me)
@@ -238,16 +238,16 @@ enum HandBackOracle: Oracle {
   static var calibrations: [Calibration<HandBackOracle>] {
     let forward = { (handBack: inout HandBack, app: Int32, me: Int32) in handBack.appCameForward(app, me: me) }
     return [
-      Calibration(law: .pending, wrong: "a hand-back pending for one and a half seconds", answer: .driver { history, observe in
+      Calibration(law: .pending, wrong: "a hand-back pending for one and a half seconds", answer: .driver { history, _, observe in
         drive(history, now: { seconds($0) - 0.5 }, forward: forward, observe)
       }),
-      Calibration(law: .landed, wrong: "a hand-back that never hears other apps come forward", answer: .driver { history, observe in
+      Calibration(law: .landed, wrong: "a hand-back that never hears other apps come forward", answer: .driver { history, _, observe in
         drive(history, now: seconds, forward: { _, _, _ in }, observe)
       }),
-      Calibration(law: .previous, wrong: "a show that returns to the hand-back whatever app is in front", answer: .driver { history, observe in
+      Calibration(law: .previous, wrong: "a show that returns to the hand-back whatever app is in front", answer: .driver { history, _, observe in
         drive(history, now: seconds, forward: forward, previous: { handBack, now, front, me in front == me ? handBack.pending(now: now, front: me, me: me) : handBack.pending(now: now, front: me, me: me) ?? front }, observe)
       }),
-      Calibration(law: .retry, wrong: "a request that repeats for no rival", answer: .driver { history, observe in
+      Calibration(law: .retry, wrong: "a request that repeats for no rival", answer: .driver { history, _, observe in
         drive(history, now: seconds, forward: forward, rivals: [], observe)
       }),
     ]

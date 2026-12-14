@@ -14,7 +14,7 @@ enum OwnerDrawing {
   static let lineHeight: ClosedRange<CGFloat> = 1...2
 }
 
-struct Within: Equatable, CustomStringConvertible {
+struct Within: CustomStringConvertible {
   let lo: CGFloat
   let hi: CGFloat
 
@@ -25,9 +25,20 @@ struct Within: Equatable, CustomStringConvertible {
 
   init(_ value: CGFloat) { self.init(value, value) }
 
-  static func == (a: Within, b: Within) -> Bool { a.lo <= b.hi + 1e-6 && b.lo <= a.hi + 1e-6 }
+  func contains(_ value: CGFloat) -> Bool { lo - 1e-6 <= value && value <= hi + 1e-6 }
 
   var description: String { lo == hi ? "\(lo)" : "\(lo)...\(hi)" }
+}
+
+struct InkBox: CustomStringConvertible {
+  let minX: Within
+  let minY: Within
+  let maxX: Within
+  let maxY: Within
+
+  func contains(_ box: CGRect) -> Bool { minX.contains(box.minX) && minY.contains(box.minY) && maxX.contains(box.maxX) && maxY.contains(box.maxY) }
+
+  var description: String { "minX \(minX), minY \(minY), maxX \(maxX), maxY \(maxY)" }
 }
 
 struct Reach {
@@ -103,13 +114,13 @@ enum Ink {
     }
   }
 
-  static func bounds(_ kind: DrawingShape.Kind) -> [Within] {
+  static func bounds(_ kind: DrawingShape.Kind) -> InkBox {
     func box(_ points: [CGPoint]) -> CGRect {
       let xs = points.map(\.x), ys = points.map(\.y)
       return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
-    func between(_ inner: CGRect, _ outer: CGRect) -> [Within] {
-      [Within(outer.minX, inner.minX), Within(outer.minY, inner.minY), Within(inner.maxX, outer.maxX), Within(inner.maxY, outer.maxY)]
+    func between(_ inner: CGRect, _ outer: CGRect) -> InkBox {
+      InkBox(minX: Within(outer.minX, inner.minX), minY: Within(outer.minY, inner.minY), maxX: Within(inner.maxX, outer.maxX), maxY: Within(inner.maxY, outer.maxY))
     }
     let half = OwnerDrawing.half
     switch kind {
@@ -136,7 +147,9 @@ enum Ink {
       return between(ink, ink)
     case .text(let text, let origin):
       let (small, big) = TextMeasure.size(text)
-      return [Within(origin.x), Within(origin.y), Within(origin.x + small.width, origin.x + big.width), Within(origin.y + small.height, origin.y + big.height)]
+      return InkBox(
+        minX: Within(origin.x), minY: Within(origin.y), maxX: Within(origin.x + small.width, origin.x + big.width),
+        maxY: Within(origin.y + small.height, origin.y + big.height))
     }
   }
 
@@ -234,11 +247,18 @@ enum ShapeProbe {
 }
 
 enum ShapeReading: Equatable {
-  case reach(Within)
-  case bounds([Within])
+  case reach(CGFloat)
+  case bounds(CGRect)
   case moved(DrawingShape.Kind, sameShape: Bool)
   case worthKeeping(Bool)
+  case lines(tall: CGFloat, wider: CGFloat)
+}
+
+enum ShapeExpectation {
+  case reach(Within)
+  case bounds(InkBox)
   case lines(tall: Within, wider: Within)
+  case exactly(ShapeReading)
 }
 
 struct ShapeSetup {
@@ -284,6 +304,7 @@ enum DrawingShapeOracle: Oracle {
   typealias Setup = ShapeSetup
   typealias Action = ShapeProbe
   typealias Value = ShapeReading
+  typealias Expectation = ShapeExpectation
   typealias Law = ShapeLaw
 
   static let id = "drawing-shape"
@@ -298,17 +319,17 @@ enum DrawingShapeOracle: Oracle {
     return isText(history.setup.kind) || !history.actions.contains { if case .lines = $0 { true } else { false } }
   }
 
-  static func model(_ history: Run) -> [Expected<ShapeReading, ShapeLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var kind = history.setup.kind
     return history.actions.enumerated().map { index, probe in
-      let at = "probe \(index)"
+      let at = Step.action(index)
       switch probe {
       case .reach(let p): return Expected(checkpoint: at, value: .reach(Ink.reach(kind, from: p).within), law: .reach)
       case .bounds: return Expected(checkpoint: at, value: .bounds(Ink.bounds(kind)), law: .bounds)
       case .move(let d):
         kind = Ink.moved(kind, by: d)
-        return Expected(checkpoint: at, value: .moved(kind, sameShape: true), law: .moves)
-      case .worthKeeping: return Expected(checkpoint: at, value: .worthKeeping(Ink.worthKeeping(kind)), law: .worthKeeping)
+        return Expected(checkpoint: at, value: .exactly(.moved(kind, sameShape: true)), law: .moves)
+      case .worthKeeping: return Expected(checkpoint: at, value: .exactly(.worthKeeping(Ink.worthKeeping(kind))), law: .worthKeeping)
       case .lines:
         guard case .text(let text, _) = kind else { return Expected(checkpoint: at, value: .lines(tall: Within(0), wider: Within(0)), law: .textLines) }
         return Expected(checkpoint: at, value: .lines(tall: Within(CGFloat(TextMeasure.lines(text).count)), wider: Within(0)), law: .textLines)
@@ -316,19 +337,28 @@ enum DrawingShapeOracle: Oracle {
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, ShapeReading) -> Void) {
+  static func verdict(_ expected: Expected<Self>, _ observed: ShapeReading) -> ShapeLaw? {
+    let kept = switch (expected.value, observed) {
+    case (.reach(let range), .reach(let distance)): range.contains(distance)
+    case (.bounds(let box), .bounds(let bounds)): box.contains(bounds)
+    case (.lines(let tall, let wider), .lines(let lines, let extra)): tall.contains(lines) && wider.contains(extra)
+    case (.exactly(let reading), _): reading == observed
+    default: false
+    }
+    return kept ? nil : expected.law
+  }
+
+  static func drive(_ history: Run, _ observe: (Step, ShapeReading) -> Void) {
     drive(history, moving: { $0.translated(by: $1) }, observe)
   }
 
-  static func drive(_ history: Run, moving: (DrawingShape, CGVector) -> DrawingShape, _ observe: (String, ShapeReading) -> Void) {
+  static func drive(_ history: Run, moving: (DrawingShape, CGVector) -> DrawingShape, _ observe: (Step, ShapeReading) -> Void) {
     var shape = DrawingShape(kind: history.setup.kind, color: history.setup.color)
     for (index, probe) in history.actions.enumerated() {
-      let at = "probe \(index)"
+      let at = Step.action(index)
       switch probe {
-      case .reach(let p): observe(at, .reach(Within(shape.distance(to: p))))
-      case .bounds:
-        let box = shape.bounds
-        observe(at, .bounds([Within(box.minX), Within(box.minY), Within(box.maxX), Within(box.maxY)]))
+      case .reach(let p): observe(at, .reach(shape.distance(to: p)))
+      case .bounds: observe(at, .bounds(shape.bounds))
       case .move(let d):
         let next = moving(shape, d)
         observe(at, .moved(next.kind, sameShape: next.id == shape.id && next.color == shape.color))
@@ -338,7 +368,7 @@ enum DrawingShapeOracle: Oracle {
         guard case .text(let text, _) = shape.kind else { continue }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { DrawingText.size(of: String($0)) }
         let box = shape.bounds
-        observe(at, .lines(tall: Within(box.height / lines[0].height), wider: Within(box.width - (lines.map(\.width).max() ?? 0))))
+        observe(at, .lines(tall: box.height / lines[0].height, wider: box.width - (lines.map(\.width).max() ?? 0)))
       }
     }
   }
@@ -482,21 +512,19 @@ enum DrawingShapeOracle: Oracle {
     }
     return [
       Calibration(law: .reach, wrong: "a distance that keeps the half line width", answer: readings {
-        if case .reach(let w) = $0 { .reach(Within(w.lo + OwnerDrawing.half)) } else { $0 }
+        if case .reach(let distance) = $0 { .reach(distance + OwnerDrawing.half) } else { $0 }
       }),
       Calibration(law: .bounds, wrong: "bounds without the line width", answer: readings {
-        if case .bounds(let sides) = $0 {
-          .bounds([Within(sides[0].lo + 1.5), Within(sides[1].lo + 1.5), Within(sides[2].lo - 1.5), Within(sides[3].lo - 1.5)])
-        } else { $0 }
+        if case .bounds(let box) = $0 { .bounds(CGRect(x: box.minX + 1.5, y: box.minY + 1.5, width: box.width - 3, height: box.height - 3)) } else { $0 }
       }),
-      Calibration(law: .moves, wrong: "a move that drops the vertical part of the delta", answer: .driver { history, observe in
+      Calibration(law: .moves, wrong: "a move that drops the vertical part of the delta", answer: .driver { history, _, observe in
         drive(history, moving: { $0.translated(by: CGVector(dx: $1.dx, dy: 0)) }, observe)
       }),
       Calibration(law: .worthKeeping, wrong: "every shape counted worth keeping", answer: readings {
         if case .worthKeeping = $0 { .worthKeeping(true) } else { $0 }
       }),
       Calibration(law: .textLines, wrong: "text one line taller than its lines", answer: readings {
-        if case .lines(let tall, let wider) = $0 { .lines(tall: Within(tall.lo + 1), wider: wider) } else { $0 }
+        if case .lines(let tall, let wider) = $0 { .lines(tall: tall + 1, wider: wider) } else { $0 }
       }),
     ]
   }
@@ -505,11 +533,20 @@ enum DrawingShapeOracle: Oracle {
 
   static func show(_ value: ShapeReading) -> String {
     switch value {
-    case .reach(let w): "distance \(w)"
-    case .bounds(let sides): "bounds minX \(sides[0]), minY \(sides[1]), maxX \(sides[2]), maxY \(sides[3])"
+    case .reach(let distance): "distance \(distance)"
+    case .bounds(let box): "bounds minX \(box.minX), minY \(box.minY), maxX \(box.maxX), maxY \(box.maxY)"
     case .moved(let kind, let same): "\(kind)\(same ? "" : ", another shape")"
     case .worthKeeping(let keep): keep ? "worth keeping" : "not worth keeping"
     case .lines(let tall, let wider): "\(tall) lines tall, \(wider) wider than its widest line"
+    }
+  }
+
+  static func show(expected: ShapeExpectation) -> String {
+    switch expected {
+    case .reach(let range): "distance \(range)"
+    case .bounds(let box): "bounds \(box)"
+    case .lines(let tall, let wider): "\(tall) lines tall, \(wider) wider than its widest line"
+    case .exactly(let reading): show(reading)
     }
   }
 }

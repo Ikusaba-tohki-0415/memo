@@ -50,15 +50,27 @@ struct DeclaredState<Setup, Action> {
   let reached: (History<Setup, Action>) -> Bool
 }
 
-struct Expected<Value, Law> {
-  let checkpoint: String
-  let value: Value
-  let law: Law
+enum Step: Hashable, CustomStringConvertible {
+  case start
+  case action(Int)
+
+  var description: String {
+    switch self {
+    case .start: "start"
+    case .action(let index): "action \(index)"
+    }
+  }
 }
 
-struct Observed<Value: Equatable>: Equatable {
-  let checkpoint: String
-  let value: Value
+struct Expected<O: Oracle> {
+  let checkpoint: O.Checkpoint
+  let value: O.Expectation
+  let law: O.Law
+}
+
+struct Observed<O: Oracle>: Equatable {
+  let checkpoint: O.Checkpoint
+  let value: O.Value
 }
 
 struct Violation<Law: OracleLaw> {
@@ -82,8 +94,9 @@ struct Violation<Law: OracleLaw> {
 
 struct Calibration<O: Oracle> {
   enum Wrong {
-    case trace((O.Run, [Observed<O.Value>]) -> [Observed<O.Value>])
-    case driver((O.Run, (String, O.Value) -> Void) -> Void)
+    case trace((O.Run, [Observed<O>]) -> [Observed<O>])
+    /// Also gets production's own trace of the history, so it can reuse the answers it does not get wrong.
+    case driver((O.Run, [Observed<O>], (O.Checkpoint, O.Value) -> Void) -> Void)
   }
 
   let law: O.Law
@@ -94,7 +107,9 @@ struct Calibration<O: Oracle> {
 protocol Oracle {
   associatedtype Setup
   associatedtype Action
+  associatedtype Checkpoint: Hashable & CustomStringConvertible = Step
   associatedtype Value: Equatable
+  associatedtype Expectation = Value
   associatedtype Law: OracleLaw
   typealias Run = History<Setup, Action>
 
@@ -107,46 +122,54 @@ protocol Oracle {
   static var states: [DeclaredState<Setup, Action>] { get }
   static func wellFormed(_ history: Run) -> Bool
   /// Pure: from the requirement alone. Never calls production's detectors or repeats their state machines.
-  static func model(_ history: Run) -> [Expected<Value, Law>]
+  static func model(_ history: Run) -> [Expected<Self>]
   /// Plays the history through production's public API and reports what it shows. Never decides pass or fail.
-  static func drive(_ history: Run, _ observe: (String, Value) -> Void)
-  static func broken(_ expected: Expected<Value, Law>, observed: Value) -> Law
+  static func drive(_ history: Run, _ observe: (Checkpoint, Value) -> Void)
+  /// Nil when what production showed satisfies what the model expected, otherwise the law it breaks.
+  static func verdict(_ expected: Expected<Self>, _ observed: Value) -> Law?
   static var calibrations: [Calibration<Self>] { get }
   static func describe(_ setup: Setup) -> String
   static func describe(_ action: Action) -> String
   static func show(_ value: Value) -> String
+  static func show(expected: Expectation) -> String
+}
+
+extension Oracle where Expectation == Value {
+  static func verdict(_ expected: Expected<Self>, _ observed: Value) -> Law? { expected.value == observed ? nil : expected.law }
+  static func show(expected: Expectation) -> String { show(expected) }
 }
 
 extension Oracle {
-  static func broken(_ expected: Expected<Value, Law>, observed: Value) -> Law { expected.law }
   static func describe(_ setup: Setup) -> String { String(describing: setup) }
   static func describe(_ action: Action) -> String { String(describing: action) }
   static func show(_ value: Value) -> String { String(describing: value) }
+  static func show(expected: Expectation) -> String { String(describing: expected) }
 
-  static func trace(_ history: Run, driver: (Run, (String, Value) -> Void) -> Void = drive) -> [Observed<Value>] {
-    var observed: [Observed<Value>] = []
+  static func trace(_ history: Run, driver: (Run, (Checkpoint, Value) -> Void) -> Void) -> [Observed<Self>] {
+    var observed: [Observed<Self>] = []
     driver(history) { observed.append(Observed(checkpoint: $0, value: $1)) }
     return observed
   }
 
-  static func judge(_ history: Run, _ observed: [Observed<Value>]) -> [Violation<Law>] {
+  static func trace(_ history: Run) -> [Observed<Self>] { trace(history) { drive($0, $1) } }
+
+  static func judge(_ history: Run, _ observed: [Observed<Self>]) -> [Violation<Law>] {
     let expected = model(history)
     var found: [Violation<Law>] = []
     for (want, got) in zip(expected, observed) {
       guard want.checkpoint == got.checkpoint else {
-        return found + [Violation(broken: .checkpointsDiffer, checkpoint: got.checkpoint, expected: want.checkpoint, observed: got.checkpoint)]
+        return found + [Violation(broken: .checkpointsDiffer, checkpoint: "\(got.checkpoint)", expected: "\(want.checkpoint)", observed: "\(got.checkpoint)")]
       }
-      if want.value != got.value {
-        let law = broken(want, observed: got.value)
-        found.append(Violation(broken: .law(law), checkpoint: want.checkpoint, expected: show(want.value), observed: show(got.value)))
+      if let law = verdict(want, got.value) {
+        found.append(Violation(broken: .law(law), checkpoint: "\(want.checkpoint)", expected: show(expected: want.value), observed: show(got.value)))
       }
     }
     if expected.count != observed.count {
       let shown = { (points: [String]) in points.isEmpty ? "none" : points.joined(separator: ", ") }
       found.append(Violation(
         broken: .checkpointsDiffer, checkpoint: "end",
-        expected: shown(expected.dropFirst(observed.count).map(\.checkpoint)),
-        observed: shown(observed.dropFirst(expected.count).map(\.checkpoint))))
+        expected: shown(expected.dropFirst(observed.count).map(\.checkpoint.description)),
+        observed: shown(observed.dropFirst(expected.count).map(\.checkpoint.description))))
     }
     return found
   }
@@ -210,28 +233,33 @@ extension Oracle {
 
   static func campaign() {
     var clean = true
+    var judged: [(history: Run, production: [Observed<Self>])] = []
     for named in fixed {
       guard wellFormed(named.history) else {
         check(false, "\(id): fixed history '\(named.name)' is one the model is written for")
         clean = false
         continue
       }
-      let found = violations(named.history)
+      let production = trace(named.history)
+      let found = judge(named.history, production)
       check(found.isEmpty, "\(id): \(named.name)")
       report(found, in: named.history, origin: "fixed history '\(named.name)'")
       clean = clean && found.isEmpty
+      judged.append((named.history, production))
     }
 
     var generated: [Run] = []
-    for seed in seeds {
+    for (index, seed) in seeds.enumerated() {
       var random = Lcg(state: seed)
       var failure: (run: Int, history: Run, found: [Violation<Law>])?
       for run in 0..<runs {
         let history = generate(&random)
         generated.append(history)
         guard failure == nil, wellFormed(history) else { continue }
-        let found = violations(history)
+        let production = trace(history)
+        let found = judge(history, production)
         if !found.isEmpty { failure = (run, history, found) }
+        if index == 0 { judged.append((history, production)) }
       }
       check(failure == nil, "\(id): \(runs) histories generated from seed \(seed) keep every law")
       if let failure { report(failure.found, in: failure.history, origin: "seed \(seed), run \(failure.run)") }
@@ -251,14 +279,13 @@ extension Oracle {
       check(trace(once) == trace(once), "\(id): one history driven twice shows the same observations")
     }
 
-    let judged = fixed.map(\.history) + generated.prefix(runs)
     for calibration in calibrations {
       var firsts: [Violation<Law>.Broken] = []
-      for history in judged {
-        let observed: [Observed<Value>]
+      for (history, production) in clean ? judged : [] {
+        let observed: [Observed<Self>]
         switch calibration.answer {
-        case .trace(let corrupt): observed = corrupt(history, trace(history))
-        case .driver(let wrong): observed = trace(history, driver: wrong)
+        case .trace(let corrupt): observed = corrupt(history, production)
+        case .driver(let wrong): observed = trace(history) { wrong($0, production, $1) }
         }
         if let first = judge(history, observed).first { firsts.append(first.broken) }
       }

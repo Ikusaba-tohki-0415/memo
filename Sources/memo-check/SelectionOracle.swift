@@ -101,9 +101,22 @@ private struct SelectionModel {
   }
 }
 
+enum SelectionCheckpoint: Hashable, CustomStringConvertible {
+  case cursor(Int)
+  case selection(Int)
+
+  var description: String {
+    switch self {
+    case .cursor(let index): "action \(index) cursor"
+    case .selection(let index): "action \(index) selection"
+    }
+  }
+}
+
 enum SelectionOracle: Oracle {
   typealias Setup = SelectionSetup
   typealias Action = SelectionAction
+  typealias Checkpoint = SelectionCheckpoint
   typealias Value = SelectionView
   typealias Law = SelectionLaw
 
@@ -150,18 +163,18 @@ enum SelectionOracle: Oracle {
     }
   }
 
-  static func model(_ history: Run) -> [Expected<SelectionView, SelectionLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let texts = history.setup.board.notes.map(\.text)
     let views = views(history)
     var state = SelectionModel()
-    var expected: [Expected<SelectionView, SelectionLaw>] = []
+    var expected: [Expected<Self>] = []
     for (index, action) in history.actions.enumerated() {
       state = state.after(action, shown: views[index], then: views[index + 1])
       let laws = laws(action)
       let selected = state.selected.sorted().map { texts[$0] }
-      expected.append(Expected(checkpoint: "action \(index) cursor", value: .cursor(state.cursor.map { texts[$0] }), law: laws.cursor))
+      expected.append(Expected(checkpoint: .cursor(index), value: .cursor(state.cursor.map { texts[$0] }), law: laws.cursor))
       expected.append(Expected(
-        checkpoint: "action \(index) selection", value: .selection(ids: selected, contained: selected, empty: selected.isEmpty), law: laws.selection))
+        checkpoint: .selection(index), value: .selection(ids: selected, contained: selected, empty: selected.isEmpty), law: laws.selection))
     }
     return expected
   }
@@ -175,9 +188,9 @@ enum SelectionOracle: Oracle {
     var prune: (inout Selection, VisibleBoard) -> Void = { $0.prune(to: $1) }
   }
 
-  static func drive(_ history: Run, _ observe: (String, SelectionView) -> Void) { drive(history, Driver(), observe) }
+  static func drive(_ history: Run, _ observe: (SelectionCheckpoint, SelectionView) -> Void) { drive(history, Driver(), observe) }
 
-  static func drive(_ history: Run, _ driver: Driver, _ observe: (String, SelectionView) -> Void) {
+  static func drive(_ history: Run, _ driver: Driver, _ observe: (SelectionCheckpoint, SelectionView) -> Void) {
     var board = history.setup.board.board()
     let ids = board.allNotes.map(\.id)
     var (query, showDone) = (history.setup.query, history.setup.showDone)
@@ -200,9 +213,9 @@ enum SelectionOracle: Oracle {
         visible = VisibleBoard(board: board, query: query, showDone: showDone)
         driver.prune(&selection, visible)
       }
-      observe("action \(index) cursor", .cursor(selection.cursor.flatMap { board.note($0)?.text }))
+      observe(.cursor(index), .cursor(selection.cursor.flatMap { board.note($0)?.text }))
       let inOrder = board.allNotes
-      observe("action \(index) selection", .selection(
+      observe(.selection(index), .selection(
         ids: inOrder.filter { selection.ids.contains($0.id) }.map(\.text),
         contained: inOrder.filter { selection.contains($0.id) }.map(\.text),
         empty: selection.isEmpty))
@@ -360,7 +373,7 @@ enum SelectionOracle: Oracle {
     func with(_ change: (inout Driver) -> Void) -> Calibration<SelectionOracle>.Wrong {
       var driver = Driver()
       change(&driver)
-      return .driver { [driver] history, observe in drive(history, driver, observe) }
+      return .driver { [driver] history, _, observe in drive(history, driver, observe) }
     }
     return [
       Calibration(law: .click, wrong: "a Command-click that selects only the clicked note", answer: with { $0.toggle = { $0.select($1) } }),

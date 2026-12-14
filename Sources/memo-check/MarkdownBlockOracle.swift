@@ -40,17 +40,20 @@ enum MarkdownBlocksLaw: OracleLaw {
   }
 }
 
-enum NoteView: Equatable {
-  case blocks([MarkdownBlock], laws: [[Int]: MarkdownBlocksLaw] = [:])
-  case spoken(String)
+enum NoteCheckpoint: String, CustomStringConvertible {
+  case blocks, spoken
 
-  static func == (left: NoteView, right: NoteView) -> Bool {
-    switch (left, right) {
-    case (.blocks(let a, _), .blocks(let b, _)): a == b
-    case (.spoken(let a), .spoken(let b)): a == b
-    default: false
-    }
-  }
+  var description: String { rawValue }
+}
+
+enum NoteView: Equatable {
+  case blocks([MarkdownBlock])
+  case spoken(String)
+}
+
+struct NoteExpectation {
+  var view: NoteView
+  var laws: [[Int]: MarkdownBlocksLaw] = [:]
 }
 
 struct BlockReading {
@@ -258,7 +261,9 @@ struct BlockReading {
 enum MarkdownBlockOracle: Oracle {
   typealias Setup = Void
   typealias Action = String
+  typealias Checkpoint = NoteCheckpoint
   typealias Value = NoteView
+  typealias Expectation = NoteExpectation
   typealias Law = MarkdownBlocksLaw
 
   static let id = "markdown-blocks"
@@ -272,11 +277,11 @@ enum MarkdownBlockOracle: Oracle {
     return (blocks, reading.laws, reading.unspecified)
   }
 
-  static func model(_ history: Run) -> [Expected<NoteView, MarkdownBlocksLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let expected = reading(history)
     return [
-      Expected(checkpoint: "blocks", value: .blocks(expected.blocks, laws: expected.laws), law: .paragraphs),
-      Expected(checkpoint: "spoken", value: .spoken(BlockReading.spoken(expected.blocks)), law: .spoken),
+      Expected(checkpoint: .blocks, value: NoteExpectation(view: .blocks(expected.blocks), laws: expected.laws), law: .paragraphs),
+      Expected(checkpoint: .spoken, value: NoteExpectation(view: .spoken(BlockReading.spoken(expected.blocks))), law: .spoken),
     ]
   }
 
@@ -315,10 +320,11 @@ enum MarkdownBlockOracle: Oracle {
     }
   }
 
-  static func broken(_ expected: Expected<NoteView, MarkdownBlocksLaw>, observed: NoteView) -> MarkdownBlocksLaw {
-    guard case .blocks(let want, let laws) = expected.value, case .blocks(let got, _) = observed,
-      let found = difference(want, got, at: [])
-    else { return expected.law }
+  static func verdict(_ expected: Expected<Self>, _ observed: NoteView) -> MarkdownBlocksLaw? {
+    guard expected.value.view != observed else { return nil }
+    guard case .blocks(let want) = expected.value.view, case .blocks(let got) = observed, let found = difference(want, got, at: []) else {
+      return expected.law
+    }
     switch found.kind {
     case .markers: return .lists
     case .text: if case .code = block(at: found.path, in: want) { return .code } else { return .paragraphs }
@@ -326,16 +332,16 @@ enum MarkdownBlockOracle: Oracle {
     }
     var path = found.path
     while !path.isEmpty {
-      if let law = laws[path] { return law }
+      if let law = expected.value.laws[path] { return law }
       path.removeLast()
     }
     return expected.law
   }
 
-  static func drive(_ history: Run, _ observe: (String, NoteView) -> Void) {
+  static func drive(_ history: Run, _ observe: (NoteCheckpoint, NoteView) -> Void) {
     let blocks = MarkdownBlock.parse(history.actions.joined(separator: "\n"))
-    observe("blocks", .blocks(blocks))
-    observe("spoken", .spoken(MarkdownBlock.plainText(blocks)))
+    observe(.blocks, .blocks(blocks))
+    observe(.spoken, .spoken(MarkdownBlock.plainText(blocks)))
   }
 
   static func specified(_ line: String) -> Bool {
@@ -637,7 +643,7 @@ enum MarkdownBlockOracle: Oracle {
     let blocks = { (change: @escaping ([MarkdownBlock]) -> [MarkdownBlock]) in
       Calibration<MarkdownBlockOracle>.Wrong.trace { _, observed in
         observed.map { point in
-          guard case .blocks(let parsed, _) = point.value else { return point }
+          guard case .blocks(let parsed) = point.value else { return point }
           return Observed(checkpoint: point.checkpoint, value: .blocks(change(parsed)))
         }
       }
@@ -666,10 +672,10 @@ enum MarkdownBlockOracle: Oracle {
       }),
       Calibration(law: .nesting, wrong: "a parser that ends an item at an indented list", answer: blocks(flattened)),
       Calibration(law: .nesting, wrong: "a parser with no depth cap", answer: blocks { uncapped($0) }),
-      Calibration(law: .spoken, wrong: "a reader that skips code", answer: .driver { history, observe in
+      Calibration(law: .spoken, wrong: "a reader that skips code", answer: .driver { history, _, observe in
         let parsed = MarkdownBlock.parse(history.actions.joined(separator: "\n"))
-        observe("blocks", .blocks(parsed))
-        observe("spoken", .spoken(MarkdownBlock.plainText(mapped(parsed) { if case .code = $0 { [] } else { [$0] } })))
+        observe(.blocks, .blocks(parsed))
+        observe(.spoken, .spoken(MarkdownBlock.plainText(mapped(parsed) { if case .code = $0 { [] } else { [$0] } })))
       }),
     ]
   }
@@ -680,9 +686,11 @@ enum MarkdownBlockOracle: Oracle {
   static func show(_ value: NoteView) -> String {
     let shown: String
     switch value {
-    case .blocks(let blocks, _): shown = "\(blocks)"
+    case .blocks(let blocks): shown = "\(blocks)"
     case .spoken(let text): shown = text.debugDescription
     }
     return shown.count > 400 ? shown.prefix(400) + "... (\(shown.count) characters)" : shown
   }
+
+  static func show(expected: NoteExpectation) -> String { show(expected.view) }
 }

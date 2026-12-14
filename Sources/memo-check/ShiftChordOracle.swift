@@ -101,23 +101,23 @@ enum ShiftChordOracle: Oracle {
     judgeChords(views(history), maxSkew: history.setup ?? OwnerTiming.maxSkew)
   }
 
-  static func model(_ history: Run) -> [Expected<ShiftChord?, ShiftChordLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let judged = judged(history)
     return history.actions.indices.map { index in
-      guard let judgement = judged[index] else { return Expected(checkpoint: "event \(index)", value: nil, law: .once) }
+      guard let judgement = judged[index] else { return Expected(checkpoint: .action(index), value: nil, law: .once) }
       let misses = judgement.misses
       let law: ShiftChordLaw =
         if misses.isEmpty { .fires }
         else if !misses.isDisjoint(with: [.interrupted, .otherModifier]) { .spoiled }
         else if misses.contains(.late) { .skew }
         else { .once }
-      return Expected(checkpoint: "event \(index)", value: judgement.fires ? (judgement.withCommand ? .withCommand : .plain) : nil, law: law)
+      return Expected(checkpoint: .action(index), value: judgement.fires ? (judgement.withCommand ? .withCommand : .plain) : nil, law: law)
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, ShiftChord?) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, ShiftChord?) -> Void) {
     var detector = detector(history.setup)
-    for (index, input) in history.actions.enumerated() { observe("event \(index)", detector.feed(input)) }
+    for (index, input) in history.actions.enumerated() { observe(.action(index), detector.feed(input)) }
   }
 
   static func detector(_ maxSkew: TimeInterval?) -> ShiftChordDetector {
@@ -246,7 +246,7 @@ enum ShiftChordOracle: Oracle {
   }
 
   static var calibrations: [Calibration<ShiftChordOracle>] {
-    func drive(_ history: Run, detector start: ShiftChordDetector, feeding: (ShiftChordInput) -> ShiftChordInput?, resetsOnOneUp: Bool = false, _ observe: (String, ShiftChord?) -> Void) {
+    func drive(_ history: Run, detector start: ShiftChordDetector, feeding: (ShiftChordInput) -> ShiftChordInput?, resetsOnOneUp: Bool = false, _ observe: (Step, ShiftChord?) -> Void) {
       var detector = start
       var bothHeld = false
       for (index, input) in history.actions.enumerated() {
@@ -254,23 +254,23 @@ enum ShiftChordOracle: Oracle {
           if resetsOnOneUp && bothHeld && keys.any && !keys.both { detector = start }
           bothHeld = keys.both
         }
-        observe("event \(index)", feeding(input).flatMap { detector.feed($0) })
+        observe(.action(index), feeding(input).flatMap { detector.feed($0) })
       }
     }
     return [
       Calibration(law: .fires, wrong: "a detector that forgets Command", answer: .trace { _, observed in
         observed.map { Observed(checkpoint: $0.checkpoint, value: $0.value.map { _ in .plain }) }
       }),
-      Calibration(law: .skew, wrong: "a detector that allows 0.2 s more skew", answer: .driver { history, observe in
+      Calibration(law: .skew, wrong: "a detector that allows 0.2 s more skew", answer: .driver { history, _, observe in
         drive(history, detector: ShiftChordDetector(maxSkew: (history.setup ?? OwnerTiming.maxSkew) + 0.2), feeding: { $0 }, observe)
       }),
-      Calibration(law: .spoiled, wrong: "a detector that hears neither other input nor Option and Control", answer: .driver { history, observe in
+      Calibration(law: .spoiled, wrong: "a detector that hears neither other input nor Option and Control", answer: .driver { history, _, observe in
         drive(history, detector: detector(history.setup), feeding: { input in
           guard case .shifts(let keys, let time, let alongside) = input else { return nil }
           return .shifts(keys, at: time, alongside: alongside.intersection([.command]))
         }, observe)
       }),
-      Calibration(law: .once, wrong: "a detector that starts over when one Shift of the chord comes up", answer: .driver { history, observe in
+      Calibration(law: .once, wrong: "a detector that starts over when one Shift of the chord comes up", answer: .driver { history, _, observe in
         drive(history, detector: detector(history.setup), feeding: { $0 }, resetsOnOneUp: true, observe)
       }),
     ]

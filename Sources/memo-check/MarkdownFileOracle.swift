@@ -42,6 +42,18 @@ enum FileProbe {
   case handWritten(HandFile)
 }
 
+struct HandReading: Equatable {
+  var words: [String]
+  var sections: Int, notes: Int, done: Int
+}
+
+enum FileReading: Equatable {
+  case file(String)
+  case board([SectionSketch])
+  case ids(Int)
+  case hand(HandReading)
+}
+
 enum MarkdownFileLaw: OracleLaw {
   case layout, roundTrip, freshIDs, losesNothing
 
@@ -74,9 +86,9 @@ enum MarkdownFileLaw: OracleLaw {
 private let handWords = ["milk", "eggs", "卵", "Work", "a1", "買い物"]
 
 enum MarkdownFileOracle: Oracle {
-  typealias Setup = [SectionSight]
+  typealias Setup = [SectionSketch]
   typealias Action = FileProbe
-  typealias Value = String
+  typealias Value = FileReading
   typealias Law = MarkdownFileLaw
 
   static let id = "markdown-file"
@@ -84,7 +96,7 @@ enum MarkdownFileOracle: Oracle {
   static let seeds: [UInt64] = [1, 2, 3]
   static let runs = 300
 
-  static func layout(_ sections: [SectionSight]) -> String {
+  static func layout(_ sections: [SectionSketch]) -> String {
     var lines: [String] = []
     for section in sections where section.title != nil || !section.notes.isEmpty {
       if !lines.isEmpty { lines.append("") }
@@ -101,12 +113,10 @@ enum MarkdownFileOracle: Oracle {
     return lines.joined(separator: "\n")
   }
 
-  static func canonical(_ sections: [SectionSight]) -> [SectionSight] {
-    let board = sections.first?.title == nil && !sections.isEmpty ? sections : [SectionSight(key: nil, title: nil, notes: [])] + sections
+  static func canonical(_ sections: [SectionSketch]) -> [SectionSketch] {
+    let board = sections.first?.title == nil && !sections.isEmpty ? sections : [SectionSketch(title: nil)] + sections
     return board.map { section in
-      SectionSight(
-        key: nil, title: section.title?.trimmingCharacters(in: .whitespaces),
-        notes: section.notes.map { NoteSight(key: nil, text: canonical($0.text), done: $0.done) })
+      SectionSketch(title: section.title?.trimmingCharacters(in: .whitespaces), notes: section.notes.map { NoteSketch(text: canonical($0.text), done: $0.done) })
     }
   }
 
@@ -117,7 +127,7 @@ enum MarkdownFileOracle: Oracle {
     }
   }
 
-  static func hand(_ file: HandFile) -> String {
+  static func hand(_ file: HandFile) -> HandReading {
     var sections = 1, notes = 0, done = 0
     var open = false, blankSince = false
     for line in file.lines {
@@ -134,56 +144,47 @@ enum MarkdownFileOracle: Oracle {
       if case .blank = line { continue }
       blankSince = false
     }
-    return seen(words: file.lines.flatMap(words), sections: sections, notes: notes, done: done)
+    return HandReading(words: file.lines.flatMap(words), sections: sections, notes: notes, done: done)
   }
 
-  static func seen(words: [String], sections: Int, notes: Int, done: Int) -> String {
-    "words \(words.joined(separator: " ")); sections \(sections), notes \(notes), done \(done)"
-  }
-
-  static func model(_ history: Run) -> [Expected<String, MarkdownFileLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     let canonical = canonical(history.setup)
-    return history.actions.enumerated().map { index, probe in
+    return history.actions.enumerated().map { index, probe -> Expected<Self> in
       switch probe {
-      case .serialize: Expected(checkpoint: "serialize \(index)", value: layout(history.setup), law: .layout)
-      case .roundTrip: Expected(checkpoint: "round trip \(index)", value: render(canonical), law: .roundTrip)
-      case .reserialize: Expected(checkpoint: "reserialize \(index)", value: layout(canonical), law: .roundTrip)
-      case .freshIDs:
-        Expected(checkpoint: "fresh ids \(index)", value: "\(2 * canonical.reduce(0) { $0 + 1 + $1.notes.count }) ids", law: .freshIDs)
-      case .handWritten(let file): Expected(checkpoint: "hand-written \(index)", value: hand(file), law: .losesNothing)
+      case .serialize: Expected(checkpoint: .action(index), value: .file(layout(history.setup)), law: .layout)
+      case .roundTrip: Expected(checkpoint: .action(index), value: .board(canonical), law: .roundTrip)
+      case .reserialize: Expected(checkpoint: .action(index), value: .file(layout(canonical)), law: .roundTrip)
+      case .freshIDs: Expected(checkpoint: .action(index), value: .ids(2 * canonical.reduce(0) { $0 + 1 + $1.notes.count }), law: .freshIDs)
+      case .handWritten(let file): Expected(checkpoint: .action(index), value: .hand(hand(file)), law: .losesNothing)
       }
     }
   }
 
-  static func board(_ setup: [SectionSight]) -> Board {
+  static func board(_ setup: [SectionSketch]) -> Board {
     Board(sections: setup.map { Section(title: $0.title, notes: $0.notes.map { Note(text: $0.text, isDone: $0.done) }) })
   }
 
-  static func sight(_ board: Board) -> [SectionSight] {
-    board.sections.map { section in
-      SectionSight(key: nil, title: section.title, notes: section.notes.map { NoteSight(key: nil, text: $0.text, done: $0.isDone) })
-    }
-  }
+  static func sight(_ board: Board) -> [SectionSketch] { BoardSketch(board).sections }
 
-  static func drive(_ history: Run, _ observe: (String, String) -> Void) { drive(history, reparse: sight, observe) }
+  static func drive(_ history: Run, _ observe: (Step, FileReading) -> Void) { drive(history, reparse: sight, observe) }
 
-  static func drive(_ history: Run, reparse: (Board) -> [SectionSight], _ observe: (String, String) -> Void) {
+  static func drive(_ history: Run, reparse: (Board) -> [SectionSketch], _ observe: (Step, FileReading) -> Void) {
     let file = MarkdownFile.serialize(board(history.setup))
     for (index, probe) in history.actions.enumerated() {
       switch probe {
-      case .serialize: observe("serialize \(index)", file)
-      case .roundTrip: observe("round trip \(index)", render(reparse(MarkdownFile.parse(file))))
-      case .reserialize: observe("reserialize \(index)", MarkdownFile.serialize(MarkdownFile.parse(file)))
+      case .serialize: observe(.action(index), .file(file))
+      case .roundTrip: observe(.action(index), .board(reparse(MarkdownFile.parse(file))))
+      case .reserialize: observe(.action(index), .file(MarkdownFile.serialize(MarkdownFile.parse(file))))
       case .freshIDs:
         let parses = [MarkdownFile.parse(file), MarkdownFile.parse(file)]
         let ids = parses.flatMap { $0.sections.map(\.id.raw) + $0.allNotes.map(\.id.raw) }
-        observe("fresh ids \(index)", "\(Set(ids).count) ids")
+        observe(.action(index), .ids(Set(ids).count))
       case .handWritten(let hand):
         let parsed = MarkdownFile.parse(hand.text)
         let words = parsed.sections.flatMap { section in
           (section.title.map { [$0] } ?? []) + section.notes.map(\.text)
         }.flatMap { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
-        observe("hand-written \(index)", seen(words: words, sections: parsed.sections.count, notes: parsed.allNotes.count, done: parsed.doneIDs.count))
+        observe(.action(index), .hand(HandReading(words: words, sections: parsed.sections.count, notes: parsed.allNotes.count, done: parsed.doneIDs.count)))
       }
     }
   }
@@ -219,25 +220,25 @@ enum MarkdownFileOracle: Oracle {
   }
 
   static func generate(_ random: inout Lcg) -> Run {
-    var setup: [SectionSight] = []
-    if random.next(6) > 0 { setup.append(SectionSight(key: nil, title: nil, notes: [])) }
+    var setup: [SectionSketch] = []
+    if random.next(6) > 0 { setup.append(SectionSketch(title: nil)) }
     for _ in 0..<random.next(4) {
-      setup.append(SectionSight(key: nil, title: ["Work", "  Padded  ", "", "日本語", "#tag", "- [ ] not a note"][random.next(6)], notes: []))
+      setup.append(SectionSketch(title: ["Work", "  Padded  ", "", "日本語", "#tag", "- [ ] not a note"][random.next(6)]))
     }
     for index in setup.indices {
-      for _ in 0..<random.next(4) { setup[index].notes.append(NoteSight(key: nil, text: text(&random), done: random.next(3) == 0)) }
+      for _ in 0..<random.next(4) { setup[index].notes.append(NoteSketch(text: text(&random), done: random.next(3) == 0)) }
     }
     let hands = (0..<random.next(3)).map { _ in FileProbe.handWritten(handFile(&random)) }
     return History(setup: setup, actions: [.serialize, .roundTrip, .reserialize, .freshIDs] + hands)
   }
 
-  static var fixed: [FixedHistory<[SectionSight], FileProbe>] {
-    func s(_ title: String?, _ notes: NoteSight...) -> SectionSight { SectionSight(key: nil, title: title, notes: notes) }
-    func n(_ text: String, done: Bool = false) -> NoteSight { NoteSight(key: nil, text: text, done: done) }
-    func trip(_ label: String, _ setup: [SectionSight]) -> FixedHistory<[SectionSight], FileProbe> {
+  static var fixed: [FixedHistory<[SectionSketch], FileProbe>] {
+    func s(_ title: String?, _ notes: NoteSketch...) -> SectionSketch { SectionSketch(title: title, notes: notes) }
+    func n(_ text: String, done: Bool = false) -> NoteSketch { NoteSketch(text: text, done: done) }
+    func trip(_ label: String, _ setup: [SectionSketch]) -> FixedHistory<[SectionSketch], FileProbe> {
       FixedHistory(name: "round trip keeps \(label)", history: History(setup: setup, actions: [.roundTrip, .reserialize]))
     }
-    func hand(_ name: String, _ lines: [HandLine], newline: String = "\n", finalNewline: Bool = true) -> FixedHistory<[SectionSight], FileProbe> {
+    func hand(_ name: String, _ lines: [HandLine], newline: String = "\n", finalNewline: Bool = true) -> FixedHistory<[SectionSketch], FileProbe> {
       let file = HandFile(lines: lines, newline: newline, byteOrderMark: false, finalNewline: finalNewline)
       return FixedHistory(name: name, history: History(setup: [], actions: [.handWritten(file)]))
     }
@@ -263,14 +264,14 @@ enum MarkdownFileOracle: Oracle {
     ]
   }
 
-  static var states: [DeclaredState<[SectionSight], FileProbe>] {
-    func note(_ name: String, _ test: @escaping (String) -> Bool) -> DeclaredState<[SectionSight], FileProbe> {
+  static var states: [DeclaredState<[SectionSketch], FileProbe>] {
+    func note(_ name: String, _ test: @escaping (String) -> Bool) -> DeclaredState<[SectionSketch], FileProbe> {
       DeclaredState(name: name) { $0.setup.contains { $0.notes.contains { test($0.text) } } }
     }
-    func board(_ name: String, _ test: @escaping ([SectionSight]) -> Bool) -> DeclaredState<[SectionSight], FileProbe> {
+    func board(_ name: String, _ test: @escaping ([SectionSketch]) -> Bool) -> DeclaredState<[SectionSketch], FileProbe> {
       DeclaredState(name: name) { test($0.setup) }
     }
-    func file(_ name: String, _ test: @escaping (HandFile) -> Bool) -> DeclaredState<[SectionSight], FileProbe> {
+    func file(_ name: String, _ test: @escaping (HandFile) -> Bool) -> DeclaredState<[SectionSketch], FileProbe> {
       DeclaredState(name: name) { history in
         history.actions.contains { if case .handWritten(let file) = $0 { test(file) } else { false } }
       }
@@ -317,33 +318,53 @@ enum MarkdownFileOracle: Oracle {
   }
 
   static var calibrations: [Calibration<MarkdownFileOracle>] {
-    func corrupt(_ law: MarkdownFileLaw, _ wrong: String, _ prefix: String, _ change: @escaping (String) -> String) -> Calibration<MarkdownFileOracle> {
-      Calibration(law: law, wrong: wrong, answer: .trace { _, observed in
-        observed.map { $0.checkpoint.hasPrefix(prefix) ? Observed(checkpoint: $0.checkpoint, value: change($0.value)) : $0 }
+    func corrupt(_ law: MarkdownFileLaw, _ wrong: String, _ change: @escaping (FileProbe, FileReading) -> FileReading) -> Calibration<MarkdownFileOracle> {
+      Calibration(law: law, wrong: wrong, answer: .trace { history, observed in
+        observed.map { seen in
+          guard case .action(let index) = seen.checkpoint else { return seen }
+          return Observed(checkpoint: seen.checkpoint, value: change(history.actions[index], seen.value))
+        }
       })
     }
     return [
-      corrupt(.layout, "a file without its final newline", "serialize") { $0.hasSuffix("\n") ? String($0.dropLast()) : $0 },
-      Calibration(law: .roundTrip, wrong: "a round trip that loses done marks", answer: .driver { history, observe in
-        drive(history, reparse: { board in sight(board).map { SectionSight(key: nil, title: $0.title, notes: $0.notes.map { NoteSight(key: nil, text: $0.text, done: false) }) } }, observe)
-      }),
-      corrupt(.freshIDs, "a second parse that reuses the first one's ids", "fresh ids") { value in
-        "\(Int(value.prefix { $0.isNumber })! / 2) ids"
+      corrupt(.layout, "a file without its final newline") { probe, reading in
+        guard case .serialize = probe, case .file(let file) = reading, file.hasSuffix("\n") else { return reading }
+        return .file(String(file.dropLast()))
       },
-      corrupt(.losesNothing, "a parse that drops the last word of a file", "hand-written") { value in
-        guard let range = value.range(of: ";") else { return value }
-        let words = value[..<range.lowerBound].split(separator: " ").dropFirst()
-        return (["words"] + words.dropLast()).joined(separator: " ") + value[range.lowerBound...]
+      Calibration(law: .roundTrip, wrong: "a round trip that loses done marks", answer: .driver { history, _, observe in
+        drive(history, reparse: { board in sight(board).map { SectionSketch(title: $0.title, notes: $0.notes.map { NoteSketch(text: $0.text) }) } }, observe)
+      }),
+      corrupt(.freshIDs, "a second parse that reuses the first one's ids") { _, reading in
+        guard case .ids(let count) = reading else { return reading }
+        return .ids(count / 2)
+      },
+      corrupt(.losesNothing, "a parse that drops the last word of a file") { _, reading in
+        guard case .hand(var hand) = reading else { return reading }
+        hand.words = Array(hand.words.dropLast())
+        return .hand(hand)
       },
     ]
   }
 
-  static func describe(_ setup: [SectionSight]) -> String { render(setup) }
+  static func render(_ sections: [SectionSketch]) -> String {
+    sections.map { section in
+      (section.title.map { "## \($0.debugDescription)" } ?? "·") + ":" + section.notes.map { " \($0.text.debugDescription)\($0.done ? "✓" : "")" }.joined()
+    }.joined(separator: " / ")
+  }
+
+  static func describe(_ setup: [SectionSketch]) -> String { render(setup) }
 
   static func describe(_ probe: FileProbe) -> String {
     if case .handWritten(let file) = probe { return "hand-written \(file.text.debugDescription)" }
     return "\(probe)"
   }
 
-  static func show(_ value: String) -> String { value.debugDescription }
+  static func show(_ value: FileReading) -> String {
+    switch value {
+    case .file(let file): file.debugDescription
+    case .board(let sections): render(sections)
+    case .ids(let count): "\(count) ids"
+    case .hand(let hand): "words \(hand.words.joined(separator: " ")); sections \(hand.sections), notes \(hand.notes), done \(hand.done)"
+    }
+  }
 }

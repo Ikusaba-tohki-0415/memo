@@ -424,12 +424,12 @@ enum DrawingEditorOracle: Oracle {
 
   static func wellFormed(_ history: Run) -> Bool { !replay(history).unsure }
 
-  static func model(_ history: Run) -> [Expected<SketchView, SketchLaw>] {
+  static func model(_ history: Run) -> [Expected<Self>] {
     var model = SketchModel()
-    var expected = [Expected(checkpoint: "start", value: model.view, law: SketchLaw.tools)]
+    var expected: [Expected<Self>] = [Expected(checkpoint: .start, value: model.view, law: .tools)]
     for (index, action) in history.actions.enumerated() {
       let law = model.apply(action)
-      expected.append(Expected(checkpoint: "action \(index)", value: model.view, law: law))
+      expected.append(Expected(checkpoint: .action(index), value: model.view, law: law))
     }
     return expected
   }
@@ -449,11 +449,11 @@ enum DrawingEditorOracle: Oracle {
     }
   }
 
-  static func drive(_ history: Run, _ observe: (String, SketchView) -> Void) {
+  static func drive(_ history: Run, _ observe: (Step, SketchView) -> Void) {
     drive(history, perform: perform, observe)
   }
 
-  static func drive(_ history: Run, perform: (SketchAction, inout DrawingEditor) -> Void, _ observe: (String, SketchView) -> Void) {
+  static func drive(_ history: Run, perform: (SketchAction, inout DrawingEditor) -> Void, _ observe: (Step, SketchView) -> Void) {
     var editor = DrawingEditor()
     var numbers: [ShapeID: Int] = [:]
     func number(_ id: ShapeID) -> Int {
@@ -470,10 +470,10 @@ enum DrawingEditorOracle: Oracle {
         selection: editor.selection.map(number), selected: editor.selected.map { number($0.id) }, canUndo: editor.canUndo,
         canRedo: editor.canRedo, isEmpty: editor.isEmpty)
     }
-    observe("start", view())
+    observe(.start, view())
     for (index, action) in history.actions.enumerated() {
       perform(action, &editor)
-      observe("action \(index)", view())
+      observe(.action(index), view())
     }
   }
 
@@ -652,7 +652,7 @@ enum DrawingEditorOracle: Oracle {
       .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: change($0.value)) } }
     }
     func except(_ wrong: @escaping (SketchAction, inout DrawingEditor) -> Bool) -> Calibration<DrawingEditorOracle>.Wrong {
-      .driver { history, observe in
+      .driver { history, _, observe in
         drive(history, perform: { action, editor in if !wrong(action, &editor) { perform(action, &editor) } }, observe)
       }
     }
@@ -677,7 +677,7 @@ enum DrawingEditorOracle: Oracle {
         changed.selected = nil
         return changed
       }),
-      Calibration(law: .moves, wrong: "a picked shape that stays where it was pressed", answer: .driver { history, observe in
+      Calibration(law: .moves, wrong: "a picked shape that stays where it was pressed", answer: .driver { history, _, observe in
         var grab: CGPoint?
         drive(history, perform: { action, editor in
           switch action {
