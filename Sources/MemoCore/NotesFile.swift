@@ -18,9 +18,10 @@ struct NotesFile {
   private var seen: String?
   /// `seen` as a board. Merges start from it, and a board that serializes differently has unsaved changes.
   private var base = Board()
-  /// The first write of a launch first copies the file it replaces to `notes.md.bak`. Once per launch, not per
-  /// write: saves follow every edit, so a per-write backup would trail the file by a keystroke, while this
-  /// one keeps the file as the last session left it until MEMO starts again.
+  /// The first write of a launch that goes through first copies the file it replaces to `notes.md.bak`, so a
+  /// write that fails leaves that still to do. Once per launch, not per write: saves follow every edit, so a
+  /// per-write backup would trail the file by a keystroke, while this one keeps the file as the last session
+  /// left it until MEMO starts again.
   private var backedUp = false
   /// The undecodable file last kept beside the notes, so retrying the sync does not keep it again.
   private var keptUndecodable: Data?
@@ -97,8 +98,8 @@ struct NotesFile {
     do {
       try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
       if !backedUp, let previous { try? previous.write(to: target.appendingPathExtension("bak"), options: .atomic) }
-      backedUp = true
       try Data(text.utf8).write(to: target, options: .atomic)
+      backedUp = true
       seen = text
       base = board
       failure = nil
