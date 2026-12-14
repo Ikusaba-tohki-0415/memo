@@ -1,66 +1,68 @@
 import Foundation
 import MemoCore
 
-enum PanelFocusLaw: OracleLaw {
-  case listClick, otherClick, movedFocus, field
+extension PanelFocusOracle {
+  enum PanelFocusLaw: OracleLaw {
+    case listClick, otherClick, movedFocus, field
 
-  var text: LawText {
-    switch self {
-    case .listClick:
-      LawText(
-        statement: "A click on the list gives the list the keyboard when the focus is where it was at the press, whatever was typed into its draft between press and release; the search text and drafts are the panel's to keep.",
-        authority: "afterClick's doc comment; 'a click on the list from <focus> gives the list the keyboard', 'a click on the list ends a note edit whose draft gained a file while the button was down', 'a click on the list ends a rename whose draft changed while the button was down'.",
-        limits: "Judges the focus value only; saving the edit is the panel's business.")
-    case .otherClick:
-      LawText(
-        statement: "A click on a text field, or outside the list, leaves the focus as it is.",
-        authority: "'a click on a text field from <focus> leaves focus to the field', 'a click outside the list, or on its scroll bar, from <focus> changes nothing'.",
-        limits: "None.")
-    case .movedFocus:
-      LawText(
-        statement: "A click on the list after which the focus is somewhere else than at the press keeps what it moved to.",
-        authority: "afterClick's doc comment ('a click that moved the focus itself keeps what it did'); 'the double click that starts an edit keeps the edit', 'a card click that already took the keyboard from search stays on the list'.",
-        limits: "Another note or section counts as somewhere else, as do the other fields.")
-    case .field:
-      LawText(
-        statement: "The list holds no text field; search, composer, a note edit and a rename each hold their own, and only the last two are edits.",
-        authority: "Focus's doc comment; 'a click on the list ends a note edit, so no edit field holds the keys'.",
-        limits: "None.")
+    var text: LawText {
+      switch self {
+      case .listClick:
+        LawText(
+          statement: "A click on the list gives the list the keyboard when the focus is where it was at the press, whatever was typed into its draft between press and release; the search text and drafts are the panel's to keep.",
+          authority: "afterClick's doc comment; 'a click on the list from <focus> gives the list the keyboard', 'a click on the list ends a note edit whose draft gained a file while the button was down', 'a click on the list ends a rename whose draft changed while the button was down'.",
+          limits: "Judges the focus value only; saving the edit is the panel's business.")
+      case .otherClick:
+        LawText(
+          statement: "A click on a text field, or outside the list, leaves the focus as it is.",
+          authority: "'a click on a text field from <focus> leaves focus to the field', 'a click outside the list, or on its scroll bar, from <focus> changes nothing'.",
+          limits: "None.")
+      case .movedFocus:
+        LawText(
+          statement: "A click on the list after which the focus is somewhere else than at the press keeps what it moved to.",
+          authority: "afterClick's doc comment ('a click that moved the focus itself keeps what it did'); 'the double click that starts an edit keeps the edit', 'a card click that already took the keyboard from search stays on the list'.",
+          limits: "Another note or section counts as somewhere else, as do the other fields.")
+      case .field:
+        LawText(
+          statement: "The list holds no text field; search, composer, a note edit and a rename each hold their own, and only the last two are edits.",
+          authority: "Focus's doc comment; 'a click on the list ends a note edit, so no edit field holds the keys'.",
+          limits: "None.")
+      }
     }
   }
-}
 
-enum FocusPlace: Equatable {
-  case list, search, composer
-  case note(Int, draft: String)
-  case rename(Int, draft: String)
+  enum FocusPlace: Equatable {
+    case list, search, composer
+    case note(Int, draft: String)
+    case rename(Int, draft: String)
 
-  var spot: FocusPlace {
-    switch self {
-    case .note(let note, _): .note(note, draft: "")
-    case .rename(let section, _): .rename(section, draft: "")
-    case .list, .search, .composer: self
+    var spot: FocusPlace {
+      switch self {
+      case .note(let note, _): .note(note, draft: "")
+      case .rename(let section, _): .rename(section, draft: "")
+      case .list, .search, .composer: self
+      }
     }
   }
-}
 
-enum PanelFocusAction {
-  case press
-  case type(String)
-  case move(FocusPlace)
-  case release(PanelClick)
-}
+  enum PanelFocusAction {
+    case press
+    case type(String)
+    case move(FocusPlace)
+    case release(PanelClick)
+  }
 
-struct PanelFocusView: Equatable {
-  let focus: FocusPlace
-  let field: FocusField?
-  let isEditing: Bool
-}
+  struct PanelFocusView: Equatable {
+    let focus: FocusPlace
+    let field: FocusField?
+    let isEditing: Bool
+  }
 
-struct PanelFocusSetup {
-  var start: FocusPlace
-  let notes = [NoteID(), NoteID()]
-  let sections = [SectionID(), SectionID()]
+  struct PanelFocusSetup {
+    var start: FocusPlace
+    let notes = [NoteID(), NoteID()]
+    let sections = [SectionID(), SectionID()]
+  }
 }
 
 enum PanelFocusOracle: Oracle {
