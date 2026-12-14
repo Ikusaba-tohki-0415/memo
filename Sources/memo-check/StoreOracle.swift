@@ -58,9 +58,9 @@ enum StoreLaw: OracleLaw {
         limits: "Copies are judged by folder, bytes, and a name of the form notes.<kind>-<yyyyMMdd-HHmmss>.md, with -<n> before .md when that name is taken; which time is not.")
     case .backup:
       LawText(
-        statement: "The first time a launch writes the notes file, it first copies the UTF-8 file it replaces to notes.md.bak; a launch tries that once, so later writes, and a launch that first replaced a missing or non-UTF-8 file, leave the backup as it was.",
-        authority: "NotesFile.backedUp's doc comment; 'loading alone writes no backup', 'the first save of a launch backs up the version it replaces', 'later saves in the same launch keep that backup', 'the next launch backs up what the last one left', 'a first run has nothing to back up'.",
-        limits: "A backup that cannot be written is not reported; nothing in the requirement says it should be.")
+        statement: "Before a launch first replaces a UTF-8 notes file, notes.md.bak holds the bytes that write replaces: the file as the launch found it, unless an outside edit replaced it first. A write that fails replaces nothing, so the next one backs up first again. notes.md.bak never takes what the launch wrote itself: later writes, and a launch that first replaced a missing or non-UTF-8 file, leave it as it was.",
+        authority: "The owner's requirement of 2026-12-14, that before MEMO first overwrites the notes file after launch, notes.md.bak holds the bytes the file had at launch; NotesFile.backedUp's doc comment; 'loading alone writes no backup', 'the first save of a launch backs up the version it replaces', 'later saves in the same launch keep that backup', 'the next launch backs up what the last one left', 'a first run has nothing to back up', 'a save that fails first still backs up what the launch found'.",
+        limits: "When notes.md.bak alone cannot be written, the requirement says the owner must be able to tell; how is the owner's decision and still open, so the model pins today's behavior: the save goes ahead unreported and the launch writes no backup later. The driver plays a read-only folder and a folder at notes.md.bak; a full disk needs a volume of its own and is not played.")
     case .editAcross:
       LawText(
         statement: "An edit saved after an outside edit replaced or removed its note comes back as a new note where the note was, just before the note that followed it or at the end of its section, and at the end of the board when both are gone; an edit left unchanged brings nothing back, and a note the outside left alone is edited in place.",
@@ -105,6 +105,7 @@ enum StoreAction: Equatable {
   case lockFile, unlockFile
   case lockFolder, unlockFolder
   case lockFallback, unlockFallback
+  case blockBackup, unblockBackup
   case flush
   case relaunch
 }
@@ -206,6 +207,7 @@ struct StoreModel {
   var folderLocked = false
   var folderExists: Bool
   var fallbackLocked = false
+  var backupBlocked = false
   var backup: Data?
   var kept: [KeptView] = []
 
@@ -312,12 +314,12 @@ struct StoreModel {
       return law
     }
     folderExists = true
-    if !backedUp, let previous, !folderLocked { backup = previous }
-    backedUp = true
     guard !folderLocked else {
       failure = .unwritable
       return law == .save ? .failure : law
     }
+    if !backedUp, let previous, !backupBlocked { backup = previous }
+    backedUp = true
     let text = board.markdown
     disk = .text(text, means: board)
     seen = text
@@ -441,7 +443,7 @@ struct StoreModel {
       fileLocked = false
       return .outside
     case .removeFolder:
-      (disk, fileLocked, folderExists, backup) = (.missing, false, false, nil)
+      (disk, fileLocked, folderExists, backupBlocked, backup) = (.missing, false, false, false, nil)
       kept = kept.map { $0.place == .beside ? KeptView(place: .beside, kind: $0.kind, bytes: nil) : $0 }
       return .outside
     case .lockFile, .unlockFile:
@@ -453,6 +455,10 @@ struct StoreModel {
     case .lockFallback, .unlockFallback:
       fallbackLocked = action == .lockFallback
       return .outside
+    case .blockBackup, .unblockBackup:
+      backupBlocked = action == .blockBackup
+      backup = nil
+      return .backup
     case .flush: return flush()
     case .relaunch:
       let law = Self.launchLaw(disk, locked: fileLocked)
@@ -547,6 +553,8 @@ final class StoreScene {
     case .unlockFolder: chmod(folder.path, 0o755)
     case .lockFallback: chmod(fallbacks[1].path, 0o555)
     case .unlockFallback: chmod(fallbacks[1].path, 0o755)
+    case .blockBackup: try? FileManager.default.createDirectory(at: target.appendingPathExtension("bak").appending(path: "inside"), withIntermediateDirectories: true)
+    case .unblockBackup: try? FileManager.default.removeItem(at: target.appendingPathExtension("bak"))
     case .flush: store.flush()
     case .relaunch: launch()
     }
@@ -677,6 +685,8 @@ enum StoreOracle: Oracle {
       case .removeFolder: if model.folderLocked || !model.folderExists { return false }
       case .lockFile: if !fileThere { return false }
       case .lockFolder: if !model.folderExists { return false }
+      case .blockBackup: if !model.folderExists || model.folderLocked || model.backupBlocked { return false }
+      case .unblockBackup: if !model.backupBlocked || model.folderLocked { return false }
       default: break
       }
       _ = model.step(action)
@@ -970,6 +980,12 @@ extension StoreOracle {
       named(
         "loading alone writes no backup; the first save of a launch backs up the version it replaces, later saves keep it, and the next launch backs up what the last one left",
         plain, [.add("b", to: "Work"), .flush, .add("c", to: "Work"), .flush, .relaunch, .add("d", to: "Work"), .flush]),
+      named(
+        "a save that fails first still backs up what the launch found before the first save that goes through",
+        plain, [.lockFolder, .add("b", to: "Work"), .flush, .unlockFolder, .flush, .add("c", to: "Work"), .flush]),
+      named(
+        "a notes.md.bak that cannot be written does not stop the save, and once it can be, the launch does not back up its own writes",
+        plain, [.blockBackup, .add("b", to: "Work"), .flush, .unblockBackup, .add("c", to: "Work"), .flush]),
       named(
         "a file that is not UTF-8 is kept as its own copy and never replaces the good backup",
         plain, [.add("b", to: "Work"), .flush, .relaunch, .add("c", to: "Work"), .flush, .write(.bytes(Data("- [ ] caf".utf8) + Data([0xE9]), text: nil, means: nil)), .relaunch]),
