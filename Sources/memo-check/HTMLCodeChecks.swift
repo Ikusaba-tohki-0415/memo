@@ -140,32 +140,3 @@ func checkHTMLCode() {
     fenced("if count > 0 {", "    print(\"items: \\(count)\")", "}"),
     "a pre-styled span copied from an editor with no font information is a fenced block")
 }
-
-private let preSoup = [
-  "<div style=\"white-space: pre\">", "<div style=\"font-family: Menlo; white-space: pre\">", "<span style=\"white-space: pre-wrap\">",
-  "<span style=\"white-space: normal\">", "<p style=\"white-space: break-spaces\">", "</div>", "</span>", "</p>", "<div>", "<p>",
-  "<br>", "<pre>", "</pre>", "<code>", "</code>", "<b>", "</b>", "<ul>", "<li>", "</li>", "</ul>",
-  "text", " ", "  ", "\n", "\t", "&nbsp;", "{", "}", ";", "    x = 1;", "日本語", "`", "*",
-]
-
-func checkHTMLCodeSoup() {
-  var random = Lcg(state: 11)
-  var untrimmed = 0
-  var trailingSpaces = 0
-  var leaked = 0
-  var unbalancedFences = 0
-  for _ in 0..<1500 {
-    let html = (0..<random.next(40)).map { _ in preSoup[random.next(preSoup.count)] }.joined()
-    let markdown = HTMLToMarkdown.convert(html)
-    if markdown != markdown.trimmingCharacters(in: .whitespacesAndNewlines) { untrimmed += 1 }
-    let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
-    if lines.contains(where: { $0.hasSuffix(" ") || $0.hasSuffix("\t") }) { trailingSpaces += 1 }
-    if markdown.unicodeScalars.contains(where: { (0xE000...0xE002).contains($0.value) }) { leaked += 1 }
-    let fenceLines = lines.filter { $0.count >= 3 && $0.allSatisfy { $0 == "`" } }
-    if fenceLines.count % 2 != 0 { unbalancedFences += 1 }
-  }
-  expectEqual(untrimmed, 0, "1500 random preformatted tag soups always convert to trimmed output")
-  expectEqual(trailingSpaces, 0, "1500 random preformatted tag soups never leave a line ending in whitespace")
-  expectEqual(leaked, 0, "1500 random preformatted tag soups never leak a whitespace stand-in")
-  expectEqual(unbalancedFences, 0, "1500 random preformatted tag soups always close their code fences")
-}

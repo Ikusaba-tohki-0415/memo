@@ -15,8 +15,9 @@ SIGNALS = [("memo-check", "red", re.compile(r"^memo-check: \d+ failed|^FAIL memo
            ("selfcheck", "green", re.compile(r"^memo --selfcheck: \d+ checks passed", re.M)),
            ("e2e", "red", re.compile(r"^FAIL: ", re.M)),
            ("e2e", "green", re.compile(r"^PASS\s*$", re.M))]
-REASON = ("You changed memo-check or e2e code, but no check of yours went red: take the change out, run the check and "
-          "show it fail, put the change back and show it pass, and say how.")
+REASON = ("You changed memo-check or e2e code, but no check of yours went red after it had passed: run the check and "
+          "show it pass, take out the change it covers and show the same check fail, put the change back and show it "
+          "pass again, and say how. A failure seen before the first pass does not count.")
 
 
 def entries(path):

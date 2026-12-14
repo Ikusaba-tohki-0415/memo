@@ -166,10 +166,17 @@ func repoViolations(root: URL = repoRoot, rules: [RepoRule] = repoRules) -> [Str
     + scriptsWithoutHeader(root: root).map { "\($0):2: says nothing about what the script does; make line 2 a comment that does" }
 }
 
+@MainActor
 func checkRepo() {
   let found = repoViolations()
   for violation in found { print("  \(violation)") }
   check(found.isEmpty, "the repository follows the rules in repoRules (\(found.count) lines break them)")
+  let unregistered = unregisteredOracles()
+  for line in unregistered { print("  \(line)") }
+  check(unregistered.isEmpty, "every Oracle type in memo-check is in registeredOracles() (\(unregistered.count) left out)")
+  let oneSide = registeredOracles().map(\.type).filter { !["BoardOracle", "MarkdownFileOracle", "MergeOracle"].contains($0) }
+  check(unregisteredOracles(registered: oneSide).count == 3,
+    "the registry rule catches the oracle branches' merge resolved to one side, which lost the board, file and merge oracles")
   check(missingPaths(in: "| `scripts/no-such-check.sh` |") == ["scripts/no-such-check.sh"], "the path rule catches a path that is not there")
   check(missingPaths(in: "memo-check `checkRepo` (in `tests/e2e/e2e*-helper.swift`)").isEmpty, "the path rule reads a glob up to its folder")
   // Each rule catches the mistake it was written for, taken from history.
