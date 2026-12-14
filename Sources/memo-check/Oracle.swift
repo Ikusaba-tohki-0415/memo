@@ -199,7 +199,7 @@ extension Oracle {
         }
         chunk /= 2
       }
-      pressWithItsRelease: for second in smallest.actions.indices.dropFirst() {
+      removingAPair: for second in smallest.actions.indices.dropFirst() {
         for first in 0..<second {
           var candidate = smallest
           candidate.actions.remove(at: second)
@@ -207,7 +207,7 @@ extension Oracle {
           if keeps(candidate) {
             smallest = candidate
             shrinking = true
-            break pressWithItsRelease
+            break removingAPair
           }
         }
       }
