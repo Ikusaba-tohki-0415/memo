@@ -29,60 +29,62 @@ struct PanelSketch {
   }
 }
 
-enum VisibleBoardLaw: OracleLaw {
-  case notes, sections, hiddenCount, lookup, ordered, neighbor
+extension VisibleBoardOracle {
+  enum VisibleBoardLaw: OracleLaw {
+    case notes, sections, hiddenCount, lookup, ordered, neighbor
 
-  var text: LawText {
-    switch self {
-    case .notes:
-      LawText(
-        statement: "A note shows when done notes show or it is open, and when the search, trimmed, is blank or found in its text in any case; shown notes run in board order.",
-        authority: "'visible notes run in display order', 'hiding done notes keeps their sections', 'a search hides sections without matches', 'a blank search keeps every note but drops empty sections'.",
-        limits: "Texts and searches are ASCII, so diacritic and width folding are left to Board.filtered's own checks.")
-    case .sections:
-      LawText(
-        statement: "With no search every titled section shows, empty or not, and the untitled one shows only while it holds notes; with any search, a blank one too, a section shows only when one of its notes shows.",
-        authority: "VisibleBoard.init's doc comment ('a search hides sections it leaves empty; without one, titled sections stay as drop targets'); 'the panel shows titled sections, empty ones too, and hides an empty untitled one', 'the untitled section shows first once it has notes', 'a search that only matches hidden done notes shows nothing'.",
-        limits: "An untitled section whose only notes are hidden done notes counts as holding notes, as hiding done notes keeps every other section.")
-    case .hiddenCount:
-      LawText(
-        statement: "With done notes hidden, the count of hidden notes is the done notes the search finds; with them shown it is zero.",
-        authority: "hiddenDoneCount's doc comment; 'hiding done notes counts what it hides', 'showing done notes hides none', 'the hidden count covers only done notes the search matches'.",
-        limits: "None beyond notes'.")
-    case .lookup:
-      LawText(
-        statement: "A shown note is found by id, with its place among the shown notes and its section; a hidden one is not found at all.",
-        authority: "'a note's index counts only visible notes', 'a visible note is found by id', 'a hidden note is not found by id', 'a visible note knows its section', 'a hidden done note is not visible'.",
-        limits: "Ids come from the board the panel was built from.")
-    case .ordered:
-      LawText(
-        statement: "Ordering a set of ids gives its shown notes in display order and drops the rest.",
-        authority: "ordered's doc comment; 'ordered keeps visible ids in display order and drops hidden ones'.",
-        limits: "None.")
-    case .neighbor:
-      LawText(
-        statement: "Once a set of notes is gone the cursor goes to the first shown note after the last shown one of them that is not in the set, else to the nearest such note before it, else nowhere; a set with no shown note leaves no cursor.",
-        authority: "neighbor's doc comment; 'after removing notes the cursor moves to the next visible one', 'removing the last notes moves the cursor to the one before', 'removing every note leaves no cursor', 'the next note skips hidden ones'.",
-        limits: "None.")
+    var text: LawText {
+      switch self {
+      case .notes:
+        LawText(
+          statement: "A note shows when done notes show or it is open, and when the search, trimmed, is blank or found in its text in any case; shown notes run in board order.",
+          authority: "'visible notes run in display order', 'hiding done notes keeps their sections', 'a search hides sections without matches', 'a blank search keeps every note but drops empty sections'.",
+          limits: "Texts and searches are ASCII, so diacritic and width folding are left to Board.filtered's own checks.")
+      case .sections:
+        LawText(
+          statement: "With no search every titled section shows, empty or not, and the untitled one shows only while it holds notes; with any search, a blank one too, a section shows only when one of its notes shows.",
+          authority: "VisibleBoard.init's doc comment ('a search hides sections it leaves empty; without one, titled sections stay as drop targets'); 'the panel shows titled sections, empty ones too, and hides an empty untitled one', 'the untitled section shows first once it has notes', 'a search that only matches hidden done notes shows nothing'.",
+          limits: "An untitled section whose only notes are hidden done notes counts as holding notes, as hiding done notes keeps every other section.")
+      case .hiddenCount:
+        LawText(
+          statement: "With done notes hidden, the count of hidden notes is the done notes the search finds; with them shown it is zero.",
+          authority: "hiddenDoneCount's doc comment; 'hiding done notes counts what it hides', 'showing done notes hides none', 'the hidden count covers only done notes the search matches'.",
+          limits: "None beyond notes'.")
+      case .lookup:
+        LawText(
+          statement: "A shown note is found by id, with its place among the shown notes and its section; a hidden one is not found at all.",
+          authority: "'a note's index counts only visible notes', 'a visible note is found by id', 'a hidden note is not found by id', 'a visible note knows its section', 'a hidden done note is not visible'.",
+          limits: "Ids come from the board the panel was built from.")
+      case .ordered:
+        LawText(
+          statement: "Ordering a set of ids gives its shown notes in display order and drops the rest.",
+          authority: "ordered's doc comment; 'ordered keeps visible ids in display order and drops hidden ones'.",
+          limits: "None.")
+      case .neighbor:
+        LawText(
+          statement: "Once a set of notes is gone the cursor goes to the first shown note after the last shown one of them that is not in the set, else to the nearest such note before it, else nowhere; a set with no shown note leaves no cursor.",
+          authority: "neighbor's doc comment; 'after removing notes the cursor moves to the next visible one', 'removing the last notes moves the cursor to the one before', 'removing every note leaves no cursor', 'the next note skips hidden ones'.",
+          limits: "None.")
+      }
     }
   }
-}
 
-enum VisibleBoardAction {
-  case show(query: String, showDone: Bool)
-  case lookup(Int)
-  case ordered(Set<Int>)
-  case neighbor(Set<Int>)
-}
+  enum VisibleBoardAction {
+    case show(query: String, showDone: Bool)
+    case lookup(Int)
+    case ordered(Set<Int>)
+    case neighbor(Set<Int>)
+  }
 
-enum VisibleBoardView: Equatable {
-  case shown([SectionSketch], notes: [String], hiddenDone: Int)
-  case lookup(contains: Bool, index: Int?, text: String?, section: Int?)
-  case ordered([String])
-  case neighbor(String?)
-}
+  enum VisibleBoardView: Equatable {
+    case shown([SectionSketch], notes: [String], hiddenDone: Int)
+    case lookup(contains: Bool, index: Int?, text: String?, section: Int?)
+    case ordered([String])
+    case neighbor(String?)
+  }
 
-private let panelWords = ["alpha", "Beta", "gamma", "Delta", "echo", "fox", "golf", "Hotel"]
+  private static let panelWords = ["alpha", "Beta", "gamma", "Delta", "echo", "fox", "golf", "Hotel"]
+}
 
 enum VisibleBoardOracle: Oracle {
   typealias Setup = BoardSketch
