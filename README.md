@@ -48,3 +48,4 @@ Every PR must pass `scripts/gate.sh`, which builds MEMO and runs `memo-check`, t
 ## License
 
 [MIT](LICENSE)
+rakazo bot test
