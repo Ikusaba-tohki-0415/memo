@@ -119,13 +119,35 @@ func missingPaths(in line: String, root: URL = repoRoot) -> [String] {
   }
 }
 
-/// Tracked prose that belongs outside the repository: every `.md` or `.tsv` but AGENTS.md, its CLAUDE.md link, README.md, skills and test
-/// fixtures. Asks git, so a local note the owner keeps untracked does not count.
-func trackedProse(root: URL = repoRoot) -> [String] {
-  git(["ls-files", "-z"], root: root).split(separator: "\0").map(String.init).filter { path in
+/// The prose that sat beside a skill when skills lost their exemption, 2026-12-16. The verify map among it drifted from
+/// the code twice (PRs 9 and 11), and grew by files copied from the ones beside it. The list only shrinks: delete a file
+/// and its line together.
+let keptSkillProse: Set<String> = [
+  ".claude/skills/verify-memo/features/README.md",
+  ".claude/skills/verify-memo/features/ask.md",
+  ".claude/skills/verify-memo/features/attachment-tiles.md",
+  ".claude/skills/verify-memo/features/capture.md",
+  ".claude/skills/verify-memo/features/card-drag-out.md",
+  ".claude/skills/verify-memo/features/drag-bench.md",
+  ".claude/skills/verify-memo/features/drawing.md",
+  ".claude/skills/verify-memo/features/show-panel.md",
+]
+
+/// Tracked prose that belongs outside the repository, as "path: what to do instead": every `.md` or `.tsv` but AGENTS.md,
+/// its CLAUDE.md link, README.md, test fixtures, a skill's SKILL.md and the files in `kept`. A kept file that is gone is
+/// named too, so the list shrinks with the files. Takes git's tracked paths, so a note the owner keeps untracked does not
+/// count.
+func trackedProse(_ tracked: [String], kept: Set<String> = keptSkillProse) -> [String] {
+  let inSkill = { (path: String) in path.hasPrefix(".claude/skills/") || path.hasPrefix(".agents/skills/") }
+  let prose = tracked.filter { path in
     (path.hasSuffix(".md") || path.hasSuffix(".tsv")) && !["AGENTS.md", "CLAUDE.md", "README.md"].contains(path)
-      && !path.hasPrefix("tests/fixtures/") && !path.hasPrefix(".agents/skills/") && !path.hasPrefix(".claude/skills/")
+      && !path.hasPrefix("tests/fixtures/") && !(inSkill(path) && path.hasSuffix("/SKILL.md")) && !kept.contains(path)
+  }.map { path in
+    inSkill(path)
+      ? "\(path): is prose beside a skill, where it drifts from the code; make the steps a script's output or a memo-check case"
+      : "\(path): is prose; keep it outside the repository"
   }
+  return prose + kept.subtracting(tracked).sorted().map { "\($0): is gone; drop its line from keptSkillProse" }
 }
 
 /// Shell scripts under scripts/ and tests/ whose second line is not a comment saying what the script does. That header
@@ -162,7 +184,7 @@ func repoViolations(root: URL = repoRoot, rules: [RepoRule] = repoRules) -> [Str
       }
     }
   }
-  return found + trackedProse(root: root).map { "\($0): is prose; keep it outside the repository" }
+  return found + trackedProse(git(["ls-files", "-z"], root: root).split(separator: "\0").map(String.init))
     + scriptsWithoutHeader(root: root).map { "\($0):2: says nothing about what the script does; make line 2 a comment that does" }
 }
 
@@ -189,6 +211,12 @@ func checkRepo() {
   if let owner = repoOwner {
     check(repoRules[6].offends("repo=\"${GATE_REPO:-\(owner)/margin}\""), "the account rule catches apply-rulesets.sh's old default")
   }
+  // The verify map's drag bench page joined the map two days after it, copied from the pages beside it.
+  let map = ".claude/skills/verify-memo/"
+  check(trackedProse([map + "SKILL.md", map + "features/drag-bench.md"], kept: [map + "features/capture.md"])
+    == ["\(map)features/drag-bench.md: is prose beside a skill, where it drifts from the code; make the steps a script's output or a memo-check case",
+        "\(map)features/capture.md: is gone; drop its line from keptSkillProse"],
+    "the prose rule catches a page added beside a skill, keeps its SKILL.md, and names a kept page that is gone")
   check(repoRules[5].files(repoRoot.appending(path: "Sources/Memo/SelfCheck.swift")) && !repoRules[5].files(repoRoot.appending(path: "Sources/Memo/APIKey.swift")),
     "the key rule covers selfcheck and leaves the app's own code alone")
 }
