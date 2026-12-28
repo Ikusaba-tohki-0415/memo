@@ -466,7 +466,7 @@ extension SelectionClipboard {
 
           let answer: CopiedSelection.Answer?
           switch await compare(look, from: copy.source, reported: reported, isLate: isLate, until: end + .milliseconds(500)) {
-          case .movedOn: return .nothing(.skipped(.userMovedOn))
+          case .movedOn: return .nothing(.skipped(Task.isCancelled ? .cancelled : .userMovedOn))
           case .marked:
             // Read the marked item again. Only a confirmed copy may be removed from the clipboard.
             arrived = (look, nil, received)

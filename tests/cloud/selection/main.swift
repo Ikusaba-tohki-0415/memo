@@ -308,6 +308,14 @@ case "reasons":
   start(FakeApp { ($0.selected, $0.copyDelay, $0.copies) = (4, 1.3, plain("text")) })
   await expectReason("copy_timed_out", "a length alone cannot establish that a late copy differed")
 
+  start(silent)
+  await wait { flow.ask.shown == 1 && SelectionClipboard.isWatchingForLateCopy }
+  NSPasteboard.duringRead = { Task { @MainActor in await SelectionClipboard.endLateAsk() } }
+  NSPasteboard.general.put(other)
+  await expectReason("cancelled", "the next Ask ends the earlier wait during a clipboard comparison")
+  check(NSPasteboard.duringRead == nil, "Ask was cancelled during the read")
+  expectEqual(clipboardNow(), other, "cancelling the wait leaves the other copy alone")
+
   start(deaf)
   await wait { flow.ask.shown == 1 }
   start(FakeApp { $0.selected = 4; $0.copies = plain("text") })
