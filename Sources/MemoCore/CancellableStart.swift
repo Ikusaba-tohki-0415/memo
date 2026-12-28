@@ -29,24 +29,19 @@ public func startedUnlessCancelled<Value: Sendable>(
 
 private final class StartGate: @unchecked Sendable {
   private let lock = NSLock()
-  private var isClosed = false
   private var stop: (@Sendable () -> Void)?
 
-  /// Calls `start` and returns true, or returns false when the gate is closed or the current task is cancelled.
   func open(_ start: () -> @Sendable () -> Void) -> Bool {
     lock.withLock {
-      // A task counts as cancelled a moment before its cancellation handler runs.
-      guard !isClosed, !Task.isCancelled else { return false }
+      // Cancellation is visible to the task before the cancellation handler calls close().
+      guard !Task.isCancelled else { return false }
       stop = start()
       return true
     }
   }
 
   func close() {
-    let stop = lock.withLock {
-      isClosed = true
-      return self.stop
-    }
+    let stop = lock.withLock { self.stop }
     stop?()
   }
 }

@@ -23,7 +23,7 @@ func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
   }
 }
 
-private final class Box<T: Sendable>: @unchecked Sendable {
+final class Box<T: Sendable>: @unchecked Sendable {
   var value: T?
 }
 
