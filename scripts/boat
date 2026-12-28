@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open MEMO on Boat in T3 Code."""
+"""Open MEMO on Boat in T3 Code, or bring a cloud worktree back to this Mac."""
 
 import argparse
 import base64
@@ -16,6 +16,8 @@ import runpy
 import secrets
 import select
 import shlex
+import shutil
+import tarfile
 import subprocess
 import sys
 import tempfile
@@ -455,21 +457,132 @@ def open_desktop(machine, identity, label, force=False):
     raise SystemExit("Macの登録を確認できません。T3 Codeを開き、scripts/boat pair で再登録してください。")
 
 
+def prepare_send(patch):
+    cwd = Path(os.environ.get("T3CODE_WORKTREE_PATH") or ROOT)
+    common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    require(Path(git(*common)).samefile(git(*common, cwd=cwd)), "MEMO以外の作業ツリーは送れません。")
+    require(not git("ls-files", "-u", cwd=cwd), "競合を解消してから送ってください。")
+    base = git("merge-base", "HEAD", "refs/remotes/origin/HEAD", cwd=cwd)
+    with patch.open("wb") as stream:
+        subprocess.run(["git", "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", base, "--"],
+                       cwd=cwd, stdout=stream, check=True)
+    require(patch.stat().st_size, "送る変更はありません。未追跡ファイルは git add で選択できます。")
+    index = dict(os.environ, GIT_INDEX_FILE=str(patch.parent / "index"))
+    git("read-tree", base, cwd=cwd, env=index)
+    git("apply", "--cached", "--whitespace=nowarn", str(patch), cwd=cwd, env=index)
+    tree = git("write-tree", cwd=cwd, env=index)
+    paths = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, tree], cwd=cwd)
+    check = subprocess.run(["/bin/bash", str(SCRIPTS / "cloud/export.sh"), "--check"], input=paths)
+    require(check.returncode == 0, "認証ファイルの可能性があるため送信しません。")
+    branch = "mac/" + hashlib.sha256((base + tree).encode()).hexdigest()[:12]
+    print(f"{cwd}\n{base[:10]} からの差分 → Boat の {branch}")
+    print(git("-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", base, tree, cwd=cwd))
+    print("未追跡ファイルは含みません。秘密情報がないことを確認してください。")
+    require(input("上記の差分を Boat に1コミットで保存しますか？ [y/N] ").strip().lower() == "y", "送信を中止しました。")
+    return base, tree, branch
+
+
+def send(machine, patch, base, tree, branch):
+    path = remote(machine, "mktemp /tmp/memo-send.XXXXXXXXXX")
+    require(re.fullmatch(r"/tmp/memo-send\.[a-zA-Z0-9]{10}", path), "転送先を確認できません。")
+    try:
+        boat("files", "put", machine, str(patch), path, timeout=240)
+        receive = (SCRIPTS / "cloud/receive.sh").read_text()
+        received = remote(machine, receive, path, base, tree, branch, timeout=180)
+        require(received == tree, "転送先の内容が一致しません。")
+    finally:
+        remote(machine, 'rm -f -- "$1"', path)
+    print(f"MEMO · Boat で New worktree の起点に {branch} を選んでください。")
+
+
+def apply_snapshot(snapshot, directory, head, staged, files):
+    with tarfile.open(snapshot, "r:") as archive:
+        parts = ("history", "staged", "files")
+        require(sorted(archive.getnames()) == sorted(parts), "Git データが不正です。")
+        for part in parts:
+            item = archive.getmember(part)
+            require(item.isfile(), "Git データが不正です。")
+            with archive.extractfile(item) as src, (snapshot.parent / part).open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+    bundle = str(snapshot.parent / "history")
+    git("bundle", "verify", bundle)
+    require(git("bundle", "list-heads", bundle).split() == [head, "HEAD"], "HEAD が一致しません。")
+    git("-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", bundle, "HEAD")
+    git("merge-base", "HEAD", head)
+    index = dict(os.environ, GIT_INDEX_FILE=str(snapshot.parent / "verify-index"))
+    git("read-tree", head, env=index)
+    for part, expected in (("staged", staged), ("files", files)):
+        patch = snapshot.parent / part
+        if patch.stat().st_size:
+            git("apply", "--cached", "--whitespace=nowarn", str(patch), env=index)
+        require(git("write-tree", env=index) == expected, "転送した変更が一致しません。")
+    git("worktree", "add", "-q", "--no-checkout", "-b", "boat/" + directory.name, str(directory), head)
+    git("read-tree", "-m", "-u", files, cwd=directory)
+    git("read-tree", staged, cwd=directory)
+    require(git("rev-parse", "HEAD", cwd=directory) == head and git("write-tree", cwd=directory) == staged,
+            "HEAD またはステージ済みファイルが一致しません。")
+    git("read-tree", staged, cwd=directory, env=index)
+    git("add", "-A", "--", ".", cwd=directory, env=index)
+    require(git("write-tree", cwd=directory, env=index) == files, "作業ファイルが一致しません。")
+
+
+def pull(machine, selected):
+    rows = remote(machine, 'git -C "$HOME/memo" worktree list --porcelain -z')
+    branches = {}
+    for record in rows.strip("\0").split("\0\0"):
+        fields = dict(line.split(" ", 1) for line in record.split("\0") if " " in line)
+        if "branch" in fields:
+            branches[fields["branch"].removeprefix("refs/heads/")] = fields["worktree"]
+    if not selected:
+        for i, branch in enumerate(branches, 1):
+            print(f"  {i}  {branch}")
+        answer = input("Mac に取り込むブランチ番号 > ").strip()
+        require(answer.isdecimal() and 1 <= int(answer) <= len(branches), "取り込みを中止しました。")
+        selected = list(branches)[int(answer) - 1]
+    require(selected in branches, "そのブランチはBoatで開かれていません。scripts/boat status で確認できます。")
+    export = (SCRIPTS / "cloud/export.sh").read_text()
+    source, head, staged, files = remote(machine, export, branches[selected], selected, timeout=180).splitlines()
+    require(re.fullmatch(r"/tmp/memo-export\.[a-zA-Z0-9]{10}\.tar", source)
+            and all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (head, staged, files)), "不正な受け渡しです。")
+    try:
+        key = hashlib.sha256((selected + head + staged + files).encode()).hexdigest()[:12]
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "-", selected)[:48]
+        common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        directory = common.parent.parent / "memo-boat" / f"{slug}-{key}"
+        require(not directory.exists(), f"取得先がすでにあります。上書きしません。\n{directory}")
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / "snapshot.tar"
+            boat("files", "get", machine, source, str(snapshot), timeout=240)
+            apply_snapshot(snapshot, directory, head, staged, files)
+    finally:
+        remote(machine, 'rm -f -- "$1"', source)
+    print(f"HEAD {head}\nindex {staged}\nworktree {files}\n{directory}")
+    print(git("status", "--short", "--branch", cwd=directory))
+    print(f"差分を確認してから実行してください。\ncd {shlex.quote(str(directory))} && scripts/gate.sh")
+    return directory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", default="open",
-                        choices=("open", "web", "phone", "status", "stop", "pair"),
-                        help="T3 Code / ブラウザ / スマホ用QR / 状態 / 停止 / Macを再登録")
+                        choices=("open", "web", "phone", "status", "send", "pull", "stop", "pair"),
+                        help="T3 Code / ブラウザ / スマホ用QR / 状態 / Boatに送信 / Macに取り込み / 停止 / Macを再登録")
+    parser.add_argument("branch", nargs="?", help="pull で取り込むブランチ")
     args = parser.parse_args()
+    if args.branch and args.action != "pull":
+        parser.error("ブランチを指定できるのは pull だけです。")
     require(sys.platform == "darwin", "この操作はMacで実行してください。Boatでのテストは memo-check-cloud です。")
     os.chdir(ROOT)
     os.umask(0o077)
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
     repo = repository()
     name = "memo-t3-" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12]
-    launch = args.action in ("open", "web", "phone", "pair")
+    launch = args.action in ("open", "web", "phone", "send", "pair")
     lock_path = Path(git("rev-parse", "--git-common-dir")) / "memo-boat.lock"
-    with lock_path.open("a+") as lock, ExitStack() as launch_scope:
+    with tempfile.TemporaryDirectory() as temp, lock_path.open("a+") as lock, ExitStack() as launch_scope:
+        if args.action == "send":
+            patch = Path(temp) / "changes"
+            snapshot = prepare_send(patch)
         fcntl.flock(lock, fcntl.LOCK_EX)
         version = environment(name, launch)
         info = find_machine(name, version)
@@ -491,6 +604,11 @@ def main():
         if args.action == "stop":
             stop(info)
             return
+        if args.action == "pull":
+            require(info and info["state"] in RUNNING, "先に scripts/boat で起動してください。")
+            with activity(info["id"]):
+                pull(info["id"], args.branch)
+            return
         try:
             info, base = start(repo, name, version, info)
             machine = info["id"]
@@ -500,7 +618,9 @@ def main():
             print("初期化未完了。機体が動いている間は利用枠を消費します。scripts/boat status で確認し、"
                   "「Boat で開く」で再試行してください。", file=sys.stderr)
             raise
-        if args.action in ("pair", "open"):
+        if args.action == "send":
+            send(machine, patch, *snapshot)
+        if args.action in ("send", "pair", "open"):
             open_desktop(machine, identity, desktop_label(lock), force=args.action == "pair")
             return
         url = pairing_url(machine, identity, args.action)
@@ -512,6 +632,8 @@ if __name__ == "__main__":
         main()
     except FileNotFoundError as error:
         sys.exit(f"{error.filename} が必要です。Boat CLI は https://docs.boat.dev/cli-reference を参照してください。")
+    except tarfile.TarError:
+        sys.exit("受信したGitデータを読めません。もう一度 scripts/boat pull を実行してください。")
     except (ValueError, KeyError, TypeError, IndexError):
         sys.exit("BoatまたはT3の応答が想定と異なります。設定はリセットしていません。")
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
