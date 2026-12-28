@@ -95,6 +95,7 @@ Everything lands in `build/verify-memo/evidence/<YYYYmmdd-HHMMSS>/`, and `build/
 - `drive.log` holds every drive command with its time, exit code, and output, which is the record of each action.
 - `NN-state-NAME.txt`, `NN-tree-NAME.txt`, and `shots/NN-NAME.png` come from `state NAME`, `tree NAME`, and `screenshot NAME`, numbered in the order they were made.
 - `final/notes.md`, `final/attachments/`, and `memo.log` are copied by `stop`: the notes file and attachments as MEMO left them, and MEMO's stderr.
+- `final/logs/` holds MEMO's [event log](../memo-events/SKILL.md). During a run, read `build/verify-memo/run/data/logs`.
 
 A proof drives the real user path: synthetic Shift chords, real pointer clicks, and real menu items. It never uses MEMO's internal setters or `--selfcheck`. Capture the state before and after each action, not only the last screen. Check side effects alongside the pixels: notes file lines and hash in `state`, `final/notes.md` against `seed-notes.md`, and the clipboard line. A screenshot covers MEMO's windows only, and `--full` shows the whole screen, so look at a `--full` shot before sharing it.
 
@@ -104,10 +105,21 @@ A proof drives the real user path: synthetic Shift chords, real pointer clicks, 
 $V stop
 ```
 
+To check the saved events after `stop`, run these commands from the repository root.
+
+```sh
+logs="$($V evidence)/final/logs"
+scripts/memo-events.py --dir "$logs" sessions
+scripts/memo-events.py --dir "$logs" check
+scripts/memo-events.py --dir "$logs" sql "SELECT seq, event, outcome, reason, error_type, trace_id FROM events WHERE event LIKE 'memo.ask.%' OR event IN ('memo.capture', 'memo.selection.copy') ORDER BY seq"
+```
+
+Look for an `ended` session with no lost events. The `check` command reports failed operations even if a later attempt succeeded. When a recipe induces failures, inspect them first, then run `check --allow-failures` on the same directory to check log integrity.
+
 `stop` works in this order.
 
 1. It copies the final notes, attachments, and log into the evidence folder.
-2. It stops only the run's pid, after checking that pid still carries this run's `MEMO_NOTES_PATH`. It uses SIGTERM, then SIGKILL after 5 s.
+2. It stops only the run's pid, after checking that pid still carries this run's `MEMO_NOTES_PATH`. It uses SIGTERM, then SIGKILL after 5 s. It copies the event log again to include `session.end` when MEMO quits normally.
 3. It puts MEMO's settings back exactly.
 4. It puts the clipboard back, unless the clipboard changed outside the run after the last drive command. Then it leaves the newer clipboard alone and says so.
 5. It reopens the owner's MEMO and deletes `build/verify-memo/run/`.
