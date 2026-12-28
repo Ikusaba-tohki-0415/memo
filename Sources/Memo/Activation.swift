@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import MemoCore
+import MemoEvents
 
 @MainActor
 enum Activation {
@@ -42,12 +43,14 @@ enum Activation {
   /// taken back from; once any other app comes forward, the user chose it and the asking stops.
   static func bringForward(_ window: NSWindow) {
     let rivals = Set([NSWorkspace.shared.frontmostApplication, pendingHandBack].compactMap { $0?.processIdentifier }).subtracting([me])
+    let start = ContinuousClock.now
     NSApp.activate()
     window.makeKeyAndOrderFront(nil)
     Task { @MainActor [weak window] in
-      for attempt in 1...8 {
+      // Eight more requests, and a ninth look to see what the last one did.
+      for attempt in 1...9 {
         try? await Task.sleep(for: .milliseconds(200))
-        guard let window else { return }
+        guard let window else { return Events.record(.windowFocus, .skipped(.userMovedOn), since: start, count: attempt) }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         Diagnostics.input.notice(
           "bringForward attempt=\(attempt, privacy: .public) key=\(window.isKeyWindow, privacy: .public) front=\(front, privacy: .public)")
@@ -55,7 +58,11 @@ enum Activation {
         // MEMO still reports being active for a moment after it.
         let otherWindowIsKey = NSApp.keyWindow.map { $0 !== window } ?? false
         guard ForwardRetry.again(visible: window.isVisible, isKey: window.isKeyWindow, otherWindowIsKey: otherWindowIsKey, front: front, me: me, rivals: rivals)
-        else { return }
+        else {
+          let taken = window.isVisible && window.isKeyWindow && front == me
+          return Events.record(.windowFocus, taken ? .ok : .skipped(.userMovedOn), since: start, count: attempt)
+        }
+        guard attempt < 9 else { return Events.record(.windowFocus, .failed(.keyboardNotTaken), since: start, count: attempt) }
         if attempt >= 3, AXIsProcessTrusted() {
           AXUIElementSetAttributeValue(AXUIElementCreateApplication(me), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }

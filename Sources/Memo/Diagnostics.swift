@@ -55,7 +55,7 @@ enum Diagnostics {
 
   static func logLaunch() {
     let parent = getppid()
-    status("launch pid=\(getpid()) ppid=\(parent) launchedByLaunchServices=\(parent == 1) path=\(Bundle.main.bundlePath)")
+    status("launch pid=\(getpid()) ppid=\(parent) launchedByLaunchServices=\(parent == 1)")
     status("signature \(signature)")
     status("trust \(Trust.now.line)")
   }

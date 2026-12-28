@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import SwiftUI
 
 final class DrawingWindow: NSWindow {
@@ -42,11 +43,13 @@ final class DrawingController: NSObject, NSWindowDelegate {
 
   /// Opens the window, or brings the open one forward.
   func show() {
+    let opens = window == nil
     let window = window ?? makeWindow(for: .newNote)
     // What is frontmost is asked, not whether MEMO is active: after the panel hands focus back, MEMO can still
     // report being active for a moment, and the app it handed focus to is the one to return to.
     if let previous = Activation.previousApp { returnFocusTo = previous }
     Activation.bringForward(window)
+    if opens { Events.record(.drawingOpen) }
   }
 
   /// Opens `picture`, the file of `attachment` in note `id`, to draw on. An open drawing is never replaced: it comes
@@ -55,11 +58,13 @@ final class DrawingController: NSObject, NSWindowDelegate {
     if let window {
       Activation.bringForward(window)
       HUD.show("Finish the open drawing first", at: NSEvent.mouseLocation)
+      Events.record(.drawingOpen, .skipped(.busy))
       return
     }
     let window = makeWindow(for: .picture(attachment, in: id, backdrop: picture))
     if let previous = Activation.previousApp { returnFocusTo = previous }
     Activation.bringForward(window)
+    Events.record(.drawingOpen)
   }
 
   /// Room around a picture being edited for the save buttons above it and the toolbar below.
@@ -116,6 +121,7 @@ final class DrawingController: NSObject, NSWindowDelegate {
   /// window stays open with the drawing in it, and the clipboard is left alone.
   private func save(copyToClipboard: Bool) {
     guard let session, let window, !session.isSaving else { return }
+    let start = ContinuousClock.now
     session.finishTyping()
     // A drag still under way, as with Command-S mid-stroke, ends where the pointer is, so the picture holds what the
     // window shows and no gesture is left open while the save runs.
@@ -123,6 +129,7 @@ final class DrawingController: NSObject, NSWindowDelegate {
     guard !session.editor.isEmpty else { return }
     guard let png = session.target.png(of: session.editor.shapes) else {
       HUD.show("Could not make the picture", at: NSEvent.mouseLocation)
+      Events.record(.drawingSave, .failed(.renderFailed), since: start)
       return
     }
     session.isSaving = true
@@ -140,9 +147,11 @@ final class DrawingController: NSObject, NSWindowDelegate {
           id = edit.note
           saved = edit.replaced ? "Saved" : "Its note had changed, so it is a new note in \(section)"
         }
+        Events.record(.drawingSave, model.store.failure == nil ? .ok : .failed(.unsaved), since: start)
         if copyToClipboard {
           model.pasteboard.clearContents()
-          model.pasteboard.setData(png, forType: .png)
+          let copied = model.pasteboard.setData(png, forType: .png)
+          Events.record(.noteCopy, copied ? .ok : .failed(.clipboardRefused), count: 1)
         }
         closeForGood(window)
         onSaved(id)
@@ -151,6 +160,7 @@ final class DrawingController: NSObject, NSWindowDelegate {
       } catch {
         session.isSaving = false
         HUD.show(error.localizedDescription, at: NSEvent.mouseLocation)
+        Events.record(.drawingSave, .failed((error as? AttachmentError)?.fault ?? .unwritable), since: start)
       }
     }
   }
@@ -160,10 +170,19 @@ final class DrawingController: NSObject, NSWindowDelegate {
     guard let session, !closingForGood else { return }
     session.finishTyping()
     closingForGood = true
-    guard let png = session.target.png(of: session.editor.shapes) else { return }
-    switch session.target {
-    case .newNote: _ = try? model.addDrawingNow(png)
-    case .picture(let old, let note, _): _ = try? model.saveEditedPictureNow(png, replacing: old, in: note)
+    let start = ContinuousClock.now
+    guard let png = session.target.png(of: session.editor.shapes) else {
+      if !session.editor.isEmpty { Events.record(.drawingSave, .failed(.renderFailed), since: start) }
+      return
+    }
+    do {
+      switch session.target {
+      case .newNote: try model.addDrawingNow(png)
+      case .picture(let old, let note, _): try model.saveEditedPictureNow(png, replacing: old, in: note)
+      }
+      Events.record(.drawingSave, since: start)
+    } catch {
+      Events.record(.drawingSave, .failed((error as? AttachmentError)?.fault ?? .unwritable), since: start)
     }
   }
 
@@ -184,7 +203,11 @@ final class DrawingController: NSObject, NSWindowDelegate {
     alert.addButton(withTitle: "Discard")
     alert.buttons[1].hasDestructiveAction = true
     alert.beginSheetModal(for: sender) { [weak self] response in
-      if response == .alertSecondButtonReturn, let window = sender as? DrawingWindow { self?.closeForGood(window) }
+      guard response == .alertSecondButtonReturn, let window = sender as? DrawingWindow else {
+        return Events.record(.drawingDiscard, .skipped(.cancelled))
+      }
+      self?.closeForGood(window)
+      Events.record(.drawingDiscard)
     }
     return false
   }

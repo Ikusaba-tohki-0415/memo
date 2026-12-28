@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import MemoCore
+import MemoEvents
 import SwiftUI
 
 /// The attachments of a note, or the ones waiting in the composer, as tiles that wrap onto further rows.
@@ -97,9 +98,12 @@ struct AttachmentTile: View {
     .contextMenu {
       if exists {
         Button("Edit") { edit(url) }
-        if drawsOnPicture { Button("Open") { NSWorkspace.shared.open(url) } }
+        if drawsOnPicture { Button("Open") { openInApp(url) } }
         Button("Copy Full Path") { model.copyPath(of: attachment) }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        Button("Show in Finder") {
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+          Events.record(.attachmentReveal)
+        }
       }
       if let remove { Button("Remove") { remove(attachment) } }
     }
@@ -115,7 +119,11 @@ struct AttachmentTile: View {
   private var drawsOnPicture: Bool { note != nil && attachment.kind == .image && thumbnail != nil }
 
   private func edit(_ url: URL) {
-    if drawsOnPicture, let note { model.editPicture(attachment, in: note) } else { NSWorkspace.shared.open(url) }
+    if drawsOnPicture, let note { model.editPicture(attachment, in: note) } else { openInApp(url) }
+  }
+
+  private func openInApp(_ url: URL) {
+    Events.record(.attachmentOpen, NSWorkspace.shared.open(url) ? .ok : .failed(.openFailed))
   }
 
   private func fileLabel(_ url: URL) -> some View {

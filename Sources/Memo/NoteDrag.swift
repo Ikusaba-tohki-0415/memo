@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -58,6 +59,16 @@ enum NoteDrag {
     return (frame, image)
   }
 
+  /// Why the gesture under way got no drag. SwiftUI asks again on each pointer move of one gesture, so it is recorded
+  /// once, when the gesture ends (`gestureEnded`), unless a later ask began the drag.
+  @MainActor private static var refusal: Outcome?
+
+  /// The pointer came up without AppKit's drag loop having taken the mouse, which a drag that began does.
+  @MainActor static func gestureEnded() {
+    if let refusal { Events.record(.cardDrag, refusal) }
+    refusal = nil
+  }
+
   /// Starts the drag of `items` from the card under `event`'s pointer, which sits at `pointer` within a card of `size`.
   /// The drag shows the card's own pixels (`picture`). Nothing starts while the card is being edited, or while another
   /// card drag is under way: AppKit's drag loop takes the mouse, so the gesture that started it never ends. Each call,
@@ -71,12 +82,16 @@ enum NoteDrag {
       "gesture",
       "event=\(event?.type.rawValue ?? 0, privacy: .public) age=\(age, format: .fixed(precision: 1), privacy: .public) dragging=\(Source.shared.dragging, privacy: .public) editing=\(editing, privacy: .public)"
     )
-    func refuse(_ reason: String) { signposter.emitEvent("refused", "reason=\(reason, privacy: .public)") }
-    guard !editing else { return refuse("editing") }
-    guard !Source.shared.dragging else { return refuse("dragging") }
+    func refuse(_ reason: String, _ outcome: Outcome = .failed(.dragNotStarted)) {
+      signposter.emitEvent("refused", "reason=\(reason, privacy: .public)")
+      refusal = outcome
+    }
+    guard !editing else { return refuse("editing", .skipped(.editing)) }
+    guard !Source.shared.dragging else { return refuse("dragging", .skipped(.busy)) }
     guard let event else { return refuse("noEvent") }
     guard event.type == .leftMouseDragged else { return refuse("eventType") }
     guard let view = event.window?.contentView else { return refuse("noView") }
+    refusal = nil
     let interval = signposter.beginInterval("begin")
     let point = view.convert(event.locationInWindow, from: nil)
     let card = CGRect(
@@ -122,6 +137,9 @@ enum NoteDrag {
       let ended = self.ended
       self.ended = nil
       ended?()
+      // What SwiftUI asked for while this drag ran was this drag.
+      NoteDrag.refusal = nil
+      Events.record(.cardDrag, operation.isEmpty ? .skipped(.noReceiver) : .ok)
     }
   }
 }

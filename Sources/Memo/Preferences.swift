@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import MemoCore
+import MemoEvents
 import Observation
 
 struct HotKeySpec: Codable, Equatable {
@@ -57,6 +58,7 @@ final class Preferences {
     didSet {
       defaults.set(captureModifier.rawValue, forKey: "captureModifier")
       onChange()
+      if captureModifier != oldValue { Events.record(.settingsChange) }
     }
   }
 
@@ -64,6 +66,7 @@ final class Preferences {
     didSet {
       defaults.set(try? JSONEncoder().encode(panelHotKey), forKey: "panelHotKey")
       onChange()
+      if panelHotKey != oldValue { Events.record(.settingsChange) }
     }
   }
 
@@ -101,14 +104,17 @@ final class GlobalHotKey {
   func register(_ spec: HotKeySpec, action: @escaping () -> Void) {
     unregister()
     Self.action = action
+    var installed = noErr
     if handler == nil {
       var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-      InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &type, nil, &handler)
+      installed = InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &type, nil, &handler)
     }
     let id = EventHotKeyID(signature: OSType(0x4D52_474E), id: 1)
     let status = RegisterEventHotKey(
       spec.keyCode, spec.carbonModifiers, id, GetApplicationEventTarget(), 0, &hotKey)
-    if status != noErr { NSLog("MEMO could not register \(spec.display): \(status)") }
+    if status != noErr { NSLog("MEMO could not register the panel shortcut: \(status)") }
+    let failure = status != noErr ? status : installed
+    Events.record(.hotKey, failure == noErr ? .ok : .failed(.registrationFailed, SystemCode(.osstatus, Int(failure))))
   }
 
   func unregister() {

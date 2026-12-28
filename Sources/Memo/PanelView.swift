@@ -211,16 +211,20 @@ struct NoteRow: View {
   let isLast: Bool
   @State private var size: CGSize = .zero
 
+  private var dragOut: some Gesture {
+    DragGesture(minimumDistance: 4)
+      .onChanged { drag in
+        NoteDrag.begin(
+          event: NSApp.currentEvent, editing: look.isEditing, pointer: drag.location,
+          size: CGSize(width: size.width, height: size.height - Self.gap)
+        ) { model.dragItems(note.id) } ended: { model.endDrag(note.id) }
+      }
+      .onEnded { _ in NoteDrag.gestureEnded() }
+  }
+
   var body: some View {
     NoteCard(model: model, note: note, look: look)
-      .simultaneousGesture(
-        DragGesture(minimumDistance: 4).onChanged { drag in
-          NoteDrag.begin(
-            event: NSApp.currentEvent, editing: look.isEditing, pointer: drag.location,
-            size: CGSize(width: size.width, height: size.height - Self.gap)
-          ) { model.dragItems(note.id) } ended: { model.endDrag(note.id) }
-        }
-      )
+      .simultaneousGesture(dragOut)
       .padding(.bottom, Self.gap)
       .contentShape(Rectangle())
       .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }

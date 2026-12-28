@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import SwiftUI
 
 final class MemoPanel: NSPanel {
@@ -148,6 +149,7 @@ final class PanelController {
   var isKey: Bool { window.isVisible && window.isKeyWindow }
 
   func show(focus: Bool) {
+    let appears = focus ? !isKey : !window.isVisible
     if focus {
       // What is frontmost is asked, not whether MEMO is active. Hiding hands focus back, and for a moment after that
       // MEMO still reports being active, so a quick show would skip activating and leave the panel without the keyboard.
@@ -172,6 +174,7 @@ final class PanelController {
     } else if !window.isVisible {
       window.orderFrontRegardless()
     }
+    if appears { Events.record(.panelShow) }
   }
 
   /// A picker takes focus for the whole app, so the app in front now is the one to hand it back to, also when the panel
@@ -186,6 +189,7 @@ final class PanelController {
   }
 
   func hide() {
+    let wasVisible = window.isVisible
     model.moveOn()
     model.setFocus(.list)
     window.orderOut(nil)
@@ -193,6 +197,7 @@ final class PanelController {
       Activation.handBack(to: returnFocusTo)
     }
     returnFocusTo = nil
+    if wasVisible { Events.record(.panelHide) }
   }
 
   private func handle(_ event: NSEvent) -> Bool {
