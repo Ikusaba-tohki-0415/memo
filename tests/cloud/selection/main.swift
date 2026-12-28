@@ -217,7 +217,36 @@ case "parsing":
   board.put(plain("東京"))
   await finish()
   expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selected text arrived during the comparison")
-  check(clipboardNow() == before, "put back both representations of the previous writer")
+  check(clipboardNow() == clipboard, "a single look at another write cannot establish that it is safe to restore")
+
+  for late in [false, true] {
+    for (mark, afterRecheck) in [(PasteboardPolicy.concealedType, false), (PasteboardPolicy.transientType, false),
+                                 (PasteboardPolicy.concealedType, true), (PasteboardPolicy.transientType, true)] {
+      await begin()
+      if late { await wait { SelectionClipboard.isWatchingForLateCopy } }
+      board.put(plain("still being written"))
+      await read()
+      if afterRecheck { await read() }
+      // Even after a full second look, the mark can still arrive just as the selection replaces it.
+      board.pasteboardItems?.first?.setData(Data(), forType: .init(mark))
+      board.put(plain("東京"))
+      await finish()
+      await wait { flow.ask.model.conversation.quote != nil }
+      expectEqual(flow.ask.model.conversation.quote?.text, "東京", "quote the selection after a brief unrelated write")
+      expectEqual(clipboardNow(), clipboard, "do not republish the intermediate value without its mark")
+    }
+
+    await begin()
+    if late { await wait { SelectionClipboard.isWatchingForLateCopy } }
+    board.put(before)
+    await read()
+    await read()
+    board.put(plain("東京"))
+    await finish()
+    await wait { flow.ask.model.conversation.quote != nil }
+    expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selection arrived after a stable copy")
+    expectEqual(clipboardNow(), clipboard, "even a stable competing write is not the clipboard saved before Ask")
+  }
 
   await begin()
   board.put(plain("**東京**"))
@@ -385,7 +414,7 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     NSPasteboard.general.put(manual)
     await wait { flow.ask.shown == 1 }
     expectEqual(flow.ask.model.conversation.quote?.text, answer, "the answer at 0.75 s is quoted after another process's copy at 0.2 s")
-    expectEqual(clipboardNow(), manual, "and that copy goes back on the clipboard")
+    expectEqual(clipboardNow(), clipboard, "the selection replaced the intervening write, so put back the original clipboard")
 
     let before = "平素より大変お世話になっております。下記をご確認ください。\n", after = "\n変更がある場合は前日までにご連絡ください。"
     let meeting = before + "次の会議は木曜の15時です。" + after
@@ -416,12 +445,14 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     await watchEnds()
     expectUntouched(vault, "another process's secret copy, with 14 characters reported and no answer")
 
-    start(reporting(after: 0.5) { $0.emptiesFirst = 0.04 })
-    await wait(0.42) { false }
-    NSPasteboard.general.put(manual)
-    await wait { flow.ask.shown == 1 }
-    expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer from an app that empties the clipboard first is quoted")
-    expectEqual(clipboardNow(), manual, "and the copy from just before goes back")
+    for when in [0.42, 0.3] {
+      start(reporting(after: 0.5) { $0.emptiesFirst = 0.04 })
+      await wait(when) { false }
+      NSPasteboard.general.put(manual)
+      await wait { flow.ask.shown == 1 }
+      expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer from an app that empties the clipboard first is quoted")
+      expectEqual(clipboardNow(), clipboard, "restore the pre-Ask clipboard after the app emptied it at 0.46 s (write at \(when) s)")
+    }
 
     for (label, copy) in [
       ("with its list numbers", "1. Open the lid\n2. Press the switch"), ("in capitals", "OPEN THE LID PRESS THE SWITCH"),
@@ -433,13 +464,15 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     }
   } else if part == "close-calls" {
     for (label, first) in [("before the panel opens", 0.3), ("after it", 1.2)] {
-      start(reporting(after: first + 0.04))
-      await wait(first) { false }
-      NSPasteboard.general.put(manual)
-      await wait { flow.ask.model.conversation.quote?.text == answer }
-      expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer 40 ms after another process's copy, \(label), is quoted")
-      expectEqual(clipboardNow(), manual, "and that copy goes back on the clipboard")
-      await watchEnds()
+      for gap in [0.04, 0.25] {
+        start(reporting(after: first + gap))
+        await wait(first) { false }
+        NSPasteboard.general.put(manual)
+        await wait { flow.ask.model.conversation.quote?.text == answer }
+        expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer \(gap) s after another process's copy, \(label), is quoted")
+        expectEqual(clipboardNow(), clipboard, "restore the pre-Ask clipboard even after an unrelated write (\(gap) s apart, \(label))")
+        await watchEnds()
+      }
     }
 
     start(FakeApp { $0.hasFocus = false; $0.copyDelay = 0.3; $0.copies = plain("one") })
@@ -531,7 +564,7 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     NSPasteboard.general.put(unrelated)
     await wait { flow.ask.model.conversation.quote != nil }
     expectEqual(flow.ask.model.conversation.quote?.text, answer, "the selection that follows an unrelated copy is quoted")
-    expectEqual(clipboardNow(), unrelated, "and the unrelated copy is what goes back on the clipboard")
+    expectEqual(clipboardNow(), clipboard, "an intervening write after the panel opened does not replace the saved clipboard")
     await watchEnds()
 
     await opened(over: mute)
