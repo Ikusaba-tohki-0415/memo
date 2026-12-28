@@ -1539,6 +1539,11 @@ enum SelfCheck {
       _ = (control(label) as AnyObject?)?.accessibilityPerformPress?()
       pump()
     }
+    func key(_ characters: String, code: UInt16) {
+      window.sendEvent(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+    }
     func enabled(_ element: NSObject?) -> Bool { (element?.value(forKey: "accessibilityEnabled") as? Bool) ?? false }
     let texts = { store.board.allNotes.map(\.text) }
     pump()
@@ -1557,11 +1562,11 @@ enum SelfCheck {
     check(!model.state.confirmingDeleteDone && texts().count == 4, "Cancel closes the question and deletes nothing")
     if let open = store.board.allNotes.first(where: { $0.text == "alpha open" })?.id { model.click(open, modifiers: []) }
     model.askToDeleteDone()
-    model.perform(.note(.delete))
-    model.perform(.note(.toggleDone))
+    key("\u{7F}", code: 51)
+    key(" ", code: 49)
     check(model.isAskingToDeleteDone && texts().count == 4 && model.doneCount == 2,
       "while it asks, the list's keys do nothing, so the Delete key cannot remove the selected note")
-    model.perform(.submit)
+    key("\r", code: 36)
     check(!model.isAskingToDeleteDone && texts().count == 4, "Return cancels the question, as the sheet's default button did")
     model.askToDeleteDone()
     store.update { $0.toggleDone(Set($0.allNotes.filter(\.isDone).map(\.id))) }
@@ -1571,7 +1576,7 @@ enum SelfCheck {
     model.setFocus(.search)
     model.query = "a"
     model.askToDeleteDone()
-    model.perform(.escape)
+    key("\u{1B}", code: 53)
     check(!model.state.confirmingDeleteDone && texts().count == 4, "Escape closes the question and deletes nothing")
     check(model.state.focus == .search && model.query == "a", "and does nothing else")
     model.query = ""
