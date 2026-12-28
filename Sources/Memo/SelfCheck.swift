@@ -148,6 +148,20 @@ enum SelfCheck {
       model.conversation.messages.map(\.text) == [Conversation.defaultQuestion, "fresh"],
       "the new conversation asks and gets its own answer (\(model.conversation.messages.map(\.text)))")
 
+    var stopped = false
+    let patient = AskModel { _ in
+      try? await Task.sleep(for: .seconds(60))
+      stopped = Task.isCancelled
+      return .success("too late")
+    }
+    patient.send("slow")
+    settle()
+    check(!stopped, "a question that is waiting is not stopped")
+    patient.startOver(quote: nil)
+    spin { stopped }
+    settle()
+    check(stopped && patient.conversation == Conversation(), "starting over stops the work for the question before it")
+
     for (failure, actions) in [
       (ChatFailure.busy, [FailureNotice.Action.retry]), (.network("offline"), [.retry]), (.noKey, [.openSettings, .retry]),
       (.badKey, [.openSettings, .retry]),

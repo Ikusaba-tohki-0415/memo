@@ -44,6 +44,11 @@ Check the quote before sending. Some editors report an empty selection while tex
 MEMO checks what the app copies. A slow copy can fill in the quote while you type, up to the first send.
 Changing conversations discards a pending quote. A double tap alone never submits a question.
 
+If Gemini is busy or the connection drops, MEMO can send the same question again, up to five attempts in
+all. It waits 1, 2, 4 and 8 seconds between attempts and respects longer waits requested by the server
+within 62 seconds of the first attempt. Starting a new conversation cancels pending retries. If the certificate
+is rejected, the key is invalid or the daily quota is exhausted, MEMO shows the failure.
+
 ## Contributing
 
 Every PR must pass `scripts/gate.sh`, which builds MEMO and runs `memo-check`, the checks that need no screen. Run

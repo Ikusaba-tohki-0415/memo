@@ -8,23 +8,6 @@ private final class Counter: @unchecked Sendable {
   var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
 
-private final class Box<T: Sendable>: @unchecked Sendable {
-  var value: T?
-}
-
-private func waiting<T: Sendable>(_ operation: @escaping @Sendable () async -> T) -> (value: T, seconds: Double) {
-  let box = Box<T>()
-  let done = DispatchSemaphore(value: 0)
-  let start = ContinuousClock.now
-  Task.detached {
-    box.value = await operation()
-    done.signal()
-  }
-  done.wait()
-  let elapsed = ContinuousClock.now - start
-  return (box.value!, Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
-}
-
 func checkFirstResult() {
   let fast = waiting { await firstResult(within: 5, fallback: { "fallback" }, work: { "work" }) }
   expectEqual(fast.value, "work", "work that finishes in time supplies the result")

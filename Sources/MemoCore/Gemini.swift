@@ -83,8 +83,13 @@ public enum Gemini {
     let promptFeedback: PromptFeedback?
   }
 
-  private struct ErrorReply: Decodable {
-    struct Detail: Decodable { let reason: String? }
+  struct ErrorReply: Decodable {
+    struct Violation: Decodable { let quotaId: String? }
+    struct Detail: Decodable {
+      let reason: String?
+      let retryDelay: String?
+      let violations: [Violation]?
+    }
     struct Body: Decodable {
       let message: String?
       let details: [Detail]?
