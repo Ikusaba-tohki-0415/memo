@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>stand-in</title>
+<!-- Draws its own selection and keeps the keyboard in an empty field, as VS Code and xterm.js do, so the focused element
+     reports nothing selected while text is highlighted. -->
+<style>
+  body { font: 20px/1.6 ui-monospace, monospace; margin: 40px; }
+  #line { cursor: text; user-select: none; white-space: pre; }
+  #line .on { background: #b4d5fe; }
+  #line .caret { border-left: 2px solid #d33; margin-right: -2px; }
+  #field { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; }
+</style>
+<div id="line"></div>
+<textarea id="field" aria-label="stand-in input"></textarea>
+<p id="state"></p>
+<script>
+  const text = "The quick brown fox jumps over the lazy dog";
+  const slow = Number(new URLSearchParams(location.search).get("slow") ?? 0);
+  let anchor = text.length, head = text.length;
+  const selected = () => text.slice(Math.min(anchor, head), Math.max(anchor, head));
+  function draw() {
+    line.innerHTML = [...text].map((c, i) => {
+      const on = i >= Math.min(anchor, head) && i < Math.max(anchor, head);
+      return `${i === head ? '<span class="caret"></span>' : ""}<span class="${on ? "on" : ""}">${c}</span>`;
+    }).join("") + (head === text.length ? '<span class="caret"></span>' : "");
+    state.textContent = `selected: ${JSON.stringify(selected())}, the field holds ${field.value.length} characters`;
+  }
+  addEventListener("mousedown", (event) => { event.preventDefault(); field.focus(); anchor = head = text.length; draw(); });
+  field.addEventListener("keydown", (event) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    head = Math.min(text.length, Math.max(0, head + step));
+    if (!event.shiftKey) anchor = head;
+    draw();
+  });
+  field.addEventListener("input", () => { field.value = ""; draw(); });
+  document.addEventListener("copy", (event) => {
+    if (!selected()) return;
+    const until = performance.now() + slow;
+    while (performance.now() < until);
+    event.clipboardData.setData("text/plain", selected());
+    event.preventDefault();
+  });
+  field.focus();
+  draw();
+</script>

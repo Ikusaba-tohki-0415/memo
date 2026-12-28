@@ -113,6 +113,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Starts a new conversation quoting the selection in the app in front, or with no quote when nothing is selected.
   private func askAboutSelection() {
+    let source = AskSource()
     let trigger = AskTrigger(
       paused: capturePaused, inMemo: Activation.isFrontmost || panel.isKey || drawings.isKey || ask.isKey,
       secureInput: CaptureGate.isSecureInputOn, excluded: CaptureGate.frontmostIsExcluded(by: prefs.excludedApps))
@@ -121,13 +122,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .warnSecureInput: HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation)
     case .showPanel: ask.show()
     case .readSelection:
-      let app = NSWorkspace.shared.frontmostApplication?.localizedName
       Task {
-        switch await SelectionReader.read() {
-        case .text(let text): ask.ask(about: Quote(text: text, app: app))
+        let read = await SelectionReader.readForAsk(from: source)
+        switch read.now {
+        case .text(let text): ask.ask(about: Quote(text: text, app: source.name))
         case .nothing: ask.ask(about: nil)
         case .secret: HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
-        case .busy: break
+        case .busy:
+          if CaptureGate.isSecureInputOn { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
+        }
+        guard let late = read.late else { return }
+        let opened = ask.model.generation
+        switch await late.value {
+        case .text(let text): if ask.isShown { ask.model.addLateQuote(Quote(text: text, app: source.name), to: opened) }
+        case .secret: HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
+        case .nothing, .busy: break
         }
       }
     }

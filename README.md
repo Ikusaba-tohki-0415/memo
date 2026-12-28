@@ -40,6 +40,10 @@ There is no prebuilt download yet.
 MEMO makes no network requests until you use Ask. Ask sends the selected text and your question to Google's Gemini API
 with the key you save in Settings (a free key from Google AI Studio works). The key is stored in your login keychain.
 
+Check the quote before sending. Some editors report an empty selection while text is highlighted.
+MEMO checks what the app copies. A slow copy can fill in the quote while you type, up to the first send.
+Changing conversations discards a pending quote. A double tap alone never submits a question.
+
 ## Contributing
 
 Every PR must pass `scripts/gate.sh`, which builds MEMO and runs `memo-check`, the checks that need no screen. Run
