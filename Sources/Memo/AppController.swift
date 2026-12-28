@@ -150,39 +150,40 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
       Events.record(.askOpen)
     case .readSelection:
       Task {
-        let read = await SelectionReader.readForAsk(from: source)
-        switch read.now {
-        case .text(let text):
+        switch await SelectionReader.readForAsk(from: source) {
+        case .now(.text(let text)):
           ask.ask(about: Quote(text: text, app: source.name))
           Events.record(.askQuote, since: start)
           Events.record(.askOpen, since: start)
-        case .nothing(let why):
+        case .now(.nothing(let why)):
           ask.ask(about: nil)
-          if read.late == nil { Events.record(.askQuote, why, since: start) }
+          Events.record(.askQuote, why, since: start)
           Events.record(.askOpen, since: start)
-        case .secret:
+        case .now(.secret):
           HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
           Events.record(.askOpen, .skipped(.markedSecret), since: start)
-        case .busy:
+        case .now(.busy):
           let secure = CaptureGate.isSecureInputOn
           if secure { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
           let reason: SkipReason = secure ? .secureInput : source.wouldGetCommandC ? .busy : .userMovedOn
           Events.record(.askOpen, .skipped(reason), since: start)
+        case .late(let read):
+          ask.ask(about: nil)
+          Events.record(.askOpen, since: start)
+          let opened = ask.model.generation
+          let attached: Outcome
+          switch await read.value {
+          case .text(let text):
+            let accepted = ask.isShown && ask.model.addLateQuote(Quote(text: text, app: source.name), to: opened)
+            attached = accepted ? .ok : .skipped(.userMovedOn)
+          case .secret:
+            HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
+            attached = .skipped(.markedSecret)
+          case .nothing(let why): attached = why
+          case .busy: attached = .skipped(.busy)
+          }
+          Events.record(.askQuote, attached, since: start)
         }
-        guard let late = read.late else { return }
-        let opened = ask.model.generation
-        let attached: Outcome
-        switch await late.value {
-        case .text(let text):
-          let accepted = ask.isShown && ask.model.addLateQuote(Quote(text: text, app: source.name), to: opened)
-          attached = accepted ? .ok : .skipped(.userMovedOn)
-        case .secret:
-          HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
-          attached = .skipped(.markedSecret)
-        case .nothing(let why): attached = why
-        case .busy: attached = .skipped(.busy)
-        }
-        Events.record(.askQuote, attached, since: start)
       }
     }
   }

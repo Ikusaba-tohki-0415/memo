@@ -60,6 +60,11 @@ enum SelectionRead: Equatable {
   case busy
 }
 
+enum CopyArrival<Value: Sendable> {
+  case now(Value)
+  case late(Task<Value, Never>)
+}
+
 @MainActor
 enum SelectionReader {
   private static var isReading = false
@@ -74,18 +79,19 @@ enum SelectionReader {
     return await markdown(from: SelectionClipboard.copy())
   }
 
-  /// The selection for the Ask panel, waited for up to a second. `late` is set when the app has not answered by then.
-  static func readForAsk(from source: AskSource) async -> (now: SelectionRead, late: Task<SelectionRead, Never>?) {
-    guard !isReading else { return (.busy, nil) }
+  static func readForAsk(from source: AskSource) async -> CopyArrival<SelectionRead> {
+    guard !isReading else { return .now(.busy) }
     isReading = true
     defer { isReading = false }
     await SelectionClipboard.endLateAsk()
-    guard !SelectionClipboard.isWatchingForLateCopy else { return (.busy, nil) }
-    guard let (copied, late) = await SelectionClipboard.copyForAsk(from: source) else {
+    guard !SelectionClipboard.isWatchingForLateCopy else { return .now(.busy) }
+    switch await SelectionClipboard.copyForAsk(from: source) {
+    case nil:
       Events.record(.selectionCopy, .skipped(CaptureGate.isSecureInputOn ? .secureInput : .userMovedOn))
-      return (.busy, nil)
+      return .now(.busy)
+    case .now(let copied): return .now(await markdown(from: copied))
+    case .late(let copied): return .late(Task { await markdown(from: copied.value) })
     }
-    return (await markdown(from: copied), late.map { late in Task { await markdown(from: late.value) } })
   }
 
   private static func markdown(from copied: Copied) async -> SelectionRead {
@@ -116,40 +122,33 @@ enum CaptureGate {
 @MainActor
 enum FocusedSelection {
   /// Length of the focused element's selected text, or nil when the focused app does not report one.
-  static func rangeLength() -> Int? {
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 0.25)
-    var focused: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-      let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
-    else { return nil }
-    var value: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-      let value, CFGetTypeID(value) == AXValueGetTypeID()
-    else { return nil }
-    var range = CFRange()
-    guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
-    return range.length
-  }
+  static func rangeLength() -> Int? { focusedElement().flatMap(rangeLength(of:)) }
 
   /// What the focused element reports about its text, for the Ask panel.
   static func text() -> FocusedText {
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 0.25)
-    guard let focused = attribute(kAXFocusedUIElementAttribute, of: system), CFGetTypeID(focused) == AXUIElementGetTypeID()
-    else { return FocusedText() }
-    let element = focused as! AXUIElement
+    guard let element = focusedElement() else { return FocusedText() }
     let selected = attribute(kAXSelectedTextAttribute, of: element) as? String
-    guard let value = attribute(kAXSelectedTextRangeAttribute, of: element), CFGetTypeID(value) == AXValueGetTypeID()
-    else { return FocusedText(selected: selected) }
-    var range = CFRange()
-    guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return FocusedText(selected: selected) }
-    if range.length > 0 { return FocusedText(selectedLength: range.length, selected: selected) }
+    let length = rangeLength(of: element)
+    if CaptureRules.hasSelection(rangeLength: length) { return FocusedText(selectedLength: length, selected: selected) }
     // Chromium and WebKit answer AXDOMClassList for every element they draw, with an empty list when it has no class.
     return FocusedText(
       selectedLength: 0, selected: selected, length: attribute(kAXNumberOfCharactersAttribute, of: element) as? Int,
       isWeb: attribute("AXDOMClassList", of: element) != nil)
+  }
+
+  private static func focusedElement() -> AXUIElement? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    guard let focused = attribute(kAXFocusedUIElementAttribute, of: system), CFGetTypeID(focused) == AXUIElementGetTypeID()
+    else { return nil }
+    return (focused as! AXUIElement)
+  }
+
+  private static func rangeLength(of element: AXUIElement) -> Int? {
+    guard let value = attribute(kAXSelectedTextRangeAttribute, of: element), CFGetTypeID(value) == AXValueGetTypeID()
+    else { return nil }
+    var range = CFRange()
+    return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range.length : nil
   }
 
   private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
@@ -364,11 +363,9 @@ private struct AskCopy {
   let source: AskSource
   var saved = PasteboardSnapshot(itemTypes: []) { _, _ in nil }
   var savedCount = 0
-  var seen = 0
-  /// Something was copied, and it was not the selection.
+  /// Some apps add HTML to plain text without another change of ownership.
+  var seen: (count: Int, pendingTypes: [String]?) = (0, nil)
   var sawOther = false
-  /// Some apps add HTML to their own plain text without another change of ownership.
-  var pendingTypes: [String]?
 }
 
 extension SelectionClipboard {
@@ -384,7 +381,7 @@ extension SelectionClipboard {
   /// Copies the selection for the Ask panel. macOS does not say which app wrote to the clipboard, so a copy that does not
   /// match the text the app reported as selected is neither quoted nor replaced, and the wait goes on. nil when `source`
   /// is no longer there to copy from, and then no Command-C has been sent.
-  static func copyForAsk(from source: AskSource) async -> (now: Copied, late: Task<Copied, Never>?)? {
+  static func copyForAsk(from source: AskSource) async -> CopyArrival<Copied>? {
     let began = ContinuousClock.now
     guard source.wouldGetCommandC else { return nil }
     let focused = FocusedSelection.text()
@@ -397,18 +394,18 @@ extension SelectionClipboard {
       // only when it next runs.
       try? await Task.sleep(for: .milliseconds(8))
       guard source.wouldGetCommandC else { return nil }
-      isKept = !focused.mayHaveSelection || NSPasteboard.general.changeCount == copy.seen
+      isKept = !focused.mayHaveSelection || NSPasteboard.general.changeCount == copy.seen.count
     }
     guard isKept, focused.mayHaveSelection else {
-      return (recorded(.nothing(.skipped(isKept ? .nothingSelected : .busy)), since: began), nil)
+      return .now(recorded(.nothing(.skipped(isKept ? .nothingSelected : .busy)), since: began))
     }
     postCommandC()
     let clock = ContinuousClock()
     if let copied = await answer(to: &copy, until: clock.now + .seconds(1), unchangedFor: .milliseconds(50), isLate: false) {
-      return (recorded(copied, since: began), nil)
+      return .now(recorded(copied, since: began))
     }
     guard copy.source.isUndisturbed else {
-      return (recorded(.nothing(.skipped(.userMovedOn)), since: began), nil)
+      return .now(recorded(.nothing(.skipped(.userMovedOn)), since: began))
     }
 
     isWatchingForLateCopy = true
@@ -426,7 +423,7 @@ extension SelectionClipboard {
       return recorded(.nothing(outcome), since: began)
     }
     askLate = late
-    return (.nothing(.skipped(.busy)), late)
+    return .late(late)
   }
 
   /// The app's answer with the clipboard put back, or nil when none came. A copy is judged once it has not changed for
@@ -448,9 +445,9 @@ extension SelectionClipboard {
       }
       let isDue = arrived.map { clock.now - $0.at >= ($0.look.plain != nil || $0.look.isSecret ? pause : .milliseconds(500)) } ?? false
       // An app that empties the clipboard before it writes does not change the count again, so an empty one is not seen.
-      let seenTypes = arrived?.look.types ?? copy.pendingTypes
+      let seenTypes = arrived?.look.types ?? copy.seen.pendingTypes
       let addedType = seenTypes.map { $0 != typeNames(of: pasteboard) } ?? false
-      if isDue || addedType || pasteboard.changeCount != copy.seen, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
+      if isDue || addedType || pasteboard.changeCount != copy.seen.count, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
         if let known = arrived, known.look == look {
           if let answer = known.answer {
             restore(copy.saved)
@@ -459,14 +456,14 @@ extension SelectionClipboard {
           if look.isSecret { return .nothing(.skipped(.markedSecret)) }
           arrived = nil
         } else if look.isRestore {
-          (arrived, copy.seen) = (nil, look.changeCount)
+          arrived = nil
+          copy.seen = (look.changeCount, nil)
         } else {
           let isSecondCopy = arrived.map { $0.look.plain != nil && $0.look.plain != look.plain } ?? false
           if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing(.skipped(.busy)) }
           let received = clock.now
           guard pasteboard.changeCount == look.changeCount else { continue }
-          copy.seen = look.changeCount
-          copy.pendingTypes = nil
+          copy.seen = (look.changeCount, nil)
 
           let answer: CopiedSelection.Answer?
           switch await compare(look, from: copy.source, reported: reported, isLate: isLate, until: end + .milliseconds(500)) {
@@ -481,7 +478,7 @@ extension SelectionClipboard {
             copy.sawOther = true
             // Track added types, never the other writer's data. A secret mark can arrive just before
             // another owner replaces it, even after a second read. Only restore the pre-Ask snapshot.
-            if !look.isSecret { copy.pendingTypes = look.types }
+            if !look.isSecret { copy.seen.pendingTypes = look.types }
           }
           arrived = (look, answer, received)
         }
@@ -524,7 +521,7 @@ extension SelectionClipboard {
       let count = pasteboard.changeCount
       copy.saved = snapshot(of: pasteboard)
       copy.savedCount = count
-      copy.seen = count
+      copy.seen = (count, nil)
       if pasteboard.changeCount == count { return }
     }
   }
