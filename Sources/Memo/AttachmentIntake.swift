@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import UniformTypeIdentifiers
 
 /// Where attachments come from outside the panel, and how a copy leaves it: the clipboard, a drag, the file picker.
@@ -59,12 +60,10 @@ enum AttachmentIntake {
   /// never the text beside file URLs, but they do take text and PNG data together. So notes whose files are all PNG
   /// pictures, which is what screenshots and drawings are, leave as the text with the picture as image data on the
   /// same item, and each further picture as an item of its own. Any other file goes as a file URL after the text.
-  static func write(text: String, files: [URL], to pasteboard: NSPasteboard) {
+  /// Returns whether the pasteboard took it.
+  static func write(text: String, files: [URL], to pasteboard: NSPasteboard) -> Bool {
     pasteboard.clearContents()
-    guard !files.isEmpty else {
-      pasteboard.setString(text, forType: .string)
-      return
-    }
+    guard !files.isEmpty else { return pasteboard.setString(text, forType: .string) }
     if let pictures = pngData(of: files) {
       let items = pictures.enumerated().map { index, data in
         let item = NSPasteboardItem()
@@ -72,8 +71,7 @@ enum AttachmentIntake {
         item.setData(data, forType: .png)
         return item
       }
-      pasteboard.writeObjects(items)
-      return
+      return pasteboard.writeObjects(items)
     }
     var objects: [any NSPasteboardWriting] = []
     if !text.isEmpty {
@@ -81,7 +79,7 @@ enum AttachmentIntake {
       item.setString(text, forType: .string)
       objects.append(item)
     }
-    pasteboard.writeObjects(objects + files.map { $0 as NSURL })
+    return pasteboard.writeObjects(objects + files.map { $0 as NSURL })
   }
 
   private static func pngData(of files: [URL]) -> [Data]? {
@@ -164,7 +162,10 @@ enum AttachmentIntake {
       // The reader runs on `queue`. Written inside this main-actor init without @Sendable, it was taken as main-actor
       // code, and Swift's isolation check stopped MEMO when the queue called it (e2e attach, 2026-11-19).
       let reader: @Sendable (URL, (any Error)?) -> Void = { [self] url, error in
-        if let error { Diagnostics.drop.error("promise failed: \(error.localizedDescription, privacy: .public)") }
+        // The source app chose the error's domain and text, so only its kind and number are logged.
+        if let code = error.map({ SystemCode($0) }) {
+          Diagnostics.drop.error("promise failed: \(code.domain.rawValue, privacy: .public) \(code.number, privacy: .public)")
+        }
         add(error == nil ? url : nil)
       }
       for receiver in receivers {
@@ -223,25 +224,31 @@ enum AttachmentIntake {
   /// entries put 100 ms or more between the gesture and the drag session, and a quick drag whose session began less than
   /// 20 ms before the button came up almost never reached the page (drag bench, 2026-12-07).
   static func dragCopies(of files: [URL]) -> [URL] {
-    let copies = files.compactMap(dragCopy(of:))
-    if !files.isEmpty { sweepQueue.async(execute: sweepDragCopies) }
+    guard !files.isEmpty else { return [] }
+    let start = ContinuousClock.now
+    var copies: [URL] = []
+    var outcome = Outcome.ok
+    for file in files {
+      do { copies.append(try dragCopy(of: file)) } catch {
+        let code = SystemCode(error)
+        Diagnostics.drop.error("drag copy failed: \(code.domain.rawValue, privacy: .public) \(code.number, privacy: .public)")
+        outcome = .failed(.unwritable, error)
+      }
+    }
+    Events.record(.dragCopy, outcome, since: start, count: copies.count)
+    sweepQueue.async(execute: sweepDragCopies)
     return copies
   }
 
-  private static func dragCopy(of file: URL) -> URL? {
+  private static func dragCopy(of file: URL) throws -> URL {
     let fileManager = FileManager.default
     let folder = dragFolder.appending(path: "MEMO-drag-\(UUID().uuidString)", directoryHint: .isDirectory)
     let copy = folder.appending(path: file.lastPathComponent)
-    do {
-      try Diagnostics.drag.withIntervalSignpost("copy") {
-        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        try fileManager.copyItem(at: file, to: copy)
-      }
-      return copy
-    } catch {
-      Diagnostics.drop.error("drag copy failed: \(error.localizedDescription, privacy: .public)")
-      return nil
+    try Diagnostics.drag.withIntervalSignpost("copy") {
+      try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+      try fileManager.copyItem(at: file, to: copy)
     }
+    return copy
   }
 
   nonisolated private static let sweepQueue = DispatchQueue(label: "io.github.ikusaba-tohki-0415.memo.drag-sweep", qos: .utility)

@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import Observation
 
 @MainActor @Observable
@@ -62,6 +63,7 @@ final class PanelModel {
   func setShowDone(_ show: Bool) {
     prefs.showDone = show
     reconcile()
+    Events.record(.showDone)
   }
 
   /// Rebuilt only when the board, the search, or the done filter changes. Comparing an unchanged board is O(1),
@@ -86,6 +88,7 @@ final class PanelModel {
 
   func perform(_ action: PanelAction) {
     reconcile()
+    let before = board
     switch action {
     case .note(let command):
       if command == .edit || command == .editInWindow, let cursor = state.selection.cursor, state.selection.contains(cursor) {
@@ -98,9 +101,11 @@ final class PanelModel {
     case .undo:
       store.undo()
       reconcile()
+      if board != before { Events.record(.undo) }
     case .redo:
       store.redo()
       reconcile()
+      if board != before { Events.record(.redo) }
     case .find: setFocus(.search)
     case .newDrawing: openDrawing()
     case .escape: escape()
@@ -114,9 +119,10 @@ final class PanelModel {
     let visible = visible
     let ids = ids.filter(visible.contains)
     guard !ids.isEmpty else { return }
+    var outcome = Outcome.ok
     switch command {
     case .copy, .copyAsList:
-      copyToClipboard(ids, asList: command == .copyAsList)
+      outcome = copyToClipboard(ids, asList: command == .copyAsList)
     case .toggleDone:
       store.update { $0.toggleDone(ids) }
       reconcile()
@@ -127,6 +133,8 @@ final class PanelModel {
       select(id)
       setFocus(.editNote(id, draft: note.text))
       editOrigin = (note.text, .after(id, in: board.sections))
+      // An edit is recorded when it is saved (`commitEdit`).
+      return
     case .editInWindow:
       visible.ordered(ids).first.map(openEditor)
     case .merge:
@@ -138,11 +146,14 @@ final class PanelModel {
       state.expanded.subtract(ids)
       if let next { select(next) } else { state.selection.clear() }
     }
+    Events.record(command.operation, outcome, count: ids.count)
   }
 
   func move(_ ids: Set<NoteID>, to section: SectionID) {
     let ids = ids.filter(visible.contains)
+    let before = board
     store.update { $0.move(ids, to: section) }
+    if board != before { Events.record(.noteMove, count: ids.count) }
   }
 
   /// Dragging a note outside the selection drags it alone. Dragging one inside takes the whole selection. The drag
@@ -165,7 +176,9 @@ final class PanelModel {
   }
 
   func drop(_ ids: [NoteID], at placement: Placement) {
+    let before = board
     store.update { $0.move(Set(ids), to: placement) }
+    if board != before { Events.record(.noteMove, count: ids.count) }
   }
 
   func title(of command: NoteCommand, for ids: Set<NoteID>) -> String {
@@ -223,6 +236,7 @@ final class PanelModel {
       state.target = store.update { $0.addSection(title) }
       state.draft = ""
       sentNotes.append(nil)
+      Events.record(.sectionAdd)
       return
     }
     if let titling, state.pending.isEmpty {
@@ -230,6 +244,7 @@ final class PanelModel {
       state.draft = ""
       select(titling.note)
       sentNotes.append(titling.note)
+      Events.record(.noteEdit, count: 1)
       return
     }
     let text = Attachments.append(state.pending, to: draft)
@@ -239,6 +254,7 @@ final class PanelModel {
     state.pending = []
     select(id)
     sentNotes.append(id)
+    Events.record(.noteAdd, count: 1)
   }
 
   /// A search hides empty sections, so it is cleared to show the new one.
@@ -247,6 +263,7 @@ final class PanelModel {
     let id = store.update { $0.addSection("New Section") }
     state.target = id
     setFocus(.renameSection(id, draft: "New Section"))
+    Events.record(.sectionAdd)
   }
 
   func beginRename(_ section: SectionID) {
@@ -271,12 +288,15 @@ final class PanelModel {
     }
     state.expanded.subtract(deleted)
     reconcile()
+    if !deleted.isEmpty { Events.record(.noteDeleteDone, count: deleted.count) }
   }
 
   func deleteSection(_ section: SectionID) {
     setFocus(.list)
+    let before = board
     store.update { $0.deleteSection(section) }
     if state.target == section { state.target = nil }
+    if board != before { Events.record(.sectionDelete) }
   }
 
 
@@ -285,6 +305,7 @@ final class PanelModel {
     commitEdit()
     if focus.field != state.focus.field { state.fieldMoves += 1 }
     state.focus = focus
+    if focus == .search { Events.record(.search) }
   }
 
   /// The view has given the keyboard to the field the model named at move `moves`.
@@ -331,15 +352,18 @@ final class PanelModel {
   }
 
   private func commitEdit() {
+    let before = board
     switch state.focus {
     case .editNote(let id, let draft):
       let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
       if !text.isEmpty, board.note(id)?.text != text {
         store.update { $0.saveEdit(text, of: id, from: editOrigin.text, at: editOrigin.slot) }
+        if board != before { Events.record(.noteEdit, count: 1) }
       }
     case .renameSection(let id, let draft):
       let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
       if !title.isEmpty { store.update { $0.renameSection(id, to: title) } }
+      if board != before { Events.record(.sectionRename) }
     case .list, .search, .composer:
       break
     }

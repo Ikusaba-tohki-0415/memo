@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 
 /// What the panel does with files: take them from a drop, a paste or the picker, hold them in the composer until the
 /// note is saved, and send them out with a copy.
@@ -8,7 +9,8 @@ extension PanelModel {
   /// references are added once the files are in the folder. Tells the user what was attached or why not.
   @discardableResult
   /// `sentBefore` is how many drafts the composer had sent when the files were asked for, if that was before this call.
-  func attach(_ sources: [AttachmentSource], to target: AttachTarget, sentBefore: Int? = nil) async -> AttachResult {
+  /// `lost` is why some of what the user gave never became a source, for the event log.
+  func attach(_ sources: [AttachmentSource], to target: AttachTarget, sentBefore: Int? = nil, lost: Fault? = nil) async -> AttachResult {
     guard !sources.isEmpty else { return AttachResult() }
     let sends = sentBefore ?? sentNotes.count
     var result = await copy(sources)
@@ -28,10 +30,11 @@ extension PanelModel {
         result.added.forEach(store.attachments.discard)
         result.added = []
         notify("The note was deleted, so nothing was attached")
+        Events.record(.attach, .failed(.noteGone), count: 0)
         return result
       }
     }
-    report(result)
+    report(result, lost: lost)
     return result
   }
 
@@ -64,7 +67,8 @@ extension PanelModel {
     let url = store.attachments.fileURL(for: attachment)
     Task {
       guard let picture = await Task.detached(priority: .userInitiated, operation: { DrawingBackdrop(contentsOf: url) }).value else {
-        NSWorkspace.shared.open(url)
+        Events.record(.drawingOpen, .failed(.undecodable))
+        Events.record(.attachmentOpen, NSWorkspace.shared.open(url) ? .ok : .failed(.openFailed))
         return
       }
       openPicture(attachment, id, picture)
@@ -144,8 +148,10 @@ extension PanelModel {
       Diagnostics.drop.notice(
         "items=\(items.count, privacy: .public) promises=\(promises?.expected ?? 0, privacy: .public) received=\(promised.count, privacy: .public) sources=\(sources.count, privacy: .public) undecodable=\(undecodable, privacy: .public) types=\(types, privacy: .public)"
       )
+      let lost: Fault? = !undecodable.isEmpty ? .undecodable : promised.count < (promises?.expected ?? 0) ? .promiseFailed : nil
       if sources.isEmpty {
         notify(DropContents.refusal(items, undecodable: undecodable, promiseFailed: (promises?.expected ?? 0) > 0))
+        Events.record(.attach, .failed(lost ?? .nothingUsable), count: 0)
       } else if let newNoteSection {
         let result = await copy(sources)
         // The empty composer the drop landed on gives the list the keyboard, so Command-Z takes the note back rather than
@@ -159,9 +165,9 @@ extension PanelModel {
         if note != nil, undisturbed, composerHadKeyboard, state.fieldMoves == fieldMoves, state.draft.allSatisfy(\.isWhitespace), state.pending.isEmpty {
           setFocus(.list)
         }
-        report(result)
+        report(result, lost: lost)
       } else {
-        await attach(sources, to: target, sentBefore: sends)
+        await attach(sources, to: target, sentBefore: sends, lost: lost)
       }
       promises?.discard()
     }
@@ -172,10 +178,12 @@ extension PanelModel {
     state.attachDrop = nil
     let fieldMoves = state.fieldMoves
     Task {
-      guard let text = await AttachmentIntake.text(from: provider), !text.allSatisfy(\.isWhitespace) else { return }
+      guard let text = await AttachmentIntake.text(from: provider) else { return Events.record(.textDrop, .failed(.unreadable)) }
+      guard !text.allSatisfy(\.isWhitespace) else { return Events.record(.textDrop, .failed(.nothingUsable)) }
       // The keyboard goes to the composer only if the user has not taken it elsewhere while the text was on its way.
       if state.fieldMoves == fieldMoves { setFocus(.composer) }
       state.draft += state.draft.isEmpty ? text : "\n" + text
+      Events.record(.textDrop)
     }
   }
 
@@ -206,6 +214,7 @@ extension PanelModel {
     let sends = sentNotes.count, board = pasteboard.name
     Task {
       let sources = await Task.detached(priority: .userInitiated) { AttachmentIntake.sources(fromPasteboardNamed: board, contents: contents) }.value
+      if sources.isEmpty { Events.record(.attach, .failed(.nothingUsable), count: 0) }
       await attach(sources, to: target, sentBefore: sends)
     }
     return (true, insert)
@@ -218,6 +227,7 @@ extension PanelModel {
       let urls = await AttachmentIntake.chooseFiles()
       focusPanel()
       setFocus(.composer)
+      if urls.isEmpty { Events.record(.attach, .skipped(.cancelled)) }
       await attach(urls.map { .file($0) }, to: .composer)
     }
   }
@@ -243,22 +253,27 @@ extension PanelModel {
   /// The attachment's file as a full path on the clipboard, as text.
   func copyPath(of attachment: Attachment) {
     pasteboard.clearContents()
-    pasteboard.setString(store.attachments.fileURL(for: attachment).path, forType: .string)
+    let copied = pasteboard.setString(store.attachments.fileURL(for: attachment).path, forType: .string)
     notify("Copied path")
+    Events.record(.attachmentCopyPath, copied ? .ok : .failed(.clipboardRefused))
   }
 
-  /// Text to the clipboard as it always was, and the notes' files with it as file URLs.
-  func copyToClipboard(_ ids: Set<NoteID>, asList: Bool) {
+  /// Text to the clipboard as it always was, and the notes' files with it as file URLs. Returns how it went, for the
+  /// event log: a copy that leaves out a missing file is a failure.
+  @discardableResult
+  func copyToClipboard(_ ids: Set<NoteID>, asList: Bool) -> Outcome {
     let folder = store.attachments
     let content = board.copyContent(ids, asList: asList, hasFile: folder.exists)
-    AttachmentIntake.write(text: content.text, files: content.attachments.map(folder.fileURL(for:)), to: pasteboard)
+    let written = AttachmentIntake.write(text: content.text, files: content.attachments.map(folder.fileURL(for:)), to: pasteboard)
     var message = ids.count == 1 ? "Copied" : "Copied \(ids.count) notes"
     let missing = content.missing.count
     if missing > 0 { message += ", \(missing) attachment\(missing == 1 ? " is" : "s are") missing" }
     notify(message)
+    return !written ? .failed(.clipboardRefused) : missing > 0 ? .failed(.notFound) : .ok
   }
 
-  private func report(_ result: AttachResult) {
+  private func report(_ result: AttachResult, lost: Fault? = nil) {
+    Events.record(.attach, result.outcome(lost: lost), count: result.added.count)
     let added = result.added.count
     let attached = "Attached \(added) file\(added == 1 ? "" : "s")"
     switch (added > 0, result.failures.first) {

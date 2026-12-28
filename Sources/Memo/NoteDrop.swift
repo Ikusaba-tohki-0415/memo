@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -126,7 +127,10 @@ struct FileDropDelegate: DropDelegate {
       model.drop(items, promises: promised.isEmpty ? nil : AttachmentIntake.PromisedFiles(promised), onto: target)
       return true
     }
-    guard takesText, let provider = info.itemProviders(for: [.plainText]).first else { return false }
+    guard takesText, let provider = info.itemProviders(for: [.plainText]).first else {
+      Events.record(.textDrop, .failed(.nothingUsable))
+      return false
+    }
     model.dropText(provider)
     return true
   }
@@ -172,10 +176,14 @@ struct NoteDropDelegate: DropDelegate {
     let provider = info.itemProviders(for: [.memoNotes]).first
     Diagnostics.drop.notice(
       "notes perform at \(Int(info.location.y), privacy: .public) target=\(target.map { "\($0)" } ?? "none", privacy: .public) provider=\(provider != nil, privacy: .public)")
-    guard let target, let provider else { return false }
+    guard let target, let provider else {
+      Events.record(.noteMove, .failed(.nothingUsable))
+      return false
+    }
     let model = model
-    _ = provider.loadDataRepresentation(for: .memoNotes) { data, _ in
+    _ = provider.loadDataRepresentation(for: .memoNotes) { data, error in
       let ids = NoteDrag.ids(from: data)
+      if ids.isEmpty { Events.record(.noteMove, .failed(data == nil ? .unreadable : .undecodable, error.map { SystemCode($0) })) }
       Task { @MainActor in model.drop(ids, at: target) }
     }
     return true

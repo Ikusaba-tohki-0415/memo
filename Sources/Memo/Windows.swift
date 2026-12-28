@@ -1,5 +1,6 @@
 import AppKit
 import MemoCore
+import MemoEvents
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,8 @@ final class Windows: NSObject, NSWindowDelegate {
   private let prefs: Preferences
   private var editors: [NoteID: NSWindow] = [:]
   private var settings: NSWindow?
+  /// `Preferences.excludedApps` as Settings opened. The field writes it on every key, so a change counts once, on closing.
+  private var excludedAppsBefore: [String] = []
   private var onboarding: NSWindow?
 
   init(store: BoardStore, prefs: Preferences) {
@@ -27,6 +30,7 @@ final class Windows: NSObject, NSWindowDelegate {
 
   /// `floating` puts Settings at the level of MEMO's floating panels, so one it was opened from does not cover it.
   func openSettings(floating: Bool = false) {
+    if settings == nil { excludedAppsBefore = prefs.excludedApps }
     let window =
       settings
       ?? makeWindow(
@@ -35,6 +39,7 @@ final class Windows: NSObject, NSWindowDelegate {
     if floating { window.level = .floating }
     settings = window
     present(window)
+    Events.record(.settingsOpen)
   }
 
   func showOnboarding(modifier: Modifier, hotKey: String, step: OnboardingStep) {
@@ -54,7 +59,11 @@ final class Windows: NSObject, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow else { return }
-    if window === settings { settings = nil; prefs.isRecordingHotKey = false }
+    if window === settings {
+      settings = nil
+      prefs.isRecordingHotKey = false
+      if prefs.excludedApps != excludedAppsBefore { Events.record(.settingsChange) }
+    }
     if window === onboarding { onboarding = nil }
     if let id = editors.first(where: { $0.value === window })?.key { editors[id] = nil }
   }
