@@ -55,6 +55,7 @@ func checkHTMLHostile() {
     ("bare angle brackets after a pre block", "<pre>x</pre>" + String(repeating: "<", count: 40_000)),
     ("unclosed tags after a pre block", "<pre>x</pre>" + String(repeating: "<b ", count: 40_000)),
     ("bare angle brackets between words", "<pre>x</pre>" + String(repeating: "a < b ", count: 20_000)),
+    ("tildes between bold words of one paragraph", "<p>x" + String(repeating: " a~b <b>c</b>", count: 10_000) + "</p>"),
   ] {
     let clock = ContinuousClock()
     let start = clock.now

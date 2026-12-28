@@ -503,8 +503,8 @@ private func renderBlocks(_ blocks: [Block], tight: Bool) -> String {
 private func renderBlock(_ block: Block) -> String {
   switch block {
   case .paragraph(let lines):
-    let paragraph = lines.joined().map(\.text).joined()
-    return lines.map { renderLine($0, paragraph: paragraph) }.joined(separator: "\n")
+    let canStrike = MarkdownEscape.hasTildePair(lines.joined().map(\.text).joined())
+    return lines.map { renderLine($0, canStrike: canStrike) }.joined(separator: "\n")
   case .code(let text):
     let fence = String(repeating: "`", count: max(3, longestBacktickRun(in: text) + 1))
     return "\(fence)\n\(text)\n\(fence)"
@@ -529,21 +529,21 @@ private func renderListItem(_ blocks: [Block], marker: String) -> String {
     .joined(separator: "\n")
 }
 
-private func renderLine(_ line: [Run], paragraph: String) -> String {
+private func renderLine(_ line: [Run], canStrike: Bool) -> String {
   var output = ""
   var index = 0
   while index < line.count {
     let href = line[index].style.href
     var end = index
     while end < line.count, line[end].style.href == href { end += 1 }
-    let text = renderFonts(line[index..<end], atLineStart: index == 0 && href == nil, paragraph: paragraph)
+    let text = renderFonts(line[index..<end], atLineStart: index == 0 && href == nil, canStrike: canStrike)
     output += href.map { enclose(text, "[", "](\(destination($0)))") } ?? text
     index = end
   }
   return output
 }
 
-private func renderFonts(_ runs: ArraySlice<Run>, atLineStart: Bool, paragraph: String) -> String {
+private func renderFonts(_ runs: ArraySlice<Run>, atLineStart: Bool, canStrike: Bool) -> String {
   var output = ""
   var index = runs.startIndex
   while index < runs.endIndex {
@@ -553,14 +553,14 @@ private func renderFonts(_ runs: ArraySlice<Run>, atLineStart: Bool, paragraph: 
       text += runs[index].text
       index += 1
     }
-    output += renderText(text, font, atLineStart: atLineStart && output.isEmpty, paragraph: paragraph)
+    output += renderText(text, font, atLineStart: atLineStart && output.isEmpty, canStrike: canStrike)
   }
   return output
 }
 
-private func renderText(_ text: String, _ font: Font, atLineStart: Bool, paragraph: String) -> String {
+private func renderText(_ text: String, _ font: Font, atLineStart: Bool, canStrike: Bool) -> String {
   let marker = (font.bold ? "**" : "") + (font.italic ? "*" : "")
-  let styled = font.code ? codeSpan(text) : MarkdownEscape.text(text, atLineStart: atLineStart && marker.isEmpty, paragraph: paragraph)
+  let styled = font.code ? codeSpan(text) : MarkdownEscape.text(text, atLineStart: atLineStart && marker.isEmpty, canStrike: canStrike)
   return marker.isEmpty ? styled : enclose(styled, marker, marker)
 }
 

@@ -104,19 +104,17 @@ enum MarkdownEscapeOracle: Oracle {
 
   static func pairsTildes(_ paragraph: [Character]) -> Bool { paragraph.filter { $0 == "~" }.count >= 2 }
 
-  /// For each line, the paragraph it belongs to: its run of non-blank lines, or itself when blank.
-  static func paragraphs(_ lines: [[Character]]) -> [String] {
-    var paragraphs: [String] = []
+  static func paragraphPairs(_ lines: [[Character]]) -> [Bool] {
+    var pairs: [Bool] = []
     var start = 0
     for end in 0...lines.count where end == lines.count || lines[end].allSatisfy(\.isWhitespace) {
-      let paragraph = lines[start..<end].map { String($0) }.joined(separator: "\n")
-      paragraphs += Array(repeating: paragraph, count: end - start) + (end < lines.count ? [String(lines[end])] : [])
+      let pair = pairsTildes(Array(lines[start..<end].joined()))
+      pairs.append(contentsOf: repeatElement(pair, count: end - start))
+      if end < lines.count { pairs.append(false) }
       start = end + 1
     }
-    return paragraphs
+    return pairs
   }
-
-  static func paragraphPairs(_ lines: [[Character]]) -> [Bool] { paragraphs(lines).map { pairsTildes(Array($0)) } }
 
   static func pieces(line: [Character], atStart: Bool, strikes: Bool) -> [EscapePiece] {
     let wordy = { (index: Int) in line.indices.contains(index) && (line[index].isLetter || line[index].isNumber) }
@@ -258,7 +256,7 @@ enum MarkdownEscapeOracle: Oracle {
   }
 
   static func generate(_ random: inout Lcg) -> Run {
-    let call = EscapeCall.allCases[random.next(3)]
+    let call = [EscapeCall.line, .midLine, .lines][random.next(3)]
     guard call == .lines else { return History(setup: call, actions: line(&random)) }
     let breaks: [Character] = ["\n", "\n", "\r\n", "\r"]
     var characters = line(&random)
@@ -396,7 +394,7 @@ enum MarkdownEscapeOracle: Oracle {
       Calibration(law: .lineStart, wrong: "an escape that ignores where a line starts", answer: .driver { history, observe in
         drive(history, escape: { _, text in
           let all = lines(text)
-          return zip(all, paragraphs(all)).map { MarkdownEscape.text(String($0), atLineStart: false, paragraph: $1) }.joined(separator: "\n")
+          return zip(all, paragraphPairs(all)).map { MarkdownEscape.text(String($0), atLineStart: false, canStrike: $1) }.joined(separator: "\n")
         }, observe)
       }),
       Calibration(law: .leftAlone, wrong: "an escape that backslashes every ASCII punctuation character", answer: .driver { history, observe in
@@ -415,8 +413,8 @@ enum MarkdownEscapeOracle: Oracle {
           guard call == .lines else { return production(call, text) }
           let all = lines(text)
           let breaks = [""] + Array(text).filter(isBreak).map { String($0) }
-          return zip(all, paragraphs(all)).enumerated().map { index, line in
-            breaks[index] + MarkdownEscape.text(String(line.0), paragraph: line.1)
+          return zip(all, paragraphPairs(all)).enumerated().map { index, line in
+            breaks[index] + MarkdownEscape.text(String(line.0), canStrike: line.1)
           }.joined()
         }, observe)
       }),
