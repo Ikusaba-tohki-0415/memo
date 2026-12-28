@@ -58,13 +58,15 @@ func checkCaptureRules() {
   expectEqual(CaptureStatus(paused: true, trusted: false, listening: false), .needsAccessibility, "missing access is reported even while paused")
 
   expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: false, excluded: false), .readSelection, "a Command double tap over another app reads its selection")
-  expectEqual(AskTrigger(paused: true, inMemo: false, secureInput: false, excluded: false), .ignore, "pausing capture pauses the Command double tap too")
-  expectEqual(AskTrigger(paused: true, inMemo: true, secureInput: false, excluded: false), .ignore, "and inside MEMO as well")
+  expectEqual(AskTrigger(paused: true, inMemo: false, secureInput: true, excluded: true), .paused, "pausing takes precedence over secure input and exclusions")
+  expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: true, excluded: true), .secureInput(warns: true), "secure input takes precedence over exclusions")
+  expectEqual(AskTrigger(paused: true, inMemo: false, secureInput: false, excluded: false), .paused, "pausing capture pauses the Command double tap too")
+  expectEqual(AskTrigger(paused: true, inMemo: true, secureInput: false, excluded: false), .paused, "and inside MEMO as well")
   expectEqual(AskTrigger(paused: false, inMemo: true, secureInput: false, excluded: false), .showPanel, "inside MEMO the Ask panel shows as it is, with nothing read")
   expectEqual(AskTrigger(paused: false, inMemo: true, secureInput: false, excluded: true), .showPanel, "an excluded app behind MEMO's panel does not stop it")
-  expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: true, excluded: false), .warnSecureInput, "over another app, secure input stops the read and says so")
-  expectEqual(AskTrigger(paused: false, inMemo: true, secureInput: true, excluded: false), .ignore, "secure input inside MEMO, as in its key field, opens nothing")
-  expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: false, excluded: true), .ignore, "an excluded app is left alone")
+  expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: true, excluded: false), .secureInput(warns: true), "over another app, secure input stops the read and says so")
+  expectEqual(AskTrigger(paused: false, inMemo: true, secureInput: true, excluded: false), .secureInput(warns: false), "secure input inside MEMO, as in its key field, opens nothing")
+  expectEqual(AskTrigger(paused: false, inMemo: false, secureInput: false, excluded: true), .excludedApp, "an excluded app is left alone")
 
   // Both Shifts read the same key tap as the double tap, so they need the same access. Only the hot key works without it.
   for status in [CaptureStatus.needsAccessibility, .needsInputMonitoring] {

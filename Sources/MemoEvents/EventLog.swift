@@ -2,8 +2,6 @@ import Foundation
 import OpenTelemetryApi
 import OpenTelemetrySdk
 
-/// Where the app records what it does. Until `start` runs, which only the app itself calls, recording does nothing, so
-/// memo-check and --selfcheck leave no events.
 public enum Events {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var log: EventLog?
