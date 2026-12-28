@@ -26,6 +26,26 @@ func checkCaptureRules() {
   check(CaptureRules.hasSelection(rangeLength: 4200), "a long selection is captured")
   check(!CaptureRules.hasSelection(rangeLength: 0), "an empty selected range is nothing selected")
 
+  let editors: [(String, FocusedText, Bool)] = [
+    ("an app that reports nothing", FocusedText(), true),
+    ("an input with its text selected", FocusedText(selectedLength: 10, length: 10, isWeb: true), true),
+    ("VS Code's or xterm.js's empty input, with text selected or not", FocusedText(selectedLength: 0, length: 0, isWeb: true), true),
+    ("a caret in CodeMirror 6", FocusedText(selectedLength: 0, length: 36, isWeb: true), false),
+    ("a caret in VS Code's older input, which holds the word before it", FocusedText(selectedLength: 0, length: 3, isWeb: true), false),
+    ("a caret in a web page", FocusedText(selectedLength: 0, isWeb: true), false),
+    ("a caret in a native field", FocusedText(selectedLength: 0, length: 90), false),
+    ("an empty native field", FocusedText(selectedLength: 0, length: 0), false),
+    ("a native field with text selected and an empty range", FocusedText(selectedLength: 0, selected: "fourteen chars", length: 90), true),
+    ("a web page with text selected and an empty range", FocusedText(selectedLength: 0, selected: "fourteen chars", isWeb: true), true),
+    ("a caret with blank selected text", FocusedText(selectedLength: 0, selected: " \n\u{200B}", length: 90), false),
+  ]
+  for (label, focused, asks) in editors { expectEqual(focused.mayHaveSelection, asks, "\(label): whether Command-C is worth sending") }
+  for blank in ["", " \n\t", "\u{200B}\u{FFFC}\u{AD}"] {
+    let focused = FocusedText(selectedLength: 0, selected: blank, length: 0, isWeb: true)
+    check(focused.selected == nil && focused.isStandIn, "blank selected text \(blank.debugDescription) counts as not reported, and an empty web field stays a stand-in")
+  }
+  check(!FocusedText(selectedLength: 0, selected: "text", length: 0, isWeb: true).isStandIn, "an empty web field that reports selected text can tell")
+
   expectEqual(CaptureStatus(paused: false, trusted: true, listening: true), .on, "a trusted, listening tap captures")
   expectEqual(CaptureStatus(paused: true, trusted: true, listening: true), .paused, "a pause stops a working capture")
   expectEqual(CaptureStatus(paused: false, trusted: false, listening: false), .needsAccessibility, "without Accessibility, capture asks for it")
