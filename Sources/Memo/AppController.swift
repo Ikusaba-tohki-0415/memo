@@ -157,9 +157,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ask.ask(about: Quote(text: text, app: source.name))
           Events.record(.askQuote, since: start)
           Events.record(.askOpen, since: start)
-        case .nothing:
+        case .nothing(let why):
           ask.ask(about: nil)
-          if read.late == nil { Events.record(.askQuote, .skipped(.nothingSelected), since: start) }
+          if read.late == nil { Events.record(.askQuote, why, since: start) }
           Events.record(.askOpen, since: start)
         case .secret:
           HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
@@ -180,7 +180,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .secret:
           HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
           attached = .skipped(.markedSecret)
-        case .nothing: attached = .skipped(.nothingSelected)
+        case .nothing(let why): attached = why
         case .busy: attached = .skipped(.busy)
         }
         Events.record(.askQuote, attached, since: start)

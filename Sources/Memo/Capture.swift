@@ -52,7 +52,8 @@ final class Capturer {
 
 enum SelectionRead: Equatable {
   case text(String)
-  case nothing
+  /// No text, and why, as the event log has it.
+  case nothing(Outcome)
   case secret
   /// Another read is running, the clipboard may still be rewritten by an earlier read's late copy, or the app Ask was
   /// for is no longer the one Command-C would reach.
@@ -89,11 +90,11 @@ enum SelectionReader {
 
   private static func markdown(from copied: Copied) async -> SelectionRead {
     switch copied {
-    case .nothing: return .nothing
+    case .nothing(let why): return .nothing(why)
     case .secret: return .secret
     case .clip(let clip):
       let text = await CaptureText.markdown(html: clip.html, plain: clip.plain, within: 3)
-      return text.isEmpty ? .nothing : .text(text)
+      return text.isEmpty ? .nothing(.skipped(.nothingSelected)) : .text(text)
     }
   }
 }
@@ -164,7 +165,7 @@ struct Clip {
 
 enum Copied {
   case clip(Clip)
-  case nothing
+  case nothing(Outcome)
   case secret
 }
 
@@ -179,8 +180,7 @@ enum SelectionClipboard {
     let began = ContinuousClock.now
     let selectedLength = FocusedSelection.rangeLength()
     guard CaptureRules.hasSelection(rangeLength: selectedLength) else {
-      Events.record(.selectionCopy, .skipped(.nothingSelected), since: began)
-      return .nothing
+      return recorded(.nothing(.skipped(.nothingSelected)), since: began)
     }
     let pasteboard = NSPasteboard.general
     let saved = snapshot(of: pasteboard)
@@ -193,7 +193,8 @@ enum SelectionClipboard {
     while !changes.sawCopy(changeCount: pasteboard.changeCount, types: typeNames(of: pasteboard)) {
       if clock.now - start > changeTimeout {
         restoreIfLateCopyArrives(saved, after: changes.seen, hadSelection: selectedLength != nil, since: began)
-        return .nothing
+        // What became of the copy is recorded once the late one has had its time.
+        return .nothing(.failed(.copyTimedOut))
       }
       try? await Task.sleep(for: .milliseconds(8))
     }
@@ -206,16 +207,16 @@ enum SelectionClipboard {
       ? .secret : .clip(Clip(html: pasteboard.string(forType: .html), plain: pasteboard.string(forType: .string)))
 
     restore(saved)
-    record(copied, since: began)
-    return copied
+    return recorded(copied, since: began)
   }
 
-  private static func record(_ result: Copied, since start: ContinuousClock.Instant) {
+  private static func recorded(_ result: Copied, since start: ContinuousClock.Instant) -> Copied {
     switch result {
     case .secret: Events.record(.selectionCopy, .skipped(.markedSecret), since: start)
-    case .nothing: Events.record(.selectionCopy, .skipped(.nothingSelected), since: start)
+    case .nothing(let why): Events.record(.selectionCopy, why, since: start)
     case .clip: Events.record(.selectionCopy, since: start)
     }
+    return result
   }
 
   static func typeNames(of pasteboard: NSPasteboard) -> [String] {
@@ -363,6 +364,8 @@ private struct AskCopy {
   let source: AskSource
   var saved = PasteboardSnapshot(itemTypes: []) { _, _ in nil }
   var seen = 0
+  /// Something was copied, and it was not the selection.
+  var sawOther = false
   /// Some apps add HTML to their own plain text without another change of ownership.
   var pending: (count: Int, types: [String], snapshot: PasteboardSnapshot)?
 }
@@ -396,18 +399,15 @@ extension SelectionClipboard {
       isKept = !focused.mayHaveSelection || NSPasteboard.general.changeCount == copy.seen
     }
     guard isKept, focused.mayHaveSelection else {
-      Events.record(.selectionCopy, .skipped(isKept ? .nothingSelected : .busy), since: began)
-      return (.nothing, nil)
+      return (recorded(.nothing(.skipped(isKept ? .nothingSelected : .busy)), since: began), nil)
     }
     postCommandC()
     let clock = ContinuousClock()
     if let copied = await answer(to: &copy, until: clock.now + .seconds(1), unchangedFor: .milliseconds(50), isLate: false) {
-      record(copied, since: began)
-      return (copied, nil)
+      return (recorded(copied, since: began), nil)
     }
     guard copy.source.isUndisturbed else {
-      Events.record(.selectionCopy, .skipped(.userMovedOn), since: began)
-      return (.nothing, nil)
+      return (recorded(.nothing(.skipped(.userMovedOn)), since: began), nil)
     }
 
     isWatchingForLateCopy = true
@@ -416,20 +416,16 @@ extension SelectionClipboard {
       let copied = await answer(to: &copy, until: clock.now + .milliseconds(1500), unchangedFor: .milliseconds(150), isLate: true)
       isWatchingForLateCopy = false
       askLate = nil
-      if let copied {
-        record(copied, since: began)
-        return copied
-      }
+      if let copied { return recorded(copied, since: began) }
       let outcome: Outcome
       if Task.isCancelled { outcome = .skipped(.cancelled) }
       else if !copy.source.isUndisturbed { outcome = .skipped(.userMovedOn) }
-      else if focused.reportsSelection { outcome = .failed(.copyTimedOut) }
+      else if focused.reportsSelection { outcome = .failed(copy.sawOther ? .copyMismatched : .copyTimedOut) }
       else { outcome = .skipped(.nothingSelected) }
-      Events.record(.selectionCopy, outcome, since: began)
-      return Copied.nothing
+      return recorded(.nothing(outcome), since: began)
     }
     askLate = late
-    return (.nothing, late)
+    return (.nothing(.skipped(.busy)), late)
   }
 
   /// The app's answer with the clipboard put back, or nil when none came. A copy is judged once it has not changed for
@@ -453,13 +449,13 @@ extension SelectionClipboard {
             restore(copy.saved)
             return contents(of: look, answer: answer, from: copy.focused)
           }
-          if look.isSecret { return .nothing }
+          if look.isSecret { return .nothing(.skipped(.markedSecret)) }
           arrived = nil
         } else if look.isRestore {
           (arrived, copy.seen) = (nil, look.changeCount)
         } else {
           let isSecondCopy = arrived.map { $0.look.plain != nil && $0.look.plain != look.plain } ?? false
-          if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing }
+          if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing(.skipped(.busy)) }
           let received = clock.now
           // Keep the data from this owner. A newer copy can replace it before comparison finishes.
           let saved = reported != nil && !look.isSecret ? snapshot(of: pasteboard) : nil
@@ -470,7 +466,7 @@ extension SelectionClipboard {
 
           let answer: CopiedSelection.Answer?
           switch await compare(look, from: copy.source, reported: reported, isLate: isLate, until: end + .milliseconds(500)) {
-          case .movedOn: return .nothing
+          case .movedOn: return .nothing(.skipped(.userMovedOn))
           case .marked:
             // Read the marked item again. Only a confirmed copy may be removed from the clipboard.
             arrived = (look, nil, received)
@@ -478,6 +474,7 @@ extension SelectionClipboard {
           case .checked(let value): answer = value
           }
           if answer == nil {
+            if reported != nil { copy.sawOther = true }
             if let saved { copy.pending = (look.changeCount, look.types, saved) }
           }
           arrived = (look, answer, received)
@@ -540,7 +537,7 @@ extension SelectionClipboard {
 
   private static func contents(of look: Look, answer: CopiedSelection.Answer, from focused: FocusedText) -> Copied {
     guard !look.isSecret else { return .secret }
-    guard !CopiedSelection.isCaretLine(plain: look.plain, webData: look.webData, fromStandIn: focused.isStandIn) else { return .nothing }
+    guard !CopiedSelection.isCaretLine(plain: look.plain, webData: look.webData, fromStandIn: focused.isStandIn) else { return .nothing(.skipped(.nothingSelected)) }
     switch answer {
     case .original: return .clip(Clip(html: look.html, plain: look.plain))
     case .text(let text): return .clip(Clip(html: nil, plain: text))

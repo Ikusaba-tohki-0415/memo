@@ -1,6 +1,7 @@
 // What the web editors report and copy was measured on 2026-12-27 in Chrome on Linux.
 import AppKit
 import MemoCore
+import MemoEvents
 
 let fixtures = URL(fileURLWithPath: CommandLine.arguments[1])
 let part = CommandLine.arguments[2]
@@ -250,6 +251,69 @@ case "parsing":
   await finish()
   expectEqual(flow.ask.model.conversation.quote, nil, "a copy marked secret during comparison stays out of Ask")
   check(clipboardNow() == clipboard, "a confirmed selection marked secret during comparison must not remain on the clipboard")
+
+case "reasons":
+  // Each way to open Ask with no quote says in the log what went wrong, and only an empty selection says so.
+  let folder = FileManager.default.temporaryDirectory.appending(path: "memo-reasons-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  Events.start(EventLog(folder: folder, version: "0"))
+  /// What the log says of `event`, oldest first: "ok", or why not.
+  func logged(_ event: MemoEvents.Operation) -> [String] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    let lines = files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined().split(separator: "\n")
+    return lines.filter { $0.contains("\"\(event.rawValue)\"") }.map { line in
+      let reasons = SkipReason.allCases.map(\.rawValue) + Fault.allCases.map(\.rawValue)
+      return reasons.first { line.contains("\"stringValue\":\"\($0)\"") } ?? "ok"
+    }
+  }
+  let silent = FakeApp { ($0.selected, $0.characters, $0.selectedText) = (14, 90, "fourteen chars") }
+  let deaf = FakeApp { $0.hasFocus = false }
+  let other = plain("another text")
+  var before = 0
+  @MainActor func expectReason(_ expected: String, _ label: String) async {
+    await wait(3.2) { logged(.askQuote).count > before }
+    let (quote, copy) = (logged(.askQuote), logged(.selectionCopy))
+    expectEqual(quote.last, expected, "\(label): why there is no quote")
+    expectEqual(copy.last, expected, "\(label): what became of the copy")
+    expectEqual(quote.count, before + 1, "\(label): one event for the quote")
+    before = quote.count
+  }
+
+  start(FakeApp { $0.selected = 0; $0.characters = 90 })
+  await expectReason("nothing_selected", "only a caret")
+
+  start(silent)
+  await wait(0.3) { false }
+  key(.leftMouseDown, 0, 0)
+  await expectReason("user_moved_on", "a click before Ask opens")
+
+  start(silent)
+  await wait { flow.ask.shown == 1 }
+  key(.leftMouseDown, 0, 0)
+  await expectReason("user_moved_on", "a click after Ask opened")
+
+  start(silent)
+  await expectReason("copy_timed_out", "an app that never copies")
+
+  start(silent)
+  await wait(0.3) { false }
+  NSPasteboard.general.put(other)
+  await expectReason("copy_mismatched", "an app that copies another text")
+
+  start(silent)
+  await wait(0.3) { false }
+  NSPasteboard.general.put(other.merging([PasteboardPolicy.concealedType: Data()]) { first, _ in first })
+  await expectReason("marked_secret", "a secret that is not the selection")
+
+  start(FakeApp { ($0.selected, $0.copyDelay, $0.copies) = (4, 1.3, plain("text")) })
+  await expectReason("copy_timed_out", "a length alone cannot establish that a late copy differed")
+
+  start(deaf)
+  await wait { flow.ask.shown == 1 }
+  start(FakeApp { $0.selected = 4; $0.copies = plain("text") })
+  await wait { logged(.askQuote).count == before + 2 }
+  expectEqual(Array(logged(.askQuote).suffix(2)).sorted(), ["cancelled", "ok"], "a second double tap ends the first one's wait, and quotes")
+  Events.end()
 
 case "own-copy":
   let emptyField = FakeApp { $0.isWeb = true; $0.selected = 0; $0.characters = 0 }

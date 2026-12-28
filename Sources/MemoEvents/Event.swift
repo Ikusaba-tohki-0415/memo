@@ -85,6 +85,8 @@ public enum Fault: String, CaseIterable, Sendable {
   case keyboardNotTaken = "keyboard_not_taken"
 
   case copyTimedOut = "copy_timed_out"
+  /// Something was copied, and it was not the selection the app reported.
+  case copyMismatched = "copy_mismatched"
   case conversionTimedOut = "conversion_timed_out"
   case conversionFailed = "conversion_failed"
 

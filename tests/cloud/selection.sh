@@ -33,7 +33,7 @@ grep -q 'func askAboutSelection' "$work/AskFlow.swift" || { echo "FAIL: AppContr
 
 swiftc -swift-version 6 -I "$work" -I "$parts/carbon" "${events[@]}" -L "$work" -lAppKit -lApplicationServices -lMemoCore -o "$work/check" \
   "$app/Capture.swift" "$app/AskModel.swift" "$work/AskFlow.swift" "$parts/AppParts.swift" "$parts/main.swift" "$root/Sources/memo-check/Check.swift"
-all="selected empty late rewritten parsing own-copy rival rival-context first-second endless interrupted close-calls switched zero-range blank-report slow capture protected"
+all="selected empty late rewritten parsing reasons own-copy rival rival-context first-second endless interrupted close-calls switched zero-range blank-report slow capture protected"
 read -ra parts_to_play <<< "${SELECTION_PARTS:-$all}"
 pids=()
 for part in "${parts_to_play[@]}"; do

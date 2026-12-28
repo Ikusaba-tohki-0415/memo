@@ -82,6 +82,17 @@ Three events say what macOS refused while the user saw something else:
 - `memo.clipboard.restore` is the user's own clipboard going back after a selection was read, and `memo.selection.copy` stays `ok` when it fails. `clipboard_refused` means none of it went back. `clipboard_incomplete` means `count` of its types did not. There is no event when nothing on the clipboard could be kept, such as a password.
 - `memo.input.open_accessibility` and `memo.input.open_input_monitoring` failed with `open_failed` when System Settings did not open, from the menu or the welcome window.
 
+## Why did Ask open with no quote?
+
+`memo.ask.open` is `ok` whenever the panel opened. `memo.ask.quote` says whether it had the selection, and when it had not, for the same reason as the `memo.selection.copy` before it:
+
+- `nothing_selected`: the app reported an empty selection, or reported none and copied nothing.
+- `copy_mismatched`: something was copied, and it was not the selection the app reported. The app may copy other text than it shows.
+- `copy_timed_out`: the app reported a selection and nothing was copied within 2.5 s.
+- `user_moved_on` or `cancelled`: a click, a Command shortcut, another app or a second double tap ended the wait. A run of these often follows a copy that never counted, so select the same text again and wait 3 s.
+
+A build before 2026-12-28 recorded every one of these quotes as `nothing_selected`; read `memo.selection.copy` instead, where a mismatch is a `copy_timed_out`.
+
 ## With a verify-memo run
 
 A MEMO started with `MEMO_NOTES_PATH` logs into `logs` beside that notes file and not into the user's log.
