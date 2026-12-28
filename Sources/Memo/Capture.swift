@@ -53,7 +53,8 @@ enum SelectionRead: Equatable {
   case text(String)
   case nothing
   case secret
-  /// Another read is running, or the clipboard may still be rewritten by an earlier read's late copy.
+  /// Another read is running, the clipboard may still be rewritten by an earlier read's late copy, or the app Ask was
+  /// for is no longer the one Command-C would reach.
   case busy
 }
 
@@ -68,7 +69,22 @@ enum SelectionReader {
     isReading = true
     defer { isReading = false }
     onStart()
-    switch await SelectionClipboard.copy() {
+    return await markdown(from: SelectionClipboard.copy())
+  }
+
+  /// The selection for the Ask panel, waited for up to a second. `late` is set when the app has not answered by then.
+  static func readForAsk(from source: AskSource) async -> (now: SelectionRead, late: Task<SelectionRead, Never>?) {
+    guard !isReading else { return (.busy, nil) }
+    isReading = true
+    defer { isReading = false }
+    await SelectionClipboard.endLateAsk()
+    guard !SelectionClipboard.isWatchingForLateCopy else { return (.busy, nil) }
+    guard let (copied, late) = await SelectionClipboard.copyForAsk(from: source) else { return (.busy, nil) }
+    return (await markdown(from: copied), late.map { late in Task { await markdown(from: late.value) } })
+  }
+
+  private static func markdown(from copied: Copied) async -> SelectionRead {
+    switch copied {
     case .nothing: return .nothing
     case .secret: return .secret
     case .clip(let clip):
@@ -110,6 +126,30 @@ enum FocusedSelection {
     var range = CFRange()
     guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
     return range.length
+  }
+
+  /// What the focused element reports about its text, for the Ask panel.
+  static func text() -> FocusedText {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.25)
+    guard let focused = attribute(kAXFocusedUIElementAttribute, of: system), CFGetTypeID(focused) == AXUIElementGetTypeID()
+    else { return FocusedText() }
+    let element = focused as! AXUIElement
+    let selected = attribute(kAXSelectedTextAttribute, of: element) as? String
+    guard let value = attribute(kAXSelectedTextRangeAttribute, of: element), CFGetTypeID(value) == AXValueGetTypeID()
+    else { return FocusedText(selected: selected) }
+    var range = CFRange()
+    guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return FocusedText(selected: selected) }
+    if range.length > 0 { return FocusedText(selectedLength: range.length, selected: selected) }
+    // Chromium and WebKit answer AXDOMClassList for every element they draw, with an empty list when it has no class.
+    return FocusedText(
+      selectedLength: 0, selected: selected, length: attribute(kAXNumberOfCharactersAttribute, of: element) as? Int,
+      isWeb: attribute("AXDOMClassList", of: element) != nil)
+  }
+
+  private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
   }
 }
 
@@ -248,6 +288,167 @@ enum SelectionClipboard {
   }
 }
 
+/// The app Ask reads a selection from, taken as the double tap is accepted. Once the user does anything that could copy something else, what reaches the
+/// clipboard may be theirs, so it is neither quoted nor replaced.
+@MainActor
+struct AskSource {
+  static var possibleCopies = 0
+  private let app = NSWorkspace.shared.frontmostApplication
+  private let copiesBefore = possibleCopies
+
+  var name: String? { app?.localizedName }
+  private var front: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+
+  /// Ask comes to the front once it opens, and a late copy still counts then.
+  var isUndisturbed: Bool {
+    Self.possibleCopies == copiesBefore && !CaptureGate.isSecureInputOn
+      && (front == nil || front == app?.processIdentifier || front == getpid())
+  }
+
+  /// Command-C goes to whatever app is in front.
+  var wouldGetCommandC: Bool { app != nil && front == app?.processIdentifier && isUndisturbed }
+}
+
+/// What one look at the clipboard found.
+private struct Look: Equatable {
+  var changeCount: Int
+  var types: [String]
+  var plain: String?
+  var html: String?
+  var webData: Data?
+
+  var isSecret: Bool { PasteboardPolicy.holdsSecret(types) }
+  var isRestore: Bool { types.contains(PasteboardPolicy.restoredType) }
+}
+
+/// Ask's Command-C to one app, and the clipboard to put back once that app has answered.
+@MainActor
+private struct AskCopy {
+  let focused: FocusedText
+  let source: AskSource
+  var saved = PasteboardSnapshot(itemTypes: []) { _, _ in nil }
+  var seen = 0
+}
+
+extension SelectionClipboard {
+  private static var askLate: Task<Copied, Never>?
+
+  /// Ends the wait for a late copy that an earlier Ask left behind. A capture's wait is not Ask's to end.
+  static func endLateAsk() async {
+    guard let askLate else { return }
+    askLate.cancel()
+    _ = await askLate.value
+  }
+
+  /// Copies the selection for the Ask panel. macOS does not say which app wrote to the clipboard, so a copy that does not
+  /// match the text the app reported as selected is neither quoted nor replaced, and the wait goes on. nil when `source`
+  /// is no longer there to copy from, and then no Command-C has been sent.
+  static func copyForAsk(from source: AskSource) async -> (now: Copied, late: Task<Copied, Never>?)? {
+    guard source.wouldGetCommandC else { return nil }
+    let focused = FocusedSelection.text()
+    var copy = AskCopy(focused: focused, source: source)
+    var isKept = false
+    for _ in 0..<3 where !isKept {
+      guard source.wouldGetCommandC else { return nil }
+      if focused.mayHaveSelection { keepClipboard(for: &copy) }
+      // Asking the app and the clipboard holds up the main thread, which hears of another app in front, or of a key,
+      // only when it next runs.
+      try? await Task.sleep(for: .milliseconds(8))
+      guard source.wouldGetCommandC else { return nil }
+      isKept = !focused.mayHaveSelection || NSPasteboard.general.changeCount == copy.seen
+    }
+    guard isKept, focused.mayHaveSelection else { return (.nothing, nil) }
+    postCommandC()
+    let clock = ContinuousClock()
+    if let copied = await answer(to: &copy, until: clock.now + .seconds(1), unchangedFor: .milliseconds(50), isLate: false) {
+      return (copied, nil)
+    }
+    guard copy.source.isUndisturbed else { return (.nothing, nil) }
+
+    isWatchingForLateCopy = true
+    let late = Task { @MainActor [copy] in
+      var copy = copy
+      let copied = await answer(to: &copy, until: clock.now + .milliseconds(1500), unchangedFor: .milliseconds(150), isLate: true)
+      isWatchingForLateCopy = false
+      askLate = nil
+      return copied ?? .nothing
+    }
+    askLate = late
+    return (.nothing, late)
+  }
+
+  /// The app's answer with the clipboard put back, or nil when none came. A copy is judged once it has not changed for
+  /// `pause`, because some apps add the mark of a secret just after the text. The clipboard may never come to rest, so
+  /// this ends half a second after `end` at the latest.
+  private static func answer(
+    to copy: inout AskCopy, until end: ContinuousClock.Instant, unchangedFor pause: Duration, isLate: Bool
+  ) async -> Copied? {
+    let pasteboard = NSPasteboard.general
+    let clock = ContinuousClock()
+    let reported = copy.focused.selected
+    var arrived: (look: Look, isAnswer: Bool, at: ContinuousClock.Instant)?
+    while copy.source.isUndisturbed, !Task.isCancelled, clock.now < (arrived == nil ? end : end + .milliseconds(500)) {
+      let isDue = arrived.map { clock.now - $0.at >= ($0.look.plain != nil || $0.look.isSecret ? pause : .milliseconds(500)) } ?? false
+      // An app that empties the clipboard before it writes does not change the count again, so an empty one is not seen.
+      if isDue || pasteboard.changeCount != copy.seen, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
+        if let known = arrived, known.look == look {
+          if known.isAnswer {
+            restore(copy.saved)
+            return contents(of: look, from: copy.focused)
+          }
+          if look.isSecret { return .nothing }
+          arrived = nil
+        } else if look.isRestore {
+          (arrived, copy.seen) = (nil, look.changeCount)
+        } else {
+          let isSecondCopy = arrived.map { $0.look.plain != nil && $0.look.plain != look.plain } ?? false
+          if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing }
+          let isAnswer = CopiedSelection.isAnswer(plain: look.plain, webData: look.webData, reported: reported, isLate: isLate)
+          copy.seen = look.changeCount
+          if !isAnswer {
+            let unrelated = snapshot(of: pasteboard)
+            if pasteboard.changeCount == look.changeCount { copy.saved = unrelated }
+          }
+          arrived = (look, isAnswer, clock.now)
+        }
+      }
+      try? await Task.sleep(for: .milliseconds(8))
+    }
+    return nil
+  }
+
+  /// Keeps what is on the clipboard now as what to put back. A write that lands meanwhile is kept instead.
+  private static func keepClipboard(for copy: inout AskCopy) {
+    let pasteboard = NSPasteboard.general
+    for _ in 0..<3 {
+      let count = pasteboard.changeCount
+      copy.saved = snapshot(of: pasteboard)
+      copy.seen = count
+      if pasteboard.changeCount == count { return }
+    }
+  }
+
+  /// What the clipboard holds, or nil when something wrote to it meanwhile. A secret's text is read only to compare it
+  /// with the text the app reported.
+  private static func look(readsSecrets: Bool) -> Look? {
+    let pasteboard = NSPasteboard.general
+    var look = Look(changeCount: pasteboard.changeCount, types: typeNames(of: pasteboard))
+    if !look.isSecret || readsSecrets { look.plain = pasteboard.string(forType: .string) }
+    if !look.isSecret {
+      look.html = pasteboard.string(forType: .html)
+      look.webData = pasteboard.data(forType: NSPasteboard.PasteboardType(CopiedSelection.webDataType))
+    }
+    return pasteboard.changeCount == look.changeCount ? look : nil
+  }
+
+  /// What the app copied, or `.nothing` when that is only the line the caret is on.
+  private static func contents(of look: Look, from focused: FocusedText) -> Copied {
+    guard !look.isSecret else { return .secret }
+    guard !CopiedSelection.isCaretLine(plain: look.plain, webData: look.webData, fromStandIn: focused.isStandIn) else { return .nothing }
+    return .clip(Clip(html: look.html, plain: look.plain))
+  }
+}
+
 extension Modifier {
 
   var symbol: String {
@@ -301,7 +502,9 @@ final class KeyTap {
 
   /// `timestamp` is when the key moved, in uptime nanoseconds. The callback can run late when the main
   /// thread is busy, so timing by delivery would distort holds and gaps.
-  fileprivate func receive(_ type: CGEventType, keyCode: Int64, flags: CGEventFlags, timestamp: CGEventTimestamp) {
+  fileprivate func receive(_ type: CGEventType, keyCode: Int64, flags: CGEventFlags, timestamp: CGEventTimestamp, isOwn: Bool) {
+    let isClick = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type)
+    if !isOwn, isClick || type == .keyDown && flags.contains(.maskCommand) { AskSource.possibleCopies += 1 }
     let now = timestamp > 0 ? TimeInterval(timestamp) / 1e9 : ProcessInfo.processInfo.systemUptime
     let gesture: KeyGesture?
     switch type {
@@ -340,7 +543,8 @@ private func keyTapCallback(
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     let timestamp = event.timestamp
-    MainActor.assumeIsolated { tap.receive(type, keyCode: keyCode, flags: flags, timestamp: timestamp) }
+    let isOwn = event.getIntegerValueField(.eventSourceUnixProcessID) == getpid()
+    MainActor.assumeIsolated { tap.receive(type, keyCode: keyCode, flags: flags, timestamp: timestamp, isOwn: isOwn) }
   }
   return Unmanaged.passUnretained(event)
 }

@@ -10,7 +10,8 @@ final class AskModel {
   private(set) var conversation = Conversation()
   var draft = ""
   @ObservationIgnored private let ask: (Conversation) async -> Result<String, ChatFailure>
-  @ObservationIgnored private var generation = 0
+  /// Counts the conversations, so what was asked for in one never reaches another.
+  @ObservationIgnored private(set) var generation = 0
 
   init(send: @escaping (Conversation) async -> Result<String, ChatFailure>) {
     ask = send
@@ -37,6 +38,12 @@ final class AskModel {
     generation += 1
     conversation = Conversation(quote: quote)
     draft = ""
+  }
+
+  /// Adds the quote conversation `asked` was opened for, unless a question has gone out or another conversation began.
+  func addLateQuote(_ quote: Quote, to asked: Int) {
+    guard asked == generation, conversation.quote == nil, conversation.messages.isEmpty else { return }
+    conversation = Conversation(quote: quote)
   }
 
   private func request() {
