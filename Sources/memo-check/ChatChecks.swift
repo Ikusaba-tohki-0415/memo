@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import MemoCore
 
 func checkChat() {
@@ -40,7 +43,8 @@ private func checkGeminiReplies() {
   expectEqual(
     parsedJSON(otherBadRequest, status: 400), .failure(.network("HTTP 400: Invalid JSON payload")),
     "a 400 about anything but the key is a network failure with the API's message")
-  expectEqual(parsedJSON("<html>", status: 404), .failure(.network("HTTP 404: not found")), "a reply with no error JSON names its status")
+  let missing = HTTPURLResponse.localizedString(forStatusCode: 404)
+  expectEqual(parsedJSON("<html>", status: 404), .failure(.network("HTTP 404: \(missing)")), "a reply with no error JSON names its status")
 }
 
 private func checkConversation() {
