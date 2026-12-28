@@ -5,6 +5,12 @@ import MemoCore
 func checkStore() {
   let root = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())")
   defer { try? FileManager.default.removeItem(at: root) }
+  let source = StoreSetup(path: .plain, start: StoreOracle.file(StoreOracle.board(("Work", ["a"]))))
+  let save: [StoreAction] = [.add("b", to: "Work"), .flush]
+  check(StoreOracle.wellFormed(History(setup: source, actions: [.blockBackup] + save)),
+    "the backup path can be blocked before a save")
+  check(!StoreOracle.wellFormed(History(setup: source, actions: save + [.blockBackup])),
+    "a directory cannot block the backup path once it holds a file")
   checkWatcher(in: scratch(root, "watcher"))
   checkStoreByItself(in: scratch(root, "by-itself"))
 }
