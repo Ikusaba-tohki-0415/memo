@@ -1,5 +1,3 @@
-"""Package the Mac's enabled pstack tools and install them on MEMO's Boat."""
-
 import gzip
 import hashlib
 import io
@@ -39,7 +37,8 @@ def inventory(client, market="cursor-plugins-local"):
         args.extend(["--marketplace", market])
     data = json.loads(subprocess.check_output(args + ["--json"], timeout=30, stderr=subprocess.DEVNULL))
     if client == "codex":
-        return [item for item in data["installed"] if item["enabled"] is True and item.get("installed", True)]
+        return [dict(item, id=item["pluginId"]) for item in data["installed"]
+                if item["enabled"] is True and item.get("installed", True)]
     return [item for item in data if item["enabled"] is True and item["scope"] == "user"]
 
 
@@ -77,8 +76,7 @@ def read(path):
 
 def package(entries, client, name, market, installed):
     plugin = f"{name}@{market}"
-    key = "pluginId" if client == "codex" else "id"
-    matches = [item for item in installed if item[key] == plugin]
+    matches = [item for item in installed if item["id"] == plugin]
     if len(matches) != 1 or not re.fullmatch(r"[\w-][\w.+-]*", matches[0]["version"]):
         raise RuntimeError(f"Expected one enabled {client} plugin: {plugin}")
     version = matches[0]["version"]
@@ -150,8 +148,7 @@ def build(archive: Path) -> str:
 
 
 def enabled_versions(client):
-    key = "pluginId" if client == "codex" else "id"
-    return {item[key]: item["version"] for item in inventory(client, MARKET)}
+    return {item["id"]: item["version"] for item in inventory(client, MARKET)}
 
 
 def installed(root, digest):
