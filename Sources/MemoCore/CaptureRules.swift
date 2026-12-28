@@ -90,3 +90,24 @@ public enum CaptureRules {
     rangeLength.map { $0 > 0 } ?? true
   }
 }
+
+/// What the focused element reports about the text it holds, nil where it reports nothing or was not asked.
+public struct FocusedText: Equatable, Sendable {
+  public var selectedLength: Int?
+  /// The selected text, nil when there is none to compare a copy with: blank text counts as not reported.
+  public let selected: String?
+  public var length: Int?
+  public var isWeb: Bool
+
+  public init(selectedLength: Int? = nil, selected: String? = nil, length: Int? = nil, isWeb: Bool = false) {
+    self.selectedLength = selectedLength; self.length = length; self.isWeb = isWeb
+    self.selected = selected.flatMap { SelectedText($0).letters.isEmpty ? nil : $0 }
+  }
+
+  /// VS Code, xterm.js and other web editors draw their text themselves and keep the keyboard in a field that can be
+  /// empty and report an empty selection while text is highlighted, so only a copy can tell.
+  public var isStandIn: Bool { isWeb && length == 0 && selected == nil }
+
+  /// Some apps report an empty range beside the text that is selected. The text says more than the range.
+  public var mayHaveSelection: Bool { selected != nil || isStandIn || CaptureRules.hasSelection(rangeLength: selectedLength) }
+}

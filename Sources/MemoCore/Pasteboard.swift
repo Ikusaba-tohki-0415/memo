@@ -49,6 +49,104 @@ public struct PasteboardSnapshot: Equatable, Sendable {
   }
 }
 
+/// What a copy says about the selection it was asked for.
+public enum CopiedSelection {
+  /// Chromium's type for what a page puts on the clipboard under names of its own.
+  public static let webDataType = "org.chromium.web-custom-data"
+
+  /// Whether a copy is the app's answer. When the app reported the selected text, the copy has to be that text. When it
+  /// did not, a copy in time counts and a late one needs the mark of VS Code's editor.
+  public static func isAnswer(plain: String?, webData: Data?, reported: String?, isLate: Bool) -> Bool {
+    let wanted = SelectedText(reported ?? "")
+    guard !wanted.letters.isEmpty else { return !isLate || webData.flatMap(vscodeMark) != nil }
+    return plain.map { SelectedText($0).isSameSelection(as: wanted) } ?? false
+  }
+
+  /// Whether the copy is only the line the caret is on, which some editors copy when nothing is selected.
+  /// `fromStandIn` is whether the focused element could not tell if anything was selected. Only then does an
+  /// unmarked single line that ends in a line break count: CodeMirror 5 copies the caret's line that way.
+  public static func isCaretLine(plain: String?, webData: Data?, fromStandIn: Bool) -> Bool {
+    if let marked = webData.flatMap(vscodeMark) { return marked }
+    guard fromStandIn, let plain, plain.last?.isNewline == true else { return false }
+    return !plain.dropLast().contains(where: \.isNewline)
+  }
+
+  /// VS Code's editor says with each copy whether it came from an empty selection.
+  private static func vscodeMark(_ webData: Data) -> Bool? {
+    [true, false].first { webData.range(of: utf16("\"isFromEmptySelection\":\($0)")) != nil }
+  }
+
+  private static func utf16(_ text: String) -> Data {
+    Data(text.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8(truncatingIfNeeded: $0 >> 8)] })
+  }
+}
+
+/// Selected text as an app reports it or copies it, to tell whether two are the same selection. Every letter, number and
+/// sign counts, in order. What Chrome reported and copied on 2026-12-27 differed in capitals, in the kind of white space,
+/// in breaks between paragraphs and table cells, which one side leaves out, and in list markers, which one side has.
+struct SelectedText {
+  enum Gap { case none, space, block }
+  private(set) var letters: [Unicode.Scalar] = []
+  /// What stands before each letter.
+  private(set) var gaps: [Gap] = []
+
+  init(_ text: String) {
+    var gap = Gap.none
+    for scalar in text.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars {
+      switch scalar {
+      case "\u{AD}", "\u{200B}", "\u{FEFF}": continue
+      case "\t", "\u{FFFC}": gap = .block
+      case _ where CharacterSet.newlines.contains(scalar): gap = .block
+      case _ where scalar.properties.isWhitespace: if gap == .none { gap = .space }
+      default:
+        letters.append(scalar)
+        gaps.append(gap)
+        gap = .none
+      }
+    }
+  }
+
+  func isSameSelection(as other: SelectedText) -> Bool {
+    matches(other, skipsMarkers: false) || matches(other, skipsMarkers: true) || other.matches(self, skipsMarkers: true)
+  }
+
+  /// `skipsMarkers` lets this text have list markers that `other` has not.
+  private func matches(_ other: SelectedText, skipsMarkers: Bool) -> Bool {
+    var (mine, theirs) = (0, 0)
+    var numbers = Set<Int>()
+    while mine < letters.count, theirs < other.letters.count {
+      var gap = gaps[mine]
+      if skipsMarkers, theirs == 0 || gap == .block || other.gaps[theirs] == .block, let marker = marker(at: mine),
+        marker.number.map({ $0 == 1 || numbers.isEmpty || numbers.contains($0 - 1) }) ?? true
+      {
+        marker.number.map { _ = numbers.insert($0) }
+        mine = marker.end
+        gap = .block
+      }
+      guard letters[mine] == other.letters[theirs], theirs == 0 || Self.agree(gap, other.gaps[theirs]) else { return false }
+      (mine, theirs) = (mine + 1, theirs + 1)
+    }
+    return mine == letters.count && theirs == other.letters.count
+  }
+
+  private static func agree(_ one: Gap, _ two: Gap) -> Bool { one == two || one == .block || two == .block }
+
+  /// A bullet, or a number with a point or a bracket, with a space and more text after it. A dash before a number is a sign.
+  private func marker(at start: Int) -> (end: Int, number: Int?)? {
+    var end = start
+    var number: Int?
+    while end < letters.count, end - start < 3, let digit = Int(String(letters[end])), end == start || gaps[end] == .none {
+      number = (number ?? 0) * 10 + digit
+      end += 1
+    }
+    let signs: [Unicode.Scalar] = number == nil ? ["•", "◦", "▪", "■", "●", "○", "‣", "-", "*"] : [".", ")"]
+    guard end + 1 < letters.count, signs.contains(letters[end]), number == nil || gaps[end] == .none, gaps[end + 1] == .space
+    else { return nil }
+    if ["-", "*"].contains(letters[end]), letters[end + 1].properties.numericType != nil { return nil }
+    return (end + 1, number)
+  }
+}
+
 public enum RestoreAction: Equatable, Sendable {
   case leave
   case clear
