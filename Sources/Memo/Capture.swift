@@ -310,7 +310,7 @@ struct AskSource {
 }
 
 /// What one look at the clipboard found.
-private struct Look: Equatable {
+private struct Look: Equatable, Sendable {
   var changeCount: Int
   var types: [String]
   var plain: String?
@@ -328,6 +328,8 @@ private struct AskCopy {
   let source: AskSource
   var saved = PasteboardSnapshot(itemTypes: []) { _, _ in nil }
   var seen = 0
+  /// Some apps add HTML to their own plain text without another change of ownership.
+  var pending: (count: Int, types: [String], snapshot: PasteboardSnapshot)?
 }
 
 extension SelectionClipboard {
@@ -386,15 +388,17 @@ extension SelectionClipboard {
     let pasteboard = NSPasteboard.general
     let clock = ContinuousClock()
     let reported = copy.focused.selected
-    var arrived: (look: Look, isAnswer: Bool, at: ContinuousClock.Instant)?
+    var arrived: (look: Look, answer: CopiedSelection.Answer?, at: ContinuousClock.Instant)?
     while copy.source.isUndisturbed, !Task.isCancelled, clock.now < (arrived == nil ? end : end + .milliseconds(500)) {
       let isDue = arrived.map { clock.now - $0.at >= ($0.look.plain != nil || $0.look.isSecret ? pause : .milliseconds(500)) } ?? false
       // An app that empties the clipboard before it writes does not change the count again, so an empty one is not seen.
-      if isDue || pasteboard.changeCount != copy.seen, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
+      let seenTypes = arrived?.look.types ?? copy.pending?.types
+      let addedType = seenTypes.map { $0 != typeNames(of: pasteboard) } ?? false
+      if isDue || addedType || pasteboard.changeCount != copy.seen, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
         if let known = arrived, known.look == look {
-          if known.isAnswer {
+          if let answer = known.answer {
             restore(copy.saved)
-            return contents(of: look, from: copy.focused)
+            return contents(of: look, answer: answer, from: copy.focused)
           }
           if look.isSecret { return .nothing }
           arrived = nil
@@ -403,18 +407,58 @@ extension SelectionClipboard {
         } else {
           let isSecondCopy = arrived.map { $0.look.plain != nil && $0.look.plain != look.plain } ?? false
           if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing }
-          let isAnswer = CopiedSelection.isAnswer(plain: look.plain, webData: look.webData, reported: reported, isLate: isLate)
+          let received = clock.now
+          // Keep the data from this owner. A newer copy can replace it before comparison finishes.
+          let saved = reported != nil && !look.isSecret ? snapshot(of: pasteboard) : nil
+          guard pasteboard.changeCount == look.changeCount else { continue }
           copy.seen = look.changeCount
-          if !isAnswer {
-            let unrelated = snapshot(of: pasteboard)
-            if pasteboard.changeCount == look.changeCount { copy.saved = unrelated }
+          if let pending = copy.pending, pending.count != look.changeCount { copy.saved = pending.snapshot }
+          copy.pending = nil
+
+          let answer: CopiedSelection.Answer?
+          switch await compare(look, from: copy.source, reported: reported, isLate: isLate, until: end + .milliseconds(500)) {
+          case .movedOn: return .nothing
+          case .marked:
+            // Read the marked item again. Only a confirmed copy may be removed from the clipboard.
+            arrived = (look, nil, received)
+            continue
+          case .checked(let value): answer = value
           }
-          arrived = (look, isAnswer, clock.now)
+          if answer == nil {
+            if let saved { copy.pending = (look.changeCount, look.types, saved) }
+          }
+          arrived = (look, answer, received)
         }
       }
       try? await Task.sleep(for: .milliseconds(8))
     }
     return nil
+  }
+
+  private enum Comparison {
+    case checked(CopiedSelection.Answer?)
+    case marked
+    case movedOn
+  }
+
+  /// A brief switch to secure input during a long comparison is enough to abandon this copy.
+  private static func compare(
+    _ look: Look, from source: AskSource, reported: String?, isLate: Bool, until end: ContinuousClock.Instant
+  ) async -> Comparison {
+    let board = NSPasteboard.general
+    let parser = Task.detached(priority: .userInitiated) {
+      CopiedSelection.answer(plain: look.plain, html: look.html, webData: look.webData, reported: reported, isLate: isLate)
+    }
+    var result: Comparison?
+    let delivery = Task { @MainActor in result = .checked(await parser.value) }
+    defer { parser.cancel(); delivery.cancel() }
+    while source.isUndisturbed, !Task.isCancelled {
+      if !look.isSecret, board.changeCount == look.changeCount, PasteboardPolicy.holdsSecret(typeNames(of: board)) { return .marked }
+      if let result { return result }
+      if ContinuousClock.now >= end { return .checked(nil) }
+      try? await Task.sleep(for: .milliseconds(8))
+    }
+    return .movedOn
   }
 
   /// Keeps what is on the clipboard now as what to put back. A write that lands meanwhile is kept instead.
@@ -435,17 +479,19 @@ extension SelectionClipboard {
     var look = Look(changeCount: pasteboard.changeCount, types: typeNames(of: pasteboard))
     if !look.isSecret || readsSecrets { look.plain = pasteboard.string(forType: .string) }
     if !look.isSecret {
-      look.html = pasteboard.string(forType: .html)
+      if pasteboard.pasteboardItems?.count == 1 { look.html = pasteboard.string(forType: .html) }
       look.webData = pasteboard.data(forType: NSPasteboard.PasteboardType(CopiedSelection.webDataType))
     }
     return pasteboard.changeCount == look.changeCount ? look : nil
   }
 
-  /// What the app copied, or `.nothing` when that is only the line the caret is on.
-  private static func contents(of look: Look, from focused: FocusedText) -> Copied {
+  private static func contents(of look: Look, answer: CopiedSelection.Answer, from focused: FocusedText) -> Copied {
     guard !look.isSecret else { return .secret }
     guard !CopiedSelection.isCaretLine(plain: look.plain, webData: look.webData, fromStandIn: focused.isStandIn) else { return .nothing }
-    return .clip(Clip(html: look.html, plain: look.plain))
+    switch answer {
+    case .original: return .clip(Clip(html: look.html, plain: look.plain))
+    case .text(let text): return .clip(Clip(html: nil, plain: text))
+    }
   }
 }
 
