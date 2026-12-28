@@ -457,7 +457,6 @@ struct StoreModel {
       return .outside
     case .blockBackup, .unblockBackup:
       backupBlocked = action == .blockBackup
-      backup = nil
       return .backup
     case .flush: return flush()
     case .relaunch:
@@ -685,7 +684,7 @@ enum StoreOracle: Oracle {
       case .removeFolder: if model.folderLocked || !model.folderExists { return false }
       case .lockFile: if !fileThere { return false }
       case .lockFolder: if !model.folderExists { return false }
-      case .blockBackup: if !model.folderExists || model.folderLocked || model.backupBlocked { return false }
+      case .blockBackup: if !model.folderExists || model.folderLocked || model.backupBlocked || model.backup != nil { return false }
       case .unblockBackup: if !model.backupBlocked || model.folderLocked { return false }
       default: break
       }
