@@ -16,6 +16,7 @@ other tool. Pictures and drawings sit next to it in `attachments/`.
 
 - macOS 14 or later
 - Swift 6: the Command Line Tools (`xcode-select --install`) are enough; Xcode is not needed
+- A network connection for the first build, which fetches OpenTelemetry's Swift SDK and the one package it depends on
 
 ## Build and run
 

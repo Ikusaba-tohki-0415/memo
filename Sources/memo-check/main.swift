@@ -34,6 +34,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--repo" {
   found.forEach { print($0) }
   exit(found.isEmpty ? 0 : 1)
 }
+checkEvents()
 checkDoubleTap()
 checkShiftChord()
 checkCommandDoubleTap()
