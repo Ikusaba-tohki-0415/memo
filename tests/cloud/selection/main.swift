@@ -217,7 +217,34 @@ case "parsing":
   board.put(plain("東京"))
   await finish()
   expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selected text arrived during the comparison")
-  check(clipboardNow() == before, "put back both representations of the previous writer")
+  check(clipboardNow() == clipboard, "a single look at another write cannot establish that it is safe to restore")
+
+  for late in [false, true] {
+    for mark in [PasteboardPolicy.concealedType, PasteboardPolicy.transientType] {
+      await begin()
+      if late { await wait { SelectionClipboard.isWatchingForLateCopy } }
+      board.put(plain("still being written"))
+      await read()
+      // The mark and the selection can arrive between two looks. The new owner hides the previous types.
+      board.pasteboardItems?.first?.setData(Data(), forType: .init(mark))
+      board.put(plain("東京"))
+      await finish()
+      await wait { flow.ask.model.conversation.quote != nil }
+      expectEqual(flow.ask.model.conversation.quote?.text, "東京", "quote the selection after a brief unrelated write")
+      expectEqual(clipboardNow(), clipboard, "do not republish the intermediate value without its mark")
+    }
+
+    await begin()
+    if late { await wait { SelectionClipboard.isWatchingForLateCopy } }
+    board.put(before)
+    await read()
+    await read()
+    board.put(plain("東京"))
+    await finish()
+    await wait { flow.ask.model.conversation.quote != nil }
+    expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selection arrived after a stable copy")
+    check(clipboardNow() == before, "put back both representations of the previous writer")
+  }
 
   await begin()
   board.put(plain("**東京**"))
@@ -416,12 +443,14 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     await watchEnds()
     expectUntouched(vault, "another process's secret copy, with 14 characters reported and no answer")
 
-    start(reporting(after: 0.5) { $0.emptiesFirst = 0.04 })
-    await wait(0.42) { false }
-    NSPasteboard.general.put(manual)
-    await wait { flow.ask.shown == 1 }
-    expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer from an app that empties the clipboard first is quoted")
-    expectEqual(clipboardNow(), manual, "and the copy from just before goes back")
+    for (when, expected) in [(0.42, clipboard), (0.3, manual)] {
+      start(reporting(after: 0.5) { $0.emptiesFirst = 0.04 })
+      await wait(when) { false }
+      NSPasteboard.general.put(manual)
+      await wait { flow.ask.shown == 1 }
+      expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer from an app that empties the clipboard first is quoted")
+      expectEqual(clipboardNow(), expected, "restore only a copy confirmed before the app emptied the clipboard at 0.46 s (write at \(when) s)")
+    }
 
     for (label, copy) in [
       ("with its list numbers", "1. Open the lid\n2. Press the switch"), ("in capitals", "OPEN THE LID PRESS THE SWITCH"),
@@ -433,13 +462,15 @@ case "rival", "rival-context", "first-second", "endless", "interrupted", "close-
     }
   } else if part == "close-calls" {
     for (label, first) in [("before the panel opens", 0.3), ("after it", 1.2)] {
-      start(reporting(after: first + 0.04))
-      await wait(first) { false }
-      NSPasteboard.general.put(manual)
-      await wait { flow.ask.model.conversation.quote?.text == answer }
-      expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer 40 ms after another process's copy, \(label), is quoted")
-      expectEqual(clipboardNow(), manual, "and that copy goes back on the clipboard")
-      await watchEnds()
+      for (gap, expected) in [(0.04, clipboard), (0.25, manual)] {
+        start(reporting(after: first + gap))
+        await wait(first) { false }
+        NSPasteboard.general.put(manual)
+        await wait { flow.ask.model.conversation.quote?.text == answer }
+        expectEqual(flow.ask.model.conversation.quote?.text, answer, "an answer \(gap) s after another process's copy, \(label), is quoted")
+        expectEqual(clipboardNow(), expected, "restore only a copy confirmed before the answer (\(gap) s apart, \(label))")
+        await watchEnds()
+      }
     }
 
     start(FakeApp { $0.hasFocus = false; $0.copyDelay = 0.3; $0.copies = plain("one") })

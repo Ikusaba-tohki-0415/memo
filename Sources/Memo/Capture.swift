@@ -450,6 +450,13 @@ extension SelectionClipboard {
             return contents(of: look, answer: answer, from: copy.focused)
           }
           if look.isSecret { return .nothing(.skipped(.markedSecret)) }
+          if reported != nil {
+            // Only a stable, unrelated write can replace the saved clipboard. A later owner hides any
+            // secret mark that the first writer added between our reads.
+            let saved = snapshot(of: pasteboard)
+            guard typeNames(of: pasteboard) == look.types, pasteboard.changeCount == look.changeCount else { continue }
+            copy.pending = (look.changeCount, look.types, saved)
+          }
           arrived = nil
         } else if look.isRestore {
           (arrived, copy.seen) = (nil, look.changeCount)
@@ -457,8 +464,6 @@ extension SelectionClipboard {
           let isSecondCopy = arrived.map { $0.look.plain != nil && $0.look.plain != look.plain } ?? false
           if isSecondCopy, !isLate, reported == nil, !look.isSecret { return .nothing(.skipped(.busy)) }
           let received = clock.now
-          // Keep the data from this owner. A newer copy can replace it before comparison finishes.
-          let saved = reported != nil && !look.isSecret ? snapshot(of: pasteboard) : nil
           guard pasteboard.changeCount == look.changeCount else { continue }
           copy.seen = look.changeCount
           if let pending = copy.pending, pending.count != look.changeCount { copy.saved = pending.snapshot }
@@ -473,10 +478,7 @@ extension SelectionClipboard {
             continue
           case .checked(let value): answer = value
           }
-          if answer == nil {
-            if reported != nil { copy.sawOther = true }
-            if let saved { copy.pending = (look.changeCount, look.types, saved) }
-          }
+          if answer == nil, reported != nil { copy.sawOther = true }
           arrived = (look, answer, received)
         }
       }
