@@ -1,0 +1,12 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "defaultThreadEnvMode": "worktree",
+  "scripts": [
+    { "name": "Boat で開く", "icon": "play", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" open" },
+    { "name": "Boat をブラウザで開く", "icon": "play", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" web" },
+    { "name": "スマホで開く", "icon": "configure", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" phone" },
+    { "name": "テスト", "icon": "test", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat-check.sh\"" },
+    { "name": "Boat の状態", "icon": "debug", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" status" },
+    { "name": "Boat を停止", "icon": "configure", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" stop" }
+  ]
+}

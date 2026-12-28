@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""Open MEMO on Boat in T3 Code."""
+
+import argparse
+import base64
+from contextlib import ExitStack, contextmanager
+from datetime import datetime
+import fcntl
+import hashlib
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import select
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
+T3 = "0.1.18"
+PORT = 37881
+DESCRIPTOR = "/.well-known/t3/environment"
+CLOUD = SCRIPTS / "cloud"
+RUNNING = {"ready", "idle", "running"}
+ACCESS = dict(passAgentsCredentials=True, passGithub=False, passSecrets=False, passSandboxCredentials=False)
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def git(*args, cwd=ROOT, env=None):
+    return subprocess.check_output(["git", *args], cwd=cwd, env=env, text=True).strip()
+
+
+def repository():
+    remote = git("remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w-]+)/memo(?:\.git)?/?",
+                         remote, re.IGNORECASE | re.ASCII)
+    require(match, "GitHub の MEMO リポジトリで実行してください。認証情報入りの URL は使えません。")
+    return f"https://github.com/{match[1]}/memo.git"
+
+
+def boat(*args, timeout=90):
+    result = subprocess.run(["boat", "--no-update", "--json", *args], text=True, capture_output=True, timeout=timeout)
+    if result.returncode != 0 and args[0] == "exec":
+        errors = {
+            "memo: lock": "別の初期化が進行中です。少し待って再度開いてください。",
+            "memo: clone": "公開元またはクラウドのMEMOが一致しません。既定ブランチが移動した場合は再度開いてください。",
+            "memo: swift": "Swiftのダウンロード、照合、展開に失敗しました。再度開くと再試行します。",
+            "memo: t3": "T3 Codeをインストールできませんでした。",
+            "memo: server": "Boat上のT3サーバーの起動を確認できませんでした。",
+            "memo: project": "T3のMEMOプロジェクトを確認できませんでした。",
+            "memo: monitor": "アイドル監視がT3を確認できません。scripts/boat status で確認してください。",
+            "Credential-like file in the change. No export.": "認証ファイルの可能性があるため取り込みません。",
+        }
+        try:
+            for line in json.loads(result.stdout)["stderr"].splitlines():
+                if line.startswith("No running T3 Code server uses "):
+                    raise SystemExit("Boat上のT3が停止中です。「Boat で開く」か scripts/boat で再接続してから再試行してください。")
+                if line in errors:
+                    raise SystemExit(errors[line])
+        except (KeyError, ValueError):
+            pass
+    require(result.returncode == 0, f"boat {args[0]} に失敗しました。boat status で接続と利用枠を確認してください。")
+    events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    require(events and all(isinstance(v, dict) for v in events), "Boatの応答を確認できません。")
+    return events[-1]
+
+
+def remote(machine, script, *args, timeout=60):
+    result = boat("exec", "--timeout", str(timeout), machine, "--", "bash", "-lc", script, "memo", *args,
+                  timeout=timeout + 30)
+    require(result.get("success") and not result.get("stdoutTruncated"), "Boatの処理が完了しませんでした。")
+    return result["stdout"].strip()
+
+
+def server(machine, *args):
+    return json.loads(remote(machine, 'cd "$HOME/memo" && exec "$@"', f"/home/user/.t3/runtime/versions/{T3}/t3", *args))
+
+
+def idle_minutes():
+    value = os.environ.get("MEMO_BOAT_IDLE_MINUTES", "15")
+    require(re.fullmatch(r"[1-9][0-9]*", value), "MEMO_BOAT_IDLE_MINUTES は1以上の整数で指定してください。")
+    return int(value)
+
+
+def check_allowance():
+    limits = boat("limits")
+    require(limits["canStart"] and limits["nextStartDollars"] == 0 and
+            limits["creditBalanceSeconds"] >= idle_minutes() * 60,
+            "開始料金またはアイドル待ち時間分の利用枠を boat limits で確認してください。")
+
+
+def local_time(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+
+
+def environment(name, create):
+    candidates = [e for e in boat("env", "list")["environments"] if e["name"] == name]
+    if not candidates:
+        if not create:
+            return None
+        boat("env", "new", name, "--safe-for-third-parties", "true")
+        boat("env", "set", name, "--safe-for-third-parties", "false", "--github", "false", "--secrets", "false",
+             "--boat-credentials", "false", "--agents-credentials", "true")
+    env = boat("env", "info", name)["environment"]
+    require(env["effective"] == ACCESS and not env["isDefault"] and not env["secretFiles"]
+            and not env["variables"] and not env["selectedRepositories"],
+            f"{name} がMEMO専用の権限と一致しないため停止しました。")
+    return env["latestVersionNumber"]
+
+
+def find_machine(name, version):
+    matches = boat("list", "--label", "memo=" + name)["sandboxes"]
+    if not matches:
+        return None
+    require(len(matches) == 1, f"{name} の機体が複数あります。boat list --label memo={name} で確認してください。")
+    info = boat("info", matches[0]["id"])["sandbox"]
+    require(info["access"] == "owner" and not info["team"] and info["labels"].get("memo") == name
+            and info["environment"] == name and info["environmentVersion"] == version
+            and info["monitoring"] is False and info["snapshots"] is True,
+            "別の環境または異なる権限の機体には接続しません。")
+    return info
+
+
+def stop_from_mac(machine):
+    guard = """set -eu
+umask 077
+test "$BOAT_ID" = "$1"
+mkdir -p "$HOME/.local/state/memo-boat"
+exec 9>"$HOME/.local/state/memo-boat/activity.lock"
+flock -w 10 9
+/usr/bin/python3 -I -c "$2" check "$3"
+read -r -t 60 || :
+"""
+    command = shlex.join(["bash", "-lc", guard, "memo", machine, (CLOUD / "idle.py").read_text(), T3])
+    print("機体から停止できなかったため、Macから作業状況を再確認します。", flush=True)
+    with subprocess.Popen(["boat", "--no-update", "ssh", machine, command], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as session:
+        try:
+            readable, _, _ = select.select([session.stdout], [], [], 50)
+            require(readable and session.stdout.readline() == b"quiet\n" and session.poll() is None,
+                    "停止できる状態を確認できません。「Boat で開く」でT3と監視を復旧してください。")
+            result = boat("stop", "--exact", machine, timeout=45)
+            require(result["id"] == machine, "停止対象を確認できません。")
+        finally:
+            session.stdin.close()
+            if session.poll() is None:
+                session.terminate()
+
+
+def stop(info):
+    if not info or info["state"] == "stopped":
+        print("停止中です。" if info else "未作成です。")
+        return
+    machine = info["id"]
+    require(info["state"] in RUNNING, "状態が変わっています。scripts/boat status で確認してください。")
+    try:
+        result = idle_command(machine, "stop", machine, T3)
+    except (SystemExit, subprocess.TimeoutExpired):
+        current = boat("info", machine)["sandbox"]
+        if current["id"] != machine:
+            raise
+        if current["state"] in RUNNING:
+            stop_from_mac(machine)
+        elif current["state"] not in ("stopping", "stopped"):
+            raise
+    else:
+        require(result == "stopping", "処理中・確認待ちのスレッド、端末作業または転送があります。停止しません。")
+    print("Boatの保存を確認しています。", flush=True)
+    for _ in range(60):
+        current = boat("info", machine)["sandbox"]
+        require(current["id"] == machine, "停止対象を確認できません。")
+        if current["state"] == "stopped":
+            require(current["snapshotAvailable"] and current["lastSnapshotStatus"] == "completed"
+                    and current["snapshotVerifiedAt"] and current["snapshotCompletedAt"] != info["snapshotCompletedAt"],
+                    "停止しましたが最新の保存は未確認です。boat info で確認してください。")
+            print("保存して停止しました。14日以内に開くと同じBoatで再開できます。")
+            return
+        if current["state"] == "error":
+            break
+        time.sleep(2)
+    raise SystemExit("停止の完了を確認できません。scripts/boat status で確認してください。")
+
+
+def start(repo, name, version, info):
+    idle_minutes()
+    if info is None:
+        check_allowance()
+        base = git("-c", "credential.helper=", "ls-remote", "--exit-code", repo, "HEAD").split()[0]
+        print("MEMO 専用の Boat を準備しています。初回は Swift と T3 Code も入ります。", flush=True)
+        created = boat("new", "--personal", "--environment", name, "--name", name,
+                       "--no-monitoring", "--label", "memo=" + name, timeout=180)
+        info = find_machine(name, version)
+        require(info and info["id"] == created["id"], "作成したBoatを識別できません。")
+    else:
+        base = ""
+        if info["state"] == "stopped":
+            check_allowance()
+            print("同じ Boat を再開しています。", flush=True)
+            boat("resume", info["id"], timeout=240)
+            info = find_machine(name, version)
+    require(info and info["state"] in RUNNING, "Boatの起動または停止処理中です。scripts/boat status で確認できます。")
+    return info, base
+
+
+def setup(repo, info, base):
+    machine = info["id"]
+    setup = (CLOUD / "start.sh").read_text()
+    server = (CLOUD / "server.sh").read_text()
+    check = base64.b64encode((SCRIPTS / "boat-check.sh").read_bytes()).decode()
+    descriptor = json.loads(remote(machine, setup, repo, base, str(PORT), T3, check, machine, server, timeout=570))
+    require(descriptor["platform"]["os"] == "linux" and descriptor["label"] == "MEMO · Boat", "T3の起動を確認できません。")
+    ensure_monitor(info, idle_minutes())
+    remote(machine, (CLOUD / "swift.sh").read_text(), timeout=570)
+    try:
+        sync_pstack(machine)
+    except (SystemExit, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        print("pstack の同期に失敗しました。T3を開きます。次回「Boat で開く」で再試行します。", file=sys.stderr)
+    print(f"MEMO · Boat  {machine}  全スレッド完了後、アイドル {idle_minutes()} 分で保存停止", flush=True)
+    return descriptor["environmentId"]
+
+
+def idle_command(machine, action, *args):
+    return remote(machine, 'exec /usr/bin/python3 -I -c "$@"', (CLOUD / "idle.py").read_text(), action, *args)
+
+
+@contextmanager
+def activity(machine):
+    script = """set -eu
+umask 077
+mkdir -p "$HOME/.local/state/memo-boat"
+cd "$HOME/.local/state/memo-boat"
+exec 9>activity.lock
+flock -w 50 9
+touch activity
+"""
+    marker = remote(machine, script + "mktemp transfer.XXXXXXXXXX")
+    require(re.fullmatch(r"transfer\.[A-Za-z0-9]{10}", marker), "転送の開始を確認できません。")
+    try:
+        yield
+    finally:
+        remote(machine, script + 'rm -f -- "$1"', marker)
+
+
+def scoped_stop(key, machine):
+    scope = key["scope"]
+    return (key["name"] == "memo-idle-" + machine and key["expired"] is False and key["neverExpires"] is True
+            and key["teamId"] is None and scope["restriction"] == "limited"
+            and scope["actions"] == ["sandbox.stop"] and scope["sandboxes"] == [machine]
+            and scope["environments"] == [])
+
+
+def ensure_key(machine):
+    current = idle_command(machine, "key", machine)
+    if current and any(key["id"] == current and scoped_stop(key, machine)
+                       for key in boat("api-key", "list")["apiKeys"]):
+        return
+    created = boat("api-key", "create", "memo-idle-" + machine, "--sandbox", machine,
+                   "--actions", "sandbox.stop", "--ttl", "never")
+    key = created["apiKey"]
+    try:
+        require(scoped_stop(key, machine) and created["secret"], "Boatの停止専用権限を確認できません。")
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "stop.json"
+            local.touch(mode=0o600)
+            local.write_text(json.dumps(dict(id=key["id"], secret=created["secret"], machine=machine)))
+            path = remote(machine, 'umask 077; cd "$HOME/.local/state/memo-boat" && mktemp "$PWD/install.XXXXXXXXXX"')
+            require(re.fullmatch(r"/home/user/\.local/state/memo-boat/install\.[A-Za-z0-9]{10}", path),
+                    "停止用の保存先を確認できません。")
+            try:
+                boat("files", "put", machine, str(local), path)
+                remote(machine, 'chmod 600 "$1" && mv "$1" "$HOME/.local/state/memo-boat/stop.json"', path)
+            finally:
+                remote(machine, 'rm -f -- "$1"', path)
+        require(idle_command(machine, "key", machine) == key["id"], "停止用の権限を設置できませんでした。")
+    except BaseException:
+        boat("api-key", "revoke", key["id"])
+        raise
+
+
+def ensure_monitor(info, minutes):
+    machine = info["id"]
+    ensure_key(machine)
+    status = json.loads(remote(machine, (CLOUD / "monitor.sh").read_text(), machine, T3, str(minutes),
+                               (CLOUD / "idle.py").read_text(), str(PORT), timeout=115))
+    require(status["phase"] in ("busy", "idle") and status["minutes"] == minutes, "アイドル監視を確認できません。")
+    if info["archiveAfter"]:
+        boat("extend", machine, "--no-auto-stop")
+        current = boat("info", machine)["sandbox"]
+        require(current["id"] == machine and current["archiveAfter"] is None, "固定停止期限の解除を確認できません。")
+
+
+def show_monitor(machine):
+    status = json.loads(idle_command(machine, "status"))
+    phase = status.get("phase")
+    if phase in ("idle", "busy", "stopping"):
+        detail = {"idle": f"アイドル {status['seconds']} 秒", "busy": "作業中または確認待ち", "stopping": "保存停止を要求中"}
+        observed = datetime.fromtimestamp(status["observed"]).astimezone().strftime("%H:%M:%S %Z")
+        print(f"アイドル監視  {detail[phase]}  全スレッド完了後 {status['minutes']} 分で保存停止  最終観測 {observed}")
+    else:
+        reason = {"query-error": "T3の取得失敗", "stop-error": "停止要求の失敗"}.get(phase, "稼働未確認")
+        print(f"アイドル監視  {reason}。「Boat で開く」で再設定してください。")
+
+
+def sync_pstack(machine):
+    path = CLOUD / "pstack.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "tools.tar.gz"
+        try:
+            digest = runpy.run_path(str(path))["build"](archive)
+        except RuntimeError:
+            print("Macのpstackとcursor-team-kitを確認できないため、Boat側のスキルは変更しません。", file=sys.stderr)
+            return
+        command = (machine, 'exec /usr/bin/python3 -I -c "$@"', path.read_text(), digest)
+        if remote(*command) == "ready":
+            print("pstack  Codex・Claude Code ともに同期済み")
+            return
+        print("pstack と cursor-team-kit を同期しています。", flush=True)
+        target = remote(machine, "mktemp /tmp/memo-tools.XXXXXXXXXX")
+        require(re.fullmatch(r"/tmp/memo-tools\.[A-Za-z0-9]{10}", target), "スキルの転送先を確認できません。")
+        try:
+            boat("files", "put", machine, str(archive), target, timeout=240)
+            require(remote(*command, target, timeout=180) == "ready", "pstack の導入を確認できません。")
+        finally:
+            remote(machine, 'rm -f -- "$1"', target)
+        print("pstack  Codex・Claude Code に導入しました。")
+
+
+def local_port(machine):
+    return 20000 + int(hashlib.sha256(machine.encode()).hexdigest()[:6], 16) % 30000
+
+
+def environment_id(data):
+    try:
+        item = json.loads(data)
+    except ValueError:
+        return None
+    value = item.get("environmentId") if isinstance(item, dict) else None
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def forwarded_id(port):
+    connection = HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        connection.request("GET", DESCRIPTOR)
+        response = connection.getresponse()
+        if response.status == 200:
+            return environment_id(response.read(65536))
+    except (OSError, HTTPException):
+        return None
+    finally:
+        connection.close()
+
+
+def print_link(port):
+    url = f"http://127.0.0.1:{port}"
+    print(f"このMacのT3環境リンク用アドレス  {url}")
+    return url
+
+
+def show_link(machine):
+    data = remote(machine, 'curl -qfs --noproxy "*" --max-time 3 "$1" || true',
+                  f"http://127.0.0.1:{PORT}{DESCRIPTOR}")
+    identity = environment_id(data)
+    port = local_port(machine)
+    if identity and forwarded_id(port) == identity:
+        print_link(port)
+    else:
+        print("このMacの転送先を確認できません。「Boat で開く」で再接続してください。")
+
+
+def forward(machine, identity):
+    require(isinstance(identity, str) and identity.strip(), "T3の環境IDを確認できません。")
+    local = local_port(machine)
+    child = None
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        current = forwarded_id(local)
+        if current == identity:
+            return print_link(local)
+        if current is not None:
+            if child and child.poll() is None:
+                child.terminate()
+            raise SystemExit("転送先が異なります。scripts/boat web が使えます。")
+        if child is None:
+            child = subprocess.Popen(["boat", "--no-update", "forward", machine, "--remote", str(PORT),
+                                      "--local", str(local), "--bind", "127.0.0.1"], start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.25)
+    if child and child.poll() is None:
+        child.terminate()
+    raise SystemExit("Macへの転送を開始できません。scripts/boat web で開けます。")
+
+
+def desktop_label(lock):
+    lock.seek(0)
+    label = lock.read().strip()
+    if not label:
+        label = "MEMO Mac " + secrets.token_hex(8)
+        lock.write(label + "\n")
+        lock.flush()
+    require(re.fullmatch("MEMO Mac [a-f0-9]{16}", label), "端末の識別ラベルを確認できません。")
+    return label
+
+
+def pairing_url(machine, identity, mode, label=None):
+    if mode == "open":
+        base, query = forward(machine, identity), ""
+    else:
+        host = boat("host", "--private", "--localhost", machine, str(PORT))
+        url = urlsplit(host["url"])
+        require(host["isProtected"] and host["localhost"] and host["sandboxId"] == machine
+                and host["port"] == PORT and url.scheme == "https" and url.hostname and url.hostname.endswith(".boat.dev")
+                and not url.username and not url.password and not url.fragment and "_token" in parse_qs(url.query),
+                "非公開のBoat URLを確認できません。")
+        base, query = f"https://{url.netloc}", "?" + url.query
+    pair = server(machine, "auth", "pairing", "create", "--label", label or f"MEMO {mode}", "--ttl", "5m", "--json")
+    link = base + "/pair" + query + "#" + urlencode({"token": pair["credential"]})
+    return "t3code://pair?" + urlencode({"pairingUrl": link}) if mode == "open" else link
+
+
+def launch_app(mode, url=""):
+    subprocess.run(["/usr/bin/swift", str(SCRIPTS / "cloud/open.swift"), mode], input=url + "\n", text=True, check=True)
+
+
+def mac_sessions(machine, label):
+    sessions = server(machine, "auth", "session", "list", "--json")
+    return {s["sessionId"] for s in sessions if s["method"] == "dpop-access-token" and s["client"]["label"] == label}
+
+
+def open_desktop(machine, identity, label, force=False):
+    previous = mac_sessions(machine, label)
+    if previous and not force:
+        forward(machine, identity)
+        print("登録済みの MEMO · Boat を開きます。Macから登録を削除した場合は scripts/boat pair を実行してください。")
+        launch_app("focus")
+        return
+    launch_app("open", pairing_url(machine, identity, "open", label))
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if mac_sessions(machine, label) - previous:
+            print("このMacを登録しました。T3 Codeで MEMO · Boat を選んでください。")
+            return
+        time.sleep(1)
+    raise SystemExit("Macの登録を確認できません。T3 Codeを開き、scripts/boat pair で再登録してください。")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", default="open",
+                        choices=("open", "web", "phone", "status", "stop", "pair"),
+                        help="T3 Code / ブラウザ / スマホ用QR / 状態 / 停止 / Macを再登録")
+    args = parser.parse_args()
+    require(sys.platform == "darwin", "この操作はMacで実行してください。Boatでのテストは memo-check-cloud です。")
+    os.chdir(ROOT)
+    os.umask(0o077)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    repo = repository()
+    name = "memo-t3-" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12]
+    launch = args.action in ("open", "web", "phone", "pair")
+    lock_path = Path(git("rev-parse", "--git-common-dir")) / "memo-boat.lock"
+    with lock_path.open("a+") as lock, ExitStack() as launch_scope:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        version = environment(name, launch)
+        info = find_machine(name, version)
+        if args.action == "status":
+            if info:
+                print(f"{info['id']}  {info['state']}")
+                if info["archiveAfter"]:
+                    print(f"Boat 固定期限 {local_time(info['archiveAfter'])}")
+                if info["state"] == "stopped":
+                    verified = local_time(info["snapshotVerifiedAt"]) if info["snapshotVerifiedAt"] else "未確認"
+                    print(f"保存 {info['lastSnapshotStatus']}  {verified}")
+                if info["state"] in RUNNING:
+                    show_monitor(info["id"])
+                    print(remote(info["id"], "if test -d ~/memo/.git; then git -C ~/memo worktree list; else echo '準備中'; fi"))
+                    show_link(info["id"])
+            else:
+                print("未作成。scripts/boat で開けます。")
+            return
+        if args.action == "stop":
+            stop(info)
+            return
+        try:
+            info, base = start(repo, name, version, info)
+            machine = info["id"]
+            launch_scope.enter_context(activity(machine))
+            identity = setup(repo, info, base)
+        except BaseException:
+            print("初期化未完了。機体が動いている間は利用枠を消費します。scripts/boat status で確認し、"
+                  "「Boat で開く」で再試行してください。", file=sys.stderr)
+            raise
+        if args.action in ("pair", "open"):
+            open_desktop(machine, identity, desktop_label(lock), force=args.action == "pair")
+            return
+        url = pairing_url(machine, identity, args.action)
+    launch_app(args.action, url)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileNotFoundError as error:
+        sys.exit(f"{error.filename} が必要です。Boat CLI は https://docs.boat.dev/cli-reference を参照してください。")
+    except (ValueError, KeyError, TypeError, IndexError):
+        sys.exit("BoatまたはT3の応答が想定と異なります。設定はリセットしていません。")
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        sys.exit("コマンドが完了しませんでした。scripts/boat status で確認してください。")
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("操作を中止しました。")
