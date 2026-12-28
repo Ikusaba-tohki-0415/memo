@@ -56,3 +56,5 @@ echo 'finishChecks()' >> "$tmp/main.swift"
 swiftc "${flags[@]}" -I "$tmp" -L "$tmp" -lMemoCore -o "$tmp/check" \
   "$tmp/main.swift" "${cases[@]}"
 LD_LIBRARY_PATH="$tmp" timeout --kill-after=5 60 "$tmp/check"
+
+tests/cloud/selection.sh
