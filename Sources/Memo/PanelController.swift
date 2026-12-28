@@ -83,7 +83,6 @@ final class PanelController {
   private var fieldEditorDrops: FieldEditorDrops?
   /// The offscreen checks make the panel key without activating MEMO, so they never take focus from the owner's app.
   var bringForward: @MainActor (NSWindow) -> Void = Activation.bringForward
-  /// Each display's visible frame. The selfcheck gives the panel made-up displays.
   var screens: @MainActor () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
   let window: MemoPanel
   private let model: PanelModel
