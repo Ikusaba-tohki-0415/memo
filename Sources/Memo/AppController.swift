@@ -13,7 +13,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var panel = PanelController(model: model)
   private lazy var windows = Windows(store: store, prefs: prefs)
   private lazy var drawings = DrawingController(model: model)
-  private lazy var ask = AskController(send: GeminiClient.send)
+  private lazy var ask = AskController { await GeminiClient.send($0) }
   private var statusItem: NSStatusItem?
   private var capturePaused = false
   private var trustPoll: Timer?
