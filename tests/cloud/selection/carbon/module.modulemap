@@ -1,0 +1,3 @@
+module Carbon {
+  module HIToolbox { header "HIToolbox.h" }
+}
