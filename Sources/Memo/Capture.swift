@@ -2,6 +2,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import AppKit
 import MemoCore
+import MemoEvents
 import Observation
 
 /// idle -> reading -> added | nothingSelected | concealed -> idle.
@@ -79,7 +80,10 @@ enum SelectionReader {
     defer { isReading = false }
     await SelectionClipboard.endLateAsk()
     guard !SelectionClipboard.isWatchingForLateCopy else { return (.busy, nil) }
-    guard let (copied, late) = await SelectionClipboard.copyForAsk(from: source) else { return (.busy, nil) }
+    guard let (copied, late) = await SelectionClipboard.copyForAsk(from: source) else {
+      Events.record(.selectionCopy, .skipped(CaptureGate.isSecureInputOn ? .secureInput : .userMovedOn))
+      return (.busy, nil)
+    }
     return (await markdown(from: copied), late.map { late in Task { await markdown(from: late.value) } })
   }
 
@@ -172,7 +176,12 @@ enum SelectionClipboard {
   static func copy(
     changeTimeout: Duration = .milliseconds(600), contentTimeout: Duration = .milliseconds(500)
   ) async -> Copied {
-    guard CaptureRules.hasSelection(rangeLength: FocusedSelection.rangeLength()) else { return .nothing }
+    let began = ContinuousClock.now
+    let selectedLength = FocusedSelection.rangeLength()
+    guard CaptureRules.hasSelection(rangeLength: selectedLength) else {
+      Events.record(.selectionCopy, .skipped(.nothingSelected), since: began)
+      return .nothing
+    }
     let pasteboard = NSPasteboard.general
     let saved = snapshot(of: pasteboard)
     let before = pasteboard.changeCount
@@ -183,7 +192,7 @@ enum SelectionClipboard {
     var changes = PasteboardChanges(changeCount: before)
     while !changes.sawCopy(changeCount: pasteboard.changeCount, types: typeNames(of: pasteboard)) {
       if clock.now - start > changeTimeout {
-        restoreIfLateCopyArrives(saved, after: changes.seen)
+        restoreIfLateCopyArrives(saved, after: changes.seen, hadSelection: selectedLength != nil, since: began)
         return .nothing
       }
       try? await Task.sleep(for: .milliseconds(8))
@@ -197,7 +206,16 @@ enum SelectionClipboard {
       ? .secret : .clip(Clip(html: pasteboard.string(forType: .html), plain: pasteboard.string(forType: .string)))
 
     restore(saved)
+    record(copied, since: began)
     return copied
+  }
+
+  private static func record(_ result: Copied, since start: ContinuousClock.Instant) {
+    switch result {
+    case .secret: Events.record(.selectionCopy, .skipped(.markedSecret), since: start)
+    case .nothing: Events.record(.selectionCopy, .skipped(.nothingSelected), since: start)
+    case .clip: Events.record(.selectionCopy, since: start)
+    }
   }
 
   static func typeNames(of pasteboard: NSPasteboard) -> [String] {
@@ -211,6 +229,8 @@ enum SelectionClipboard {
     }
   }
 
+  /// Puts the user's clipboard back once. A refusal is only recorded: by then the selection has been read, and another
+  /// try could take away what did go back.
   private static func restore(_ saved: PasteboardSnapshot) {
     let pasteboard = NSPasteboard.general
     switch saved.restoreAction(currentTypes: typeNames(of: pasteboard)) {
@@ -218,21 +238,34 @@ enum SelectionClipboard {
       return
     case .clear:
       pasteboard.clearContents()
+      Events.record(.clipboardRestore)
     case .write:
       pasteboard.clearContents()
+      var refused = 0
       let items = saved.items.map { entries in
         let item = NSPasteboardItem()
-        for entry in entries { item.setData(entry.data, forType: NSPasteboard.PasteboardType(entry.type)) }
+        for entry in entries where !item.setData(entry.data, forType: NSPasteboard.PasteboardType(entry.type)) { refused += 1 }
         return item
       }
-      items[0].setData(Data(), forType: NSPasteboard.PasteboardType(PasteboardPolicy.restoredType))
-      pasteboard.writeObjects(items)
+      if !items[0].setData(Data(), forType: NSPasteboard.PasteboardType(PasteboardPolicy.restoredType)) { refused += 1 }
+      if !pasteboard.writeObjects(items) {
+        Events.record(.clipboardRestore, .failed(.clipboardRefused))
+      } else if refused > 0 {
+        Events.record(.clipboardRestore, .failed(.clipboardIncomplete), count: refused)
+      } else {
+        Events.record(.clipboardRestore)
+      }
     }
   }
 
   /// A slow app can answer Cmd+C after we gave up. Put the user's clipboard back only if the pasteboard still holds
   /// exactly what that late copy wrote. Anything that wrote since, such as the user's own Cmd+C, is left alone.
-  private static func restoreIfLateCopyArrives(_ saved: PasteboardSnapshot, after before: Int) {
+  ///
+  /// `hadSelection` and `since` are for the event log: an app that reported no selection range and never copied most
+  /// likely had nothing selected, and any other copy that missed its time failed.
+  private static func restoreIfLateCopyArrives(
+    _ saved: PasteboardSnapshot, after before: Int, hadSelection: Bool, since began: ContinuousClock.Instant
+  ) {
     isWatchingForLateCopy = true
     Task { @MainActor in
       defer { isWatchingForLateCopy = false }
@@ -246,6 +279,8 @@ enum SelectionClipboard {
           break
         }
       }
+      let hadNothing = arrived == nil && !hadSelection
+      Events.record(.selectionCopy, hadNothing ? .skipped(.nothingSelected) : .failed(.copyTimedOut), since: began)
       guard let arrived else { return }
       try? await Task.sleep(for: .milliseconds(150))
       if fingerprint(of: pasteboard) == arrived { restore(saved) }
@@ -346,6 +381,7 @@ extension SelectionClipboard {
   /// match the text the app reported as selected is neither quoted nor replaced, and the wait goes on. nil when `source`
   /// is no longer there to copy from, and then no Command-C has been sent.
   static func copyForAsk(from source: AskSource) async -> (now: Copied, late: Task<Copied, Never>?)? {
+    let began = ContinuousClock.now
     guard source.wouldGetCommandC else { return nil }
     let focused = FocusedSelection.text()
     var copy = AskCopy(focused: focused, source: source)
@@ -359,13 +395,20 @@ extension SelectionClipboard {
       guard source.wouldGetCommandC else { return nil }
       isKept = !focused.mayHaveSelection || NSPasteboard.general.changeCount == copy.seen
     }
-    guard isKept, focused.mayHaveSelection else { return (.nothing, nil) }
+    guard isKept, focused.mayHaveSelection else {
+      Events.record(.selectionCopy, .skipped(isKept ? .nothingSelected : .busy), since: began)
+      return (.nothing, nil)
+    }
     postCommandC()
     let clock = ContinuousClock()
     if let copied = await answer(to: &copy, until: clock.now + .seconds(1), unchangedFor: .milliseconds(50), isLate: false) {
+      record(copied, since: began)
       return (copied, nil)
     }
-    guard copy.source.isUndisturbed else { return (.nothing, nil) }
+    guard copy.source.isUndisturbed else {
+      Events.record(.selectionCopy, .skipped(.userMovedOn), since: began)
+      return (.nothing, nil)
+    }
 
     isWatchingForLateCopy = true
     let late = Task { @MainActor [copy] in
@@ -373,7 +416,17 @@ extension SelectionClipboard {
       let copied = await answer(to: &copy, until: clock.now + .milliseconds(1500), unchangedFor: .milliseconds(150), isLate: true)
       isWatchingForLateCopy = false
       askLate = nil
-      return copied ?? .nothing
+      if let copied {
+        record(copied, since: began)
+        return copied
+      }
+      let outcome: Outcome
+      if Task.isCancelled { outcome = .skipped(.cancelled) }
+      else if !copy.source.isUndisturbed { outcome = .skipped(.userMovedOn) }
+      else if focused.reportsSelection { outcome = .failed(.copyTimedOut) }
+      else { outcome = .skipped(.nothingSelected) }
+      Events.record(.selectionCopy, outcome, since: began)
+      return Copied.nothing
     }
     askLate = late
     return (.nothing, late)
@@ -517,6 +570,8 @@ final class KeyTap {
   var onCommandBothShifts: () -> Void = {}
   private var port: CFMachPort?
   private var gestures = KeyGestures()
+  /// The last try to make the tap failed. The trust poll tries every second, and only the first failure is an event.
+  private var reportedFailure = false
 
   var modifier: Modifier {
     get { gestures.doubleTap.modifier }
@@ -536,6 +591,8 @@ final class KeyTap {
         userInfo: Unmanaged.passUnretained(self).toOpaque())
     else {
       Diagnostics.status("tap create failed \(Diagnostics.Trust.now.line)", error: true)
+      if !reportedFailure { Events.record(.keyTap, .failed(.tapCreateFailed)) }
+      reportedFailure = true
       return false
     }
     let source = CFMachPortCreateRunLoopSource(nil, port, 0)
@@ -543,6 +600,7 @@ final class KeyTap {
     CGEvent.tapEnable(tap: port, enable: true)
     self.port = port
     Diagnostics.status("tap created enabled=\(CGEvent.tapIsEnabled(tap: port))")
+    Events.record(.keyTap, CGEvent.tapIsEnabled(tap: port) ? .ok : .failed(.tapCreateFailed))
     return true
   }
 
@@ -559,12 +617,13 @@ final class KeyTap {
       Diagnostics.input.error(
         "tap disabled by \(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public), re-enabled=\(self.port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false, privacy: .public)"
       )
+      Events.record(.keyTap, .failed(type == .tapDisabledByTimeout ? .tapDisabledByTimeout : .tapDisabledByUserInput))
       return
     case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
       gesture = gestures.otherInput(at: now)
     case .flagsChanged:
       Diagnostics.input.debug(
-        "flagsChanged keyCode=\(keyCode, privacy: .public) flags=0x\(String(flags.rawValue, radix: 16), privacy: .public) t=\(timestamp, privacy: .public)"
+        "flagsChanged keyCode=\(keyCode, privacy: .private) flags=0x\(String(flags.rawValue, radix: 16), privacy: .private) t=\(timestamp, privacy: .public)"
       )
       gesture = gestures.flagsChanged(keyCode: keyCode, flags: flags.rawValue, at: now)
     default:

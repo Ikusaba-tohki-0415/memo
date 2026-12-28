@@ -109,5 +109,7 @@ public struct FocusedText: Equatable, Sendable {
   public var isStandIn: Bool { isWeb && length == 0 && selected == nil }
 
   /// Some apps report an empty range beside the text that is selected. The text says more than the range.
-  public var mayHaveSelection: Bool { selected != nil || isStandIn || CaptureRules.hasSelection(rangeLength: selectedLength) }
+  public var reportsSelection: Bool { selected != nil || (selectedLength ?? 0) > 0 }
+
+  public var mayHaveSelection: Bool { reportsSelection || isStandIn || selectedLength == nil }
 }

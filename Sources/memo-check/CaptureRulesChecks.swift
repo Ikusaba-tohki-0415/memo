@@ -40,6 +40,11 @@ func checkCaptureRules() {
     ("a caret with blank selected text", FocusedText(selectedLength: 0, selected: " \n\u{200B}", length: 90), false),
   ]
   for (label, focused, asks) in editors { expectEqual(focused.mayHaveSelection, asks, "\(label): whether Command-C is worth sending") }
+  for range in [0, nil, 5] as [Int?] {
+    check(FocusedText(selectedLength: range, selected: "選択").reportsSelection, "selected text makes a missing copy a failure even with a missing or empty range")
+    let report = FocusedText(selectedLength: range, selected: " \n", length: 0, isWeb: true)
+    expectEqual(report.reportsSelection, range == 5, "without selected text, only a positive range makes a missing copy a failure")
+  }
   for blank in ["", " \n\t", "\u{200B}\u{FFFC}\u{AD}"] {
     let focused = FocusedText(selectedLength: 0, selected: blank, length: 0, isWeb: true)
     check(focused.selected == nil && focused.isStandIn, "blank selected text \(blank.debugDescription) counts as not reported, and an empty web field stays a stand-in")

@@ -14,7 +14,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var panel = PanelController(model: model)
   private lazy var windows = Windows(store: store, prefs: prefs)
   private lazy var drawings = DrawingController(model: model)
-  private lazy var ask = AskController { await GeminiClient.send($0) }
+  private lazy var ask = AskController(send: { conversation in
+    await Events.withTrace {
+      let start = ContinuousClock.now
+      let result = await GeminiClient.send(conversation)
+      if Task.isCancelled {
+        Events.record(.askAnswer, .skipped(.cancelled), since: start)
+        return result
+      }
+      switch result {
+      case .success: Events.record(.askAnswer, since: start)
+      case .failure(let failure): Events.record(.askAnswer, .failed(failure.fault), since: start)
+      }
+      return result
+    }
+  })
   private var statusItem: NSStatusItem?
   private var capturePaused = false
   private var trustPoll: Timer?
@@ -92,14 +106,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func capture() {
-    guard !capturePaused, !panel.isKey, !drawings.isKey, !ask.isKey else { return }
+    let start = ContinuousClock.now
+    guard !capturePaused else { return Events.record(.capture, .skipped(.paused)) }
+    guard !panel.isKey, !drawings.isKey, !ask.isKey else { return Events.record(.capture, .skipped(.inMemo)) }
     guard CaptureGate.allowsCapture(excluding: prefs.excludedApps) else {
-      if CaptureGate.isSecureInputOn { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
-      return
+      let secureInput = CaptureGate.isSecureInputOn
+      if secureInput { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
+      return Events.record(.capture, .skipped(secureInput ? .secureInput : .excludedApp))
     }
     let target = model.targetSection
     Task {
       let outcome = await capturer.run { [store] text in store.update { $0.add(text, to: target.id) } }
+      Events.record(.capture, outcome.outcome(saved: store.failure == nil), since: start)
       switch outcome {
       case .added:
         model.query = ""
@@ -115,31 +133,57 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Starts a new conversation quoting the selection in the app in front, or with no quote when nothing is selected.
   private func askAboutSelection() {
+    let start = ContinuousClock.now
+    let inMemo = Activation.isFrontmost || panel.isKey || drawings.isKey || ask.isKey
+    let secureInput = CaptureGate.isSecureInputOn
     let source = AskSource()
     let trigger = AskTrigger(
-      paused: capturePaused, inMemo: Activation.isFrontmost || panel.isKey || drawings.isKey || ask.isKey,
-      secureInput: CaptureGate.isSecureInputOn, excluded: CaptureGate.frontmostIsExcluded(by: prefs.excludedApps))
+      paused: capturePaused, inMemo: inMemo, secureInput: secureInput, excluded: CaptureGate.frontmostIsExcluded(by: prefs.excludedApps))
     switch trigger {
-    case .ignore: break
-    case .warnSecureInput: HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation)
-    case .showPanel: ask.show()
+    case .ignore:
+      // The reasons in the order `AskTrigger` weighs them.
+      Events.record(.askOpen, .skipped(capturePaused ? .paused : secureInput ? .secureInput : .excludedApp))
+    case .warnSecureInput:
+      HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation)
+      Events.record(.askOpen, .skipped(.secureInput))
+    case .showPanel:
+      ask.show()
+      Events.record(.askOpen)
     case .readSelection:
       Task {
         let read = await SelectionReader.readForAsk(from: source)
         switch read.now {
-        case .text(let text): ask.ask(about: Quote(text: text, app: source.name))
-        case .nothing: ask.ask(about: nil)
-        case .secret: HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
+        case .text(let text):
+          ask.ask(about: Quote(text: text, app: source.name))
+          Events.record(.askQuote, since: start)
+          Events.record(.askOpen, since: start)
+        case .nothing:
+          ask.ask(about: nil)
+          if read.late == nil { Events.record(.askQuote, .skipped(.nothingSelected), since: start) }
+          Events.record(.askOpen, since: start)
+        case .secret:
+          HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
+          Events.record(.askOpen, .skipped(.markedSecret), since: start)
         case .busy:
-          if CaptureGate.isSecureInputOn { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
+          let secure = CaptureGate.isSecureInputOn
+          if secure { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
+          let reason: SkipReason = secure ? .secureInput : source.wouldGetCommandC ? .busy : .userMovedOn
+          Events.record(.askOpen, .skipped(reason), since: start)
         }
         guard let late = read.late else { return }
         let opened = ask.model.generation
+        let attached: Outcome
         switch await late.value {
-        case .text(let text): if ask.isShown { ask.model.addLateQuote(Quote(text: text, app: source.name), to: opened) }
-        case .secret: HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
-        case .nothing, .busy: break
+        case .text(let text):
+          let accepted = ask.isShown && ask.model.addLateQuote(Quote(text: text, app: source.name), to: opened)
+          attached = accepted ? .ok : .skipped(.userMovedOn)
+        case .secret:
+          HUD.show("Not sent: marked as secret", at: NSEvent.mouseLocation)
+          attached = .skipped(.markedSecret)
+        case .nothing: attached = .skipped(.nothingSelected)
+        case .busy: attached = .skipped(.busy)
         }
+        Events.record(.askQuote, attached, since: start)
       }
     }
   }
@@ -147,7 +191,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// Capture needs Accessibility trust to post Cmd+C and to tap keys, and on some systems Input Monitoring for the
   /// tap as well. Without them, the panel still works.
   private func startCaptureWhenTrusted() {
-    if AXIsProcessTrusted(), keyTap.start() { return }
+    if AXIsProcessTrusted(), keyTap.start() { return Events.record(.permission) }
+    var missing: Fault = AXIsProcessTrusted() ? .inputMonitoringMissing : .accessibilityMissing
+    Events.record(.permission, .failed(missing))
     AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     let step = OnboardingStep(CaptureStatus(paused: false, trusted: AXIsProcessTrusted(), listening: false))
     windows.showOnboarding(modifier: prefs.captureModifier, hotKey: prefs.panelHotKey.display, step: step)
@@ -161,12 +207,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
           Diagnostics.status("trust changed \(trust.line)")
           lastTrust = trust
         }
-        guard let self, trust.accessibility else { return }
+        guard let self, trust.accessibility else {
+          if missing != .accessibilityMissing {
+            missing = .accessibilityMissing
+            Events.record(.permission, .failed(missing))
+          }
+          return
+        }
         if self.keyTap.start() {
           self.trustPoll?.invalidate()
           self.trustPoll = nil
           self.windows.closeOnboarding()
+          Events.record(.permission)
         } else {
+          if missing != .inputMonitoringMissing {
+            missing = .inputMonitoringMissing
+            Events.record(.permission, .failed(missing))
+          }
           step.status = .needsInputMonitoring
           if !requestedListenAccess {
             requestedListenAccess = true
@@ -251,21 +308,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc private func showPanel() { panel.show(focus: true) }
   @objc private func newDrawing() { drawings.show() }
-  @objc private func showAsk() { ask.show() }
-  @objc private func revealNotes() { NSWorkspace.shared.activateFileViewerSelecting([store.fileURL] + store.keptCopies) }
+  @objc private func showAsk() {
+    ask.show()
+    Events.record(.askOpen)
+  }
+  @objc private func revealNotes() {
+    NSWorkspace.shared.activateFileViewerSelecting([store.fileURL] + store.keptCopies)
+    Events.record(.notesReveal)
+  }
   /// The folder itself once something has been attached, and the notes file, which sits beside it, until then.
   @objc private func revealAttachments() {
     let folder = store.attachments.url
     if FileManager.default.fileExists(atPath: folder.path) {
-      NSWorkspace.shared.open(folder)
+      Events.record(.attachmentReveal, NSWorkspace.shared.open(folder) ? .ok : .failed(.openFailed))
     } else {
       NSWorkspace.shared.activateFileViewerSelecting([store.fileURL])
+      Events.record(.attachmentReveal)
     }
   }
   @objc private func showSettings() { windows.openSettings() }
-  @objc private func togglePause() { capturePaused.toggle() }
-  @objc private func openAccessibility() { NSWorkspace.shared.open(PrivacySettings.accessibility) }
-  @objc private func openInputMonitoring() { NSWorkspace.shared.open(PrivacySettings.inputMonitoring) }
+  @objc private func togglePause() {
+    capturePaused.toggle()
+    Events.record(.capturePause)
+  }
+  @objc private func openAccessibility() { PrivacySettings.openAccessibility() }
+  @objc private func openInputMonitoring() { PrivacySettings.openInputMonitoring() }
 
   /// Hidden for an accessory app, but it is what gives text fields Cut, Copy, Paste, Undo, and Close.
   private func makeMainMenu() -> NSMenu {
@@ -295,6 +362,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 enum PrivacySettings {
   static let accessibility = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
   static let inputMonitoring = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
+
+  @MainActor static func openAccessibility() { open(accessibility, as: .accessibilityOpen) }
+  @MainActor static func openInputMonitoring() { open(inputMonitoring, as: .inputMonitoringOpen) }
+
+  @MainActor private static func open(_ pane: URL, as operation: MemoEvents.Operation) {
+    Events.record(operation, NSWorkspace.shared.open(pane) ? .ok : .failed(.openFailed))
+  }
 }
 
 enum Glyph {

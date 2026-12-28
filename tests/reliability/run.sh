@@ -52,6 +52,7 @@ mkdir -p "$out/src/core" "$out/src/app"
 take() { # FILE TO
   if [[ -n "${BASELINE:-}" ]]; then git -C "$root" show "$BASELINE:$1" > "$2"; else cp "$root/$1" "$2"; fi
 }
+. "$root/tests/cloud/events.sh"
 core=(Chat Gemini) app=(AskModel GeminiClient) link=() flags=(-swift-version 6 -O) scheme="${RELIABILITY_SCHEME:-https}"
 for name in GeminiAnswer CancellableStart; do
   if [[ -z "${BASELINE:-}" ]] || git -C "$root" cat-file -e "$BASELINE:Sources/MemoCore/$name.swift" 2> /dev/null; then core+=("$name"); fi
@@ -83,7 +84,7 @@ fi
 (cd "$out/src" && sha256sum core/* app/* 2> /dev/null || shasum -a 256 core/* app/*) > "$out/sources.sha256"
 swiftc "${flags[@]}" -parse-as-library -emit-library -static -emit-module -module-name MemoCore \
   -emit-module-path "$out/MemoCore.swiftmodule" -o "$out/libMemoCore.a" "$out"/src/core/*.swift
-swiftc "${flags[@]}" -parse-as-library -I "$out" -L "$out" -lMemoCore -o "$out/driver" "$out"/src/app/*.swift ${link[@]+"${link[@]}"}
+swiftc "${flags[@]}" -parse-as-library -I "$out" "${events[@]}" -L "$out" -lMemoCore -o "$out/driver" "$out"/src/app/*.swift ${link[@]+"${link[@]}"}
 
 wrap=()
 if [[ "$scheme" == https ]]; then

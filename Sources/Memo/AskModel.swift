@@ -43,9 +43,11 @@ final class AskModel {
   }
 
   /// Adds the quote conversation `asked` was opened for, unless a question has gone out or another conversation began.
-  func addLateQuote(_ quote: Quote, to asked: Int) {
-    guard asked == generation, conversation.quote == nil, conversation.messages.isEmpty else { return }
+  @discardableResult
+  func addLateQuote(_ quote: Quote, to asked: Int) -> Bool {
+    guard asked == generation, conversation.quote == nil, conversation.messages.isEmpty else { return false }
     conversation = Conversation(quote: quote)
+    return true
   }
 
   private func request() {

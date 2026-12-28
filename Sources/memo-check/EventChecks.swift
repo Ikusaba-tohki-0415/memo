@@ -21,6 +21,7 @@ func checkEvents() {
   checkQuestionQuery(base.appending(path: "questions"))
   checkSessionStates(base.appending(path: "sessions"))
   checkCrashReports(base.appending(path: "crashes"))
+  checkEventVocabulary()
 }
 
 private func eventLog(_ folder: URL, maxBytes: Int = OTLPLogFile.defaultMaxBytes) -> EventLog {
@@ -634,4 +635,74 @@ private func checkCrashReports(_ folder: URL) {
     check(crash?["pid"] as? Int == 4321 && crash?["session"] is NSNull && crash?["revision"] is NSNull, "crashes blames no session of another \(to.hasPrefix("2027") ? "process with that pid" : "version")")
   }
   check(!text.isEmpty && !["owner", "rivate"].contains { text.contains($0) }, "crashes leaves out paths, messages and other apps")
+}
+
+// The vocabulary
+
+/// Swift without its comments, so that a call in one does not count.
+private func code(_ file: URL) -> String {
+  let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+  return text.components(separatedBy: "\n").map { $0.replacingOccurrences(of: #"(^|\s)//.*"#, with: "", options: .regularExpression) }
+    .joined(separator: "\n")
+}
+
+/// What each match of `pattern`, which ends in an opening bracket, encloses.
+private func enclosed(_ pattern: String, in source: String) -> [Substring] {
+  guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+  return regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap { match in
+    guard let start = Range(match.range, in: source)?.upperBound else { return nil }
+    var depth = 1
+    let end = source[start...].firstIndex { character in
+      if "({".contains(character) { depth += 1 } else if ")}".contains(character) { depth -= 1 }
+      return depth == 0
+    }
+    return source[start..<(end ?? source.endIndex)]
+  }
+}
+
+/// The cases of `type` that `source` can record. A bare `.busy` may be another enum's, so only these places count: the
+/// arguments of `doors` and of functions that take a `type`, the value of a variable or function of that type, and
+/// `Type.name`. The pattern of a `case` in a switch is what is asked, not what is recorded.
+private func recorded(_ type: String, doors: [String], in source: String) -> Set<String> {
+  let name = #"(?:MemoEvents\.)?\#(type)\b\??"#
+  func matches(_ text: some StringProtocol, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+  let functions = source.matches(of: /func (\w+)(?:<[^>]*>)?\(([^{]*)/).filter { matches($0.output.2, ": \(name)") }.map { "\\b\($0.output.1)\\(" }
+  let places = (doors + functions + [#"(?::|->) \#(name)\s*(?:=\s*)?\{"#]).flatMap { enclosed($0, in: source) }.map(String.init)
+    + source.components(separatedBy: "\n").filter { matches($0, ": \(name) =") }
+  let bare = places.map { $0.replacing(/\bcase [^:\n]*:/, with: "") }.flatMap { $0.matches(of: /(?:^|[^\w)\]?])\.(\w+)/).map { String($0.output.1) } }
+  let qualified = source.components(separatedBy: "\(type).").dropFirst().map { String($0.prefix { $0.isLetter || $0.isNumber }) }
+  return Set(bare + qualified)
+}
+
+private func checkEventVocabulary() {
+  let source = ["Sources/Memo", "Sources/MemoCore"].flatMap { folder -> [URL] in
+    (try? FileManager.default.contentsOfDirectory(at: repoRoot.appending(path: folder), includingPropertiesForKeys: nil)) ?? []
+  }.filter { $0.pathExtension == "swift" }.map(code).joined(separator: "\n")
+  let failed = #"\.failed\("#, skipped = #"\.skipped\("#
+  let operations = recorded("Operation", doors: [#"\bEvents\.record\("#], in: source)
+  let session = [(MemoEvents.Operation.sessionStart, "Events.start("), (.sessionEnd, "Events.end(")].filter { source.contains($0.1) }.map { "\($0.0)" }
+  func unused<T>(_ cases: [T], _ used: Set<String>) -> [String] { cases.map { "\($0)" }.filter { !used.contains($0) } }
+  expectEqual(unused(MemoEvents.Operation.allCases, operations.union(session)), [], "MEMO records every Operation")
+  expectEqual(unused(Fault.allCases, recorded("Fault", doors: [failed], in: source)), [], "MEMO records every Fault")
+  expectEqual(unused(SkipReason.allCases, recorded("SkipReason", doors: [skipped], in: source)), [], "MEMO records every SkipReason")
+  let sample = """
+    Events.record(done ? .undo : .redo, .failed(.busy))
+    mode = .capture
+    let why: SkipReason = .paused
+    func skip<T>(_ value: T, _ why: SkipReason) {}
+    skip(1, .editing)
+    var fault: Fault { switch self { case .blocked: .unwritable; case .full: .network } }
+    let lost: Fault? = none ? nil : .keychain
+    """
+  expectEqual(recorded("Operation", doors: [#"\bEvents\.record\("#], in: sample).intersection(["undo", "redo", "capture"]), ["undo", "redo"],
+    "the usage rule counts a recorded case and not another enum's")
+  expectEqual(recorded("SkipReason", doors: [skipped], in: sample), ["paused", "editing"], "and tells a skip reason from a fault of the same name")
+  expectEqual(recorded("Fault", doors: [failed], in: sample), ["busy", "unwritable", "network", "keychain"], "and finds the faults a property or a variable chooses")
+
+  let text = /\b(String|Substring|StaticString|Character|URL|Data|Any|CustomStringConvertible)\b/
+  let doors = code(repoRoot.appending(path: "Sources/MemoEvents/Event.swift")).components(separatedBy: "\n")
+    .filter { $0.replacing(/enum \w+: String,/, with: "").contains(text) }
+  expectEqual(doors, [], "Event.swift takes no text, so no private text can reach the log")
+  let record = enclosed(#"func record\("#, in: code(repoRoot.appending(path: "Sources/MemoEvents/EventLog.swift")))
+  check(record.count == 2 && !record.contains { $0.contains(text) }, "neither do the functions that record")
 }
