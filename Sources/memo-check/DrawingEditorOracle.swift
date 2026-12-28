@@ -650,9 +650,6 @@ enum DrawingEditorOracle: Oracle {
   }
 
   static var calibrations: [Calibration<DrawingEditorOracle>] {
-    func views(_ change: @escaping (SketchView) -> SketchView) -> Calibration<DrawingEditorOracle>.Wrong {
-      .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: change($0.value)) } }
-    }
     func except(_ wrong: @escaping (SketchAction, inout DrawingEditor) -> Bool) -> Calibration<DrawingEditorOracle>.Wrong {
       .driver { history, _, observe in
         drive(history, perform: { action, editor in if !wrong(action, &editor) { perform(action, &editor) } }, observe)
@@ -663,7 +660,7 @@ enum DrawingEditorOracle: Oracle {
         if case .choose = action { editor.endGesture() }
         return false
       }),
-      Calibration(law: .draws, wrong: "the rectangle tool draws ellipses", answer: views { view in
+      Calibration(law: .draws, wrong: "the rectangle tool draws ellipses", answer: .answers { view in
         func swap(_ piece: Piece) -> Piece {
           guard case .rectangle(let r) = piece.kind else { return piece }
           return Piece(id: piece.id, kind: .ellipse(r), color: piece.color)
@@ -673,7 +670,7 @@ enum DrawingEditorOracle: Oracle {
         changed.draft = view.draft.map(swap)
         return changed
       }),
-      Calibration(law: .picks, wrong: "a select tool that never shows a selection", answer: views { view in
+      Calibration(law: .picks, wrong: "a select tool that never shows a selection", answer: .answers { view in
         var changed = view
         changed.selection = nil
         changed.selected = nil

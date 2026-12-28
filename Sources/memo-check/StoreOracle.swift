@@ -141,21 +141,15 @@ enum StoreOracle: Oracle {
     var model = StoreModel(history.setup)
     var known = Set(model.board.notes.map(\.text) + model.board.sections.compactMap(\.title))
     for action in history.actions {
-      var fileThere: Bool {
-        switch model.disk {
-        case .text, .bytes, .undecodable: true
-        case .missing, .folder: false
-        }
-      }
       switch action {
       case .add(let text, _), .edit(_, let text), .type(_, let text, _):
         if known.contains(text) { return false }
         known.insert(text)
       case .write(let disk):
-        guard model.folderExists, !model.folderLocked, !model.fileLocked, model.disk != .folder, disk != .folder else { return false }
-      case .remove: if !fileThere || model.folderLocked { return false }
+        guard model.writable, disk != .folder else { return false }
+      case .remove: if !model.fileThere || model.folderLocked { return false }
       case .removeFolder: if model.folderLocked || !model.folderExists { return false }
-      case .lockFile: if !fileThere { return false }
+      case .lockFile: if !model.fileThere { return false }
       case .lockFolder: if !model.folderExists { return false }
       default: break
       }
@@ -217,18 +211,14 @@ enum StoreOracle: Oracle {
       }
       return board
     }
-    func text() -> StoreDisk {
-      let board = sketch()
-      return .text(board.markdown, means: board)
-    }
     let setup: StoreSetup
     switch random.next(20) {
-    case 0..<9: setup = StoreSetup(path: .plain, start: text())
+    case 0..<9: setup = StoreSetup(path: .plain, start: file(sketch()))
     case 9, 10: setup = StoreSetup(path: .plain, start: .missing)
     case 11: setup = StoreSetup(path: .nested, start: .missing)
     case 12: setup = StoreSetup(path: .dangling, start: .missing)
-    case 13, 14: setup = StoreSetup(path: .symlink, start: text())
-    case 15, 16: setup = StoreSetup(path: .plain, start: text(), startLocked: true)
+    case 13, 14: setup = StoreSetup(path: .symlink, start: file(sketch()))
+    case 15, 16: setup = StoreSetup(path: .plain, start: file(sketch()), startLocked: true)
     case 17: setup = StoreSetup(path: .plain, start: .folder)
     case 18 where random.next(2) == 0: setup = StoreSetup(path: .plain, start: .folder)
     case 18:
@@ -252,7 +242,7 @@ enum StoreOracle: Oracle {
       var after = model
       for action in episode { _ = after.step(action) }
       let board = edited(after.base)
-      return episode + [.write(.text(board.markdown, means: board)), .flush]
+      return episode + [.write(file(board)), .flush]
     }
     func sameChange(_ model: StoreModel) -> [StoreAction] {
       guard let note = meaning().notes.first(where: { model.place(of: $0.text) != nil }) else { return [.flush] }
@@ -262,7 +252,7 @@ enum StoreOracle: Oracle {
           board.sections[section].notes[index].done.toggle()
         }
       }
-      return [.toggle(note.text), .write(.text(board.markdown, means: board)), .flush]
+      return [.toggle(note.text), .write(file(board)), .flush]
     }
     func nowhereToKeep(_ model: StoreModel) -> [StoreAction] {
       (model.folderLocked ? [] : [.lockFolder]) + (model.fallbackLocked ? [] : [.lockFallback])
@@ -279,8 +269,7 @@ enum StoreOracle: Oracle {
     var clock = 0
     for _ in 0..<(4 + random.next(14)) {
       var nudge: StoreAction?
-      let writable = model.folderExists && !model.folderLocked && !model.fileLocked && model.disk != .folder
-      if writable, random.next(6) == 0 {
+      if model.writable, random.next(6) == 0 {
         let episode: [StoreAction] = switch random.next(5) {
         case 0: outsideSave(model)
         case 1: sameChange(model)
@@ -306,10 +295,6 @@ enum StoreOracle: Oracle {
       }
       let texts = model.board.notes.map(\.text)
       let note = texts.isEmpty ? nil : texts[random.next(texts.count)]
-      let fileThere = switch model.disk {
-      case .text, .bytes, .undecodable: true
-      case .missing, .folder: false
-      }
       var action: StoreAction?
       switch random.next(40) {
       case 0..<5:
@@ -326,17 +311,17 @@ enum StoreOracle: Oracle {
         action = .type(model.place(of: typed) != nil && random.next(3) > 0 ? typed : note, to: "\(typed.split(separator: " ").first ?? "x") \(used)", atMs: clock)
       case 13: action = .undo
       case 14: action = actions.last == .undo || random.next(2) == 0 ? .redo : .undo
-      case 15..<20 where writable:
+      case 15..<20 where model.writable:
         let board = edited(meaning())
-        action = .write(.text(board.markdown, means: board))
-      case 20 where writable: action = .write(.text("", means: .empty))
-      case 21 where writable:
+        action = .write(file(board))
+      case 20 where model.writable: action = .write(.text("", means: .empty))
+      case 21 where model.writable:
         var board = edited(meaning())
         board.sections[0].notes.append(NoteSketch(text: fresh(japanese)))
         action = .write(encoded(board, &random))
-      case 22 where writable: action = .write(undecodable(meaning()))
-      case 23 where fileThere && !model.folderLocked: action = .remove
-      case 24 where fileThere: action = model.fileLocked ? .unlockFile : .lockFile
+      case 22 where model.writable: action = .write(undecodable(meaning()))
+      case 23 where model.fileThere && !model.folderLocked: action = .remove
+      case 24 where model.fileThere: action = model.fileLocked ? .unlockFile : .lockFile
       case 25..<27 where model.folderExists: action = model.folderLocked ? .unlockFolder : .lockFolder
       case 27: action = model.fallbackLocked ? .unlockFallback : .lockFallback
       case 28: action = .relaunch

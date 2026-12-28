@@ -112,6 +112,13 @@ extension StoreOracle {
     }
 
     var unsaved: Bool { board.markdown != base.markdown }
+    var writable: Bool { folderExists && !folderLocked && !fileLocked && disk != .folder }
+    var fileThere: Bool {
+      switch disk {
+      case .text, .bytes, .undecodable: true
+      case .missing, .folder: false
+      }
+    }
 
     var view: StoreView {
       let file: FileView

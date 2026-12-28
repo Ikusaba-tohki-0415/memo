@@ -105,6 +105,23 @@ struct Calibration<O: Oracle> {
   let answer: Wrong
 }
 
+extension Calibration.Wrong {
+  static func answers(_ change: @escaping @MainActor (O.Value) -> O.Value) -> Self {
+    .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: change($0.value)) } }
+  }
+}
+
+extension Calibration.Wrong where O.Checkpoint == Step {
+  static func answersToActions(_ change: @escaping @MainActor (O.Setup, O.Action, O.Value) -> O.Value) -> Self {
+    .trace { history, observed in
+      observed.map { seen in
+        guard case .action(let index) = seen.checkpoint else { return seen }
+        return Observed(checkpoint: seen.checkpoint, value: change(history.setup, history.actions[index], seen.value))
+      }
+    }
+  }
+}
+
 @MainActor
 protocol Oracle {
   associatedtype Setup

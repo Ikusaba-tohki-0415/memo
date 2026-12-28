@@ -116,12 +116,30 @@ extension DrawingNoteOracle {
     }
   }
 
+  enum DeskTag: String, CaseIterable {
+    case untitledFirst = "a save lands in the untitled first section"
+    case titled = "a save lands in a titled section"
+    case notLast = "a save aimed at a section other than the last"
+    case gone = "a save aimed at a gone section lands in the last one"
+    case second = "a second save in the same second gets -2"
+    case third = "a third save in the same second gets -3"
+    case later = "a save in a later second gets a new stamp"
+    case nextDay = "a stamp rolls over into the next day"
+    case nextYear = "a stamp rolls over into the next year"
+    case leapDay = "a stamp on a leap day"
+    case undone = "undo takes a saved note out and keeps its file"
+    case redone = "redo puts a saved note back"
+    case redoCleared = "a save after undo ends the redo history"
+    case nothing = "nothing to reference adds no note"
+    case written = "the notes file is written after a save"
+  }
+
   struct DeskModel {
     var shelves: [Shelf]
     var folder: [String: FolderFile] = [:]
     var past: [[Shelf]] = []
     var future: [[Shelf]] = []
-    var tags: Set<String> = []
+    var tags: Set<DeskTag> = []
 
     var view: DeskView { DeskView(shelves: shelves, folder: folder, answer: .none) }
 
@@ -135,45 +153,45 @@ extension DrawingNoteOracle {
           attempt += 1
           name = "\(when.stem)-\(attempt).png"
         }
-        if attempt == 2 { tags.insert("a second save in the same second gets -2") }
-        if attempt >= 3 { tags.insert("a third save in the same second gets -3") }
-        if folder.keys.contains(where: { $0.hasPrefix("Drawing-") && !$0.hasPrefix(when.stem) }) { tags.insert("a save in a later second gets a new stamp") }
-        if when.day != moment.day { tags.insert("a stamp rolls over into the next day") }
-        if when.year != moment.year { tags.insert("a stamp rolls over into the next year") }
-        if when.month == 2, when.day == 29 { tags.insert("a stamp on a leap day") }
+        if attempt == 2 { tags.insert(.second) }
+        if attempt >= 3 { tags.insert(.third) }
+        if folder.keys.contains(where: { $0.hasPrefix("Drawing-") && !$0.hasPrefix(when.stem) }) { tags.insert(.later) }
+        if when.day != moment.day { tags.insert(.nextDay) }
+        if when.year != moment.year { tags.insert(.nextYear) }
+        if when.month == 2, when.day == 29 { tags.insert(.leapDay) }
         folder[name] = .picture(picture)
         let target: Int
         switch aim {
         case .section(let index):
           target = index
-          tags.insert(index == 0 ? "a save lands in the untitled first section" : "a save lands in a titled section")
-          if index != shelves.count - 1 { tags.insert("a save aimed at a section other than the last") }
+          tags.insert(index == 0 ? .untitledFirst : .titled)
+          if index != shelves.count - 1 { tags.insert(.notLast) }
         case .gone:
           target = shelves.count - 1
-          tags.insert("a save aimed at a gone section lands in the last one")
+          tags.insert(.gone)
         }
-        if !future.isEmpty { tags.insert("a save after undo ends the redo history") }
+        if !future.isEmpty { tags.insert(.redoCleared) }
         past.append(shelves)
         future = []
         shelves[target].notes.append("![](attachments/\(name))")
         return (.saved(names: [name], note: .at(section: target, index: shelves[target].notes.count - 1)), .placed)
       case .saveNothing:
-        tags.insert("nothing to reference adds no note")
+        tags.insert(.nothing)
         return (.saved(names: [], note: nil), .nothing)
       case .undo:
         guard let previous = past.popLast() else { return (.none, .history) }
-        tags.insert("undo takes a saved note out and keeps its file")
+        tags.insert(.undone)
         future.append(shelves)
         shelves = previous
         return (.none, .history)
       case .redo:
         guard let next = future.popLast() else { return (.none, .history) }
-        tags.insert("redo puts a saved note back")
+        tags.insert(.redone)
         past.append(shelves)
         shelves = next
         return (.none, .history)
       case .flush:
-        if !folder.isEmpty { tags.insert("the notes file is written after a save") }
+        if !folder.isEmpty { tags.insert(.written) }
         return (.written(shelves), .written)
       }
     }
@@ -363,13 +381,7 @@ enum DrawingNoteOracle: Oracle {
   }
 
   static var states: [DeclaredState<NoteDesk, DrawingSave>] {
-    [
-      "a save lands in the untitled first section", "a save lands in a titled section", "a save aimed at a section other than the last",
-      "a save aimed at a gone section lands in the last one", "a second save in the same second gets -2", "a third save in the same second gets -3",
-      "a save in a later second gets a new stamp", "a stamp rolls over into the next day", "a stamp rolls over into the next year", "a stamp on a leap day",
-      "undo takes a saved note out and keeps its file", "redo puts a saved note back", "a save after undo ends the redo history",
-      "nothing to reference adds no note", "the notes file is written after a save",
-    ].map { name in DeclaredState(name: name) { replay($0).tags.contains(name) } }
+    DeskTag.allCases.map { tag in DeclaredState(name: tag.rawValue) { replay($0).tags.contains(tag) } }
   }
 
   static var calibrations: [Calibration<DrawingNoteOracle>] {

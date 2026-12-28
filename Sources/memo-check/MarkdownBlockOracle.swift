@@ -643,12 +643,7 @@ enum MarkdownBlockOracle: Oracle {
 
   static var calibrations: [Calibration<MarkdownBlockOracle>] {
     let blocks = { (change: @escaping ([MarkdownBlock]) -> [MarkdownBlock]) in
-      Calibration<MarkdownBlockOracle>.Wrong.trace { _, observed in
-        observed.map { point in
-          guard case .blocks(let parsed) = point.value else { return point }
-          return Observed(checkpoint: point.checkpoint, value: .blocks(change(parsed)))
-        }
-      }
+      Calibration<MarkdownBlockOracle>.Wrong.answers { view in if case .blocks(let parsed) = view { .blocks(change(parsed)) } else { view } }
     }
     return [
       Calibration(law: .paragraphs, wrong: "a parser that trims the spaces off each paragraph line", answer: blocks { parsed in

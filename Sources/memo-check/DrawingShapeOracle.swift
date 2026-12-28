@@ -273,23 +273,20 @@ enum DrawingShapeOracle: Oracle {
   }
 
   static var calibrations: [Calibration<DrawingShapeOracle>] {
-    func readings(_ change: @escaping (ShapeReading) -> ShapeReading) -> Calibration<DrawingShapeOracle>.Wrong {
-      .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: change($0.value)) } }
-    }
-    return [
-      Calibration(law: .reach, wrong: "a distance that keeps the half line width", answer: readings {
+    [
+      Calibration(law: .reach, wrong: "a distance that keeps the half line width", answer: .answers {
         if case .reach(let distance) = $0 { .reach(distance + OwnerDrawing.half) } else { $0 }
       }),
-      Calibration(law: .bounds, wrong: "bounds without the line width", answer: readings {
+      Calibration(law: .bounds, wrong: "bounds without the line width", answer: .answers {
         if case .bounds(let box) = $0 { .bounds(CGRect(x: box.minX + 1.5, y: box.minY + 1.5, width: box.width - 3, height: box.height - 3)) } else { $0 }
       }),
       Calibration(law: .moves, wrong: "a move that drops the vertical part of the delta", answer: .driver { history, _, observe in
         drive(history, moving: { $0.translated(by: CGVector(dx: $1.dx, dy: 0)) }, observe)
       }),
-      Calibration(law: .worthKeeping, wrong: "every shape counted worth keeping", answer: readings {
+      Calibration(law: .worthKeeping, wrong: "every shape counted worth keeping", answer: .answers {
         if case .worthKeeping = $0 { .worthKeeping(true) } else { $0 }
       }),
-      Calibration(law: .textLines, wrong: "text one line taller than its lines", answer: readings {
+      Calibration(law: .textLines, wrong: "text one line taller than its lines", answer: .answers {
         if case .lines(let tall, let wider) = $0 { .lines(tall: tall + 1, wider: wider) } else { $0 }
       }),
     ]

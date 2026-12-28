@@ -267,11 +267,9 @@ enum PanelFocusOracle: Oracle {
       Calibration(law: .movedFocus, wrong: "every list click takes the keyboard to the list", answer: .driver { history, _, observe in
         drive(history, afterClick: { focus, click, _ in click == .list ? .list : focus }, observe)
       }),
-      Calibration(law: .field, wrong: "a rename reported as the note editor", answer: .trace { _, observed in
-        observed.map { point in
-          guard case .rename = point.value.focus else { return point }
-          return Observed(checkpoint: point.checkpoint, value: PanelFocusView(focus: point.value.focus, field: .noteEditor, isEditing: true))
-        }
+      Calibration(law: .field, wrong: "a rename reported as the note editor", answer: .answers { view in
+        guard case .rename = view.focus else { return view }
+        return PanelFocusView(focus: view.focus, field: .noteEditor, isEditing: true)
       }),
     ]
   }

@@ -333,15 +333,12 @@ enum VisibleBoardOracle: Oracle {
   }
 
   static var calibrations: [Calibration<VisibleBoardOracle>] {
-    func each(_ change: @escaping (VisibleBoardView) -> VisibleBoardView) -> Calibration<VisibleBoardOracle>.Wrong {
-      .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: change($0.value)) } }
-    }
-    return [
-      Calibration(law: .sections, wrong: "a panel that drops empty sections", answer: each { view in
+    [
+      Calibration(law: .sections, wrong: "a panel that drops empty sections", answer: .answers { view in
         guard case .shown(let sections, let notes, let hidden) = view else { return view }
         return .shown(sections.filter { !$0.notes.isEmpty }, notes: notes, hiddenDone: hidden)
       }),
-      Calibration(law: .notes, wrong: "each section's notes listed bottom up", answer: each { view in
+      Calibration(law: .notes, wrong: "each section's notes listed bottom up", answer: .answers { view in
         guard case .shown(let sections, _, let hidden) = view else { return view }
         let flipped = sections.map { SectionSketch(title: $0.title, notes: $0.notes.reversed()) }
         return .shown(flipped, notes: flipped.flatMap(\.notes).map(\.text), hiddenDone: hidden)
@@ -349,11 +346,11 @@ enum VisibleBoardOracle: Oracle {
       Calibration(law: .hiddenCount, wrong: "a hidden count of every done note, found by the search or not", answer: .driver { history, _, observe in
         drive(history, hiddenDone: { _, board, showDone in VisibleBoard(board: board, query: "", showDone: showDone).hiddenDoneCount }, neighbor: { $0.neighbor(after: $1) }, observe)
       }),
-      Calibration(law: .lookup, wrong: "places counted from one", answer: each { view in
+      Calibration(law: .lookup, wrong: "places counted from one", answer: .answers { view in
         guard case .lookup(let contains, let index, let text, let section) = view else { return view }
         return .lookup(contains: contains, index: index.map { $0 + 1 }, text: text, section: section)
       }),
-      Calibration(law: .ordered, wrong: "ordered bottom up", answer: each { view in
+      Calibration(law: .ordered, wrong: "ordered bottom up", answer: .answers { view in
         if case .ordered(let texts) = view { .ordered(texts.reversed()) } else { view }
       }),
       Calibration(law: .neighbor, wrong: "the cursor goes to the first note left", answer: .driver { history, _, observe in
