@@ -13,16 +13,12 @@ private final class Events: @unchecked Sendable {
 /// does not hang the run.
 private func soon<T: Sendable>(_ operation: @escaping @Sendable () async -> T) -> T? {
   let ended = DispatchSemaphore(value: 0)
-  let given = Given<T>()
+  let given = Box<T>()
   Task.detached {
     given.value = await operation()
     ended.signal()
   }
   return ended.wait(timeout: .now() + 5) == .success ? given.value : nil
-}
-
-private final class Given<T>: @unchecked Sendable {
-  var value: T?
 }
 
 /// An actor that starts work and cancels it, as the main actor does for Ask.
