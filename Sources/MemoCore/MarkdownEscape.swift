@@ -4,11 +4,11 @@ import Foundation
 /// `<` and `&` are left alone.
 public enum MarkdownEscape {
   /// Escapes one line, or the middle of a line when `atLineStart` is false. A ~ strikes text through with another ~
-  /// anywhere in its paragraph, across line breaks and styles. `paragraph` is all the text the card parses with `text`,
-  /// and is `text` alone when left out.
-  public static func text(_ text: String, atLineStart: Bool = true, paragraph: String? = nil) -> String {
+  /// anywhere in its paragraph, across line breaks and styles. `canStrike` is `hasTildePair` of all the text the card
+  /// parses with `text`, and of `text` alone when left out.
+  public static func text(_ text: String, atLineStart: Bool = true, canStrike: Bool? = nil) -> String {
     let characters = Array(text)
-    let canStrike = (paragraph ?? text).filter { $0 == "~" }.count >= 2
+    let canStrike = canStrike ?? hasTildePair(text)
     var output = ""
     for (index, character) in characters.enumerated() {
       let previous = index > 0 ? characters[index - 1] : nil
@@ -36,8 +36,8 @@ public enum MarkdownEscape {
     var output: [String] = []
     var paragraph: [String] = []
     func endParagraph() {
-      let whole = paragraph.joined(separator: "\n")
-      output += paragraph.map { Self.text($0, paragraph: whole) }
+      let canStrike = hasTildePair(paragraph.joined(separator: "\n"))
+      output += paragraph.map { Self.text($0, canStrike: canStrike) }
       paragraph = []
     }
     for line in text.normalizedNewlines.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
@@ -50,6 +50,10 @@ public enum MarkdownEscape {
     }
     endParagraph()
     return output.joined(separator: "\n")
+  }
+
+  static func hasTildePair(_ paragraph: String) -> Bool {
+    paragraph.lazy.filter { $0 == "~" }.prefix(2).count == 2
   }
 
   /// A line that starts a heading, quote, list, thematic break or setext underline gets its marker escaped.

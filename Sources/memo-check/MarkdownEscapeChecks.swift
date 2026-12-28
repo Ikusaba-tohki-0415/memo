@@ -19,4 +19,10 @@ func checkMarkdownEscape() {
     expectEqual(HTMLToMarkdown.convert(testCase.html), testCase.markdown, testCase.label)
   }
   expectEqual(CaptureText.markdown(html: nil, plain: "2*3*4\n# c"), "2\\*3\\*4\n\\# c", "plain-text captures are escaped too")
+
+  let clock = ContinuousClock()
+  let start = clock.now
+  let escaped = MarkdownEscape.lines(Array(repeating: "10~12", count: 20_000).joined(separator: "\n"))
+  check(clock.now - start < .seconds(2), "a paragraph of 20,000 lines is escaped within two seconds")
+  check(escaped.hasSuffix("\n10\\~12"), "the last of 20,000 lines still sees the tildes of its paragraph")
 }
