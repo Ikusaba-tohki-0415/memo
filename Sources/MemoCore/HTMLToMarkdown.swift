@@ -2,12 +2,15 @@ import Foundation
 
 /// Converts clipboard HTML (Chrome, Safari, Electron) into Markdown for a note.
 public enum HTMLToMarkdown {
-  public static func convert(_ html: String) -> String {
-    guard !html.allSatisfy(\.isWhitespace) else { return "" }
-    guard let body = parseBody(html) else { return plainText(html) }
+  public static func convert(_ html: String) -> String { read(html).markdown }
+
+  /// `parsed` is false when the HTML could not be read and its text without the tags stands in.
+  static func read(_ html: String) -> (markdown: String, parsed: Bool) {
+    guard !html.allSatisfy(\.isWhitespace) else { return ("", true) }
+    guard let body = parseBody(html) else { return (plainText(html), false) }
     var builder = Builder()
     builder.walk(children: body, Style())
-    return renderBlocks(builder.finish(), tight: false).trimmingCharacters(in: .whitespacesAndNewlines)
+    return (renderBlocks(builder.finish(), tight: false).trimmingCharacters(in: .whitespacesAndNewlines), true)
   }
 
   /// libxml2 only knows HTML 4 and drops tags it does not know, so HTML 5 block containers become `div` first.

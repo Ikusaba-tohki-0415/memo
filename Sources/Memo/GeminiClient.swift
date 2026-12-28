@@ -1,5 +1,6 @@
 import Foundation
 import MemoCore
+import MemoEvents
 
 /// Asks Gemini for the next answer in a conversation. `MEMO_GEMINI_URL` points it at a fake server in e2e runs.
 enum GeminiClient {
@@ -15,9 +16,21 @@ enum GeminiClient {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = Gemini.requestBody(conversation)
     return await Gemini.answer {
-      let (body, response) = try await load(request)
-      let http = response as? HTTPURLResponse
-      return (http?.statusCode ?? 0, body, http?.value(forHTTPHeaderField: "Retry-After"))
+      let start = ContinuousClock.now
+      do {
+        let (body, response) = try await load(request)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        let outcome: Outcome = status == 200 ? .ok : .failed(.httpStatus, SystemCode(.http, status))
+        Events.record(.askRequest, outcome, since: start)
+        return (status, body, http?.value(forHTTPHeaderField: "Retry-After"))
+      } catch {
+        let cause = error as NSError
+        let code = cause.domain == NSURLErrorDomain ? SystemCode(.url, cause.code) : SystemCode(error)
+        let outcome: Outcome = Task.isCancelled ? .skipped(.cancelled) : .failed(.network, code)
+        Events.record(.askRequest, outcome, since: start)
+        throw error
+      }
     }
   }
 

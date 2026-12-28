@@ -10,10 +10,11 @@ parts="$root/tests/cloud/selection"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 library=(-swift-version 6 -emit-module -emit-library)
+. "$root/tests/cloud/events.sh"
 
 swiftc "${library[@]}" -module-name AppKit -o "$work/libAppKit.so" "$parts/AppKit.swift" &
 appkit=$!
-swiftc "${library[@]}" -module-name MemoCore -o "$work/libMemoCore.so" \
+swiftc "${library[@]}" "${events[@]}" -module-name MemoCore -o "$work/libMemoCore.so" \
   "$core"/{CaptureRules,CaptureText,Chat,DoubleTap,FirstResult,MarkdownEscape,MarkdownItem,Model,Pasteboard}.swift "$parts/HTMLToMarkdown.swift" &
 memocore=$!
 wait "$appkit"
@@ -22,7 +23,7 @@ echo '@_exported import AppKit' > "$work/ApplicationServices.swift"
 swiftc "${library[@]}" -module-name ApplicationServices -I "$work" -L "$work" -lAppKit -o "$work/libApplicationServices.so" "$work/ApplicationServices.swift"
 
 {
-  printf 'import AppKit\nimport MemoCore\n\n@MainActor final class AskFlow {\n'
+  printf 'import AppKit\nimport MemoCore\nimport MemoEvents\n\n@MainActor final class AskFlow {\n'
   printf '  let ask = FakeAskPanel(), panel = FakePanel(), drawings = FakePanel(), prefs = FakePreferences()\n'
   printf '  var capturePaused = false\n\n'
   sed -n '/private func askAboutSelection() {/,/^  }$/p' "$app/AppController.swift" | sed 's/private func/func/'
@@ -30,7 +31,7 @@ swiftc "${library[@]}" -module-name ApplicationServices -I "$work" -L "$work" -l
 } > "$work/AskFlow.swift"
 grep -q 'func askAboutSelection' "$work/AskFlow.swift" || { echo "FAIL: AppController.swift has no askAboutSelection to check" >&2; exit 1; }
 
-swiftc -swift-version 6 -I "$work" -I "$parts/carbon" -L "$work" -lAppKit -lApplicationServices -lMemoCore -o "$work/check" \
+swiftc -swift-version 6 -I "$work" -I "$parts/carbon" "${events[@]}" -L "$work" -lAppKit -lApplicationServices -lMemoCore -o "$work/check" \
   "$app/Capture.swift" "$app/AskModel.swift" "$work/AskFlow.swift" "$parts/AppParts.swift" "$parts/main.swift" "$root/Sources/memo-check/Check.swift"
 all="selected empty late rewritten parsing own-copy rival rival-context first-second endless interrupted close-calls switched zero-range blank-report slow capture protected"
 read -ra parts_to_play <<< "${SELECTION_PARTS:-$all}"

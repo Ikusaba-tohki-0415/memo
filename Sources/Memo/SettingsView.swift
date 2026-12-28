@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import MemoCore
+import MemoEvents
 import ServiceManagement
 import SwiftUI
 
@@ -84,7 +85,10 @@ struct SettingsView: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .textSelection(.enabled)
-          Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }
+          Button("Reveal") {
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            Events.record(.notesReveal)
+          }
         }
       }
     }
@@ -111,20 +115,27 @@ struct SettingsView: View {
       try change()
       keyDraft = ""
       keyError = nil
+      Events.record(.apiKeyChange)
     } catch {
       keyError = "Could not change the key: \(error)"
+      let status = (error as? APIKey.KeychainError)?.status
+      Events.record(.apiKeyChange, .failed(.keychain, status.map { SystemCode(.osstatus, Int($0)) }))
     }
     keySaved = item.read() != nil
   }
 
   private func setLaunchAtLogin(_ enabled: Bool) {
+    var refusal: SystemCode?
     do {
       if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
       loginError = nil
     } catch {
       loginError = "macOS declined: \(error.localizedDescription)"
+      refusal = SystemCode(error)
     }
     launchAtLogin = SMAppService.mainApp.status == .enabled
+    // macOS can take the request without an error and still wait for the user's approval in System Settings.
+    Events.record(.loginItem, refusal == nil && launchAtLogin == enabled ? .ok : .failed(.loginItemRefused, refusal))
   }
 }
 
@@ -204,7 +215,7 @@ struct OnboardingView: View {
         Button(needsInputMonitoring ? "Open Input Monitoring Settings" : "Open Accessibility Settings") {
           // Asking again puts this build in the list when the owner has removed an earlier one's entry.
           if !needsInputMonitoring { AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
-          NSWorkspace.shared.open(needsInputMonitoring ? PrivacySettings.inputMonitoring : PrivacySettings.accessibility)
+          if needsInputMonitoring { PrivacySettings.openInputMonitoring() } else { PrivacySettings.openAccessibility() }
         }
         .keyboardShortcut(.defaultAction)
       }

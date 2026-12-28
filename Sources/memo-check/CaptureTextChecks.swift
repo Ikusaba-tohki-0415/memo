@@ -1,5 +1,6 @@
 import Foundation
 import MemoCore
+import MemoEvents
 
 private final class Results: @unchecked Sendable {
   private let lock = NSLock()
@@ -54,4 +55,29 @@ func checkCaptureText() {
   expectEqual(Set(results.all), [CaptureText.markdown(html: html, plain: nil)], "conversion gives the same result concurrently on background threads")
   expectEqual(results.all.count, 12, "every background conversion finished")
   checkFirstResult()
+  checkConversionEvents()
+}
+
+/// Each selection with HTML leaves one `memo.selection.convert`, also when the converter ends after its time ran out.
+private func checkConversionEvents() {
+  let folder = FileManager.default.temporaryDirectory.appending(path: "memo-convert-check-\(getpid())")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  Events.start(EventLog(folder: folder, version: "check"))
+  let tooLarge = String(repeating: "a", count: 4_000_001), slow = "<p>" + String(repeating: "<b>a</b> ", count: 20_000) + "</p>"
+  let done = DispatchSemaphore(value: 0)
+  Task.detached {
+    _ = await CaptureText.markdown(html: "<b>a</b>", plain: "a", within: 10)
+    _ = await CaptureText.markdown(html: nil, plain: "a", within: 10)
+    _ = await CaptureText.markdown(html: tooLarge, plain: "a", within: 10)
+    _ = await CaptureText.markdown(html: slow, plain: "a", within: 0)
+    try? await Task.sleep(for: .seconds(1))
+    done.signal()
+  }
+  done.wait()
+  Events.end()
+  let text = (try? String(contentsOf: folder.appending(path: OTLPLogFile.name), encoding: .utf8)) ?? ""
+  let kinds = text.split(separator: "\n").filter { $0.contains("memo.selection.convert") }.map { line in
+    ["conversion_timed_out", "too_large", "conversion_failed"].first { line.contains($0) } ?? (line.contains(#""stringValue":"ok""#) ? "ok" : "none")
+  }
+  expectEqual(kinds, ["ok", "too_large", "conversion_timed_out"], "each conversion is recorded once, with how it ended")
 }

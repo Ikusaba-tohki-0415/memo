@@ -1,4 +1,5 @@
 import Foundation
+import MemoEvents
 
 /// Turns what a capture copied into the text of one note.
 public enum CaptureText {
@@ -6,19 +7,33 @@ public enum CaptureText {
   /// Conversion takes about 0.25 s per MB of HTML. Past this size the plain text is used instead.
   static let maxHTMLBytes = 4_000_000
 
-  /// A page can stall the converter, so past `seconds` the escaped plain text stands in for the conversion.
+  /// A page can stall the converter, so past `seconds` the escaped plain text stands in for the conversion. That one is
+  /// recorded here, once: a converter that overruns still ends, and by then its result is no longer the user's.
   public static func markdown(html: String?, plain: String?, within seconds: TimeInterval) async -> String {
-    await firstResult(
-      within: seconds, fallback: { markdown(html: nil, plain: plain) }, work: { markdown(html: html, plain: plain) })
+    let start = ContinuousClock.now
+    let (text, outcome) = await firstResult(
+      within: seconds, fallback: { (markdown(html: nil, plain: plain), Outcome.failed(.conversionTimedOut)) },
+      work: { converted(html: html, plain: plain) })
+    if html != nil { Events.record(.htmlConvert, outcome, since: start) }
+    return text
   }
 
-  public static func markdown(html: String?, plain: String?) -> String {
-    var text = ""
-    if let html, html.utf8.count <= maxHTMLBytes {
-      text = HTMLToMarkdown.convert(html).trimmingCharacters(in: .whitespacesAndNewlines)
+  public static func markdown(html: String?, plain: String?) -> String { converted(html: html, plain: plain).text }
+
+  /// The note's text, and how converting `html` went.
+  private static func converted(html: String?, plain: String?) -> (text: String, outcome: Outcome) {
+    var text = "", outcome = Outcome.ok
+    if let html {
+      if html.utf8.count <= maxHTMLBytes {
+        let (markdown, parsed) = HTMLToMarkdown.read(html)
+        text = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !parsed { outcome = .failed(.conversionFailed) }
+      } else {
+        outcome = .failed(.tooLarge)
+      }
     }
     if text.isEmpty { text = MarkdownEscape.lines(plain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") }
-    return truncated(text)
+    return (truncated(text), outcome)
   }
 
   static func truncated(_ text: String) -> String {

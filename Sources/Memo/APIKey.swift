@@ -1,4 +1,5 @@
 import Foundation
+import MemoEvents
 import Security
 
 /// An API key kept as one generic password in the login keychain. It uses the file keychain, not the data protection
@@ -47,13 +48,25 @@ struct APIKey: Sendable {
     [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "api-key"]
   }
 
+  /// Nil also when the keychain refuses, which looks to the user like no key. The event log tells the two apart.
   func read() -> String? {
     var found: CFTypeRef?
     var match = query
     match[kSecReturnData] = true
     match[kSecMatchLimit] = kSecMatchLimitOne
-    guard SecItemCopyMatching(match as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
-    return Self.normalized(String(decoding: data, as: UTF8.self))
+    let status = SecItemCopyMatching(match as CFDictionary, &found)
+    let (key, outcome) = Self.result(of: status, found as? Data)
+    Events.record(.apiKeyRead, outcome)
+    return key
+  }
+
+  /// What a keychain read that ended with `status` and `data` gives, and what it is recorded as: the system's number only.
+  static func result(of status: OSStatus, _ data: Data?) -> (key: String?, outcome: Outcome) {
+    guard status != errSecItemNotFound else { return (nil, .skipped(.notSet)) }
+    guard status == errSecSuccess else { return (nil, .failed(.keychain, SystemCode(.osstatus, Int(status)))) }
+    guard let data else { return (nil, .failed(.undecodable)) }
+    let key = normalized(String(decoding: data, as: UTF8.self))
+    return (key, key == nil ? .skipped(.notSet) : .ok)
   }
 
   /// Saves `key` trimmed, replacing any saved one. A blank key deletes the saved one.

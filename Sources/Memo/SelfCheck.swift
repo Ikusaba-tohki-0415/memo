@@ -1,5 +1,7 @@
 import AppKit
 import MemoCore
+import MemoEvents
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -69,6 +71,7 @@ enum SelfCheck {
     checkLongMessage()
     checkTurnedPhotoTile(dir)
     checkHighlightDuringCapture()
+    checkAPIKeyResults()
     checkAPIKey()
     checkAskModel()
     // The panel the checks drive is not a nonactivating one, so it never takes the keyboard from the app in front.
@@ -171,6 +174,23 @@ enum SelfCheck {
     check(FailureNotice(.network("The request timed out.")).message == "The request timed out.", "a network failure shows its own message")
     for failure in [ChatFailure.rateLimited, .blocked("SAFETY")] {
       check(FailureNotice(failure).actions.isEmpty, "a \(failure) failure offers nothing to press")
+    }
+  }
+
+  /// What each answer of the keychain is recorded as, with the answer given here and no keychain read.
+  private static func checkAPIKeyResults() {
+    let key = Data("made-up".utf8)
+    let answers: [(OSStatus, Data?, String?, Outcome, String)] = [
+      (errSecSuccess, key, "made-up", .ok, "a key"),
+      (errSecItemNotFound, nil, nil, .skipped(.notSet), "no key"),
+      (errSecAuthFailed, nil, nil, .failed(.keychain, SystemCode(.osstatus, -25293)), "a refused read"),
+      (errSecInteractionNotAllowed, nil, nil, .failed(.keychain, SystemCode(.osstatus, -25308)), "a locked keychain"),
+      (errSecUserCanceled, nil, nil, .failed(.keychain, SystemCode(.osstatus, -128)), "a read the user declined"),
+      (errSecSuccess, nil, nil, .failed(.undecodable), "an answer that is no data"),
+    ]
+    for (status, data, expected, outcome, label) in answers {
+      let result = APIKey.result(of: status, data)
+      check(result.key == expected && result.outcome == outcome, "\(label) is recorded as \(outcome)")
     }
   }
 
