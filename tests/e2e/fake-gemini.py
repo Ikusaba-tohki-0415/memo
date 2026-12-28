@@ -1,8 +1,9 @@
 """A stand-in for Gemini's generateContent, for the Ask e2e: python3 -I tests/e2e/fake-gemini.py DIR
 
 Listens on 127.0.0.1 at a free port and writes the port to DIR/port. Every request is appended to DIR/requests.jsonl
-as {"path", "key", "body"}. It answers with a Markdown list, or, once, with a fault named by a file in DIR (one of
-FAULTS), which it then removes. Runs until killed.
+as {"path", "key", "body"}. It answers with a Markdown list, or with a fault from FAULTS that a file in DIR names:
+busy-once fails one request, and the server then removes the file; busy-on fails every request until the file is
+removed. Runs until killed.
 """
 
 import http.server
@@ -15,12 +16,12 @@ ANSWER = "Three points:\n\n- first point\n- second point\n- third point"
 # Each fault is the status and body a real failure of that kind gets from Gemini. None closes the connection with no
 # reply, as a dropped network does.
 FAULTS = {
-    "busy-once": (503, {"error": {"code": 503, "message": "The model is overloaded.", "status": "UNAVAILABLE"}}),
-    "quota-once": (429, {"error": {"code": 429, "message": "Resource has been exhausted.", "status": "RESOURCE_EXHAUSTED"}}),
-    "badkey-once": (400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT",
+    "busy": (503, {"error": {"code": 503, "message": "The model is overloaded.", "status": "UNAVAILABLE"}}),
+    "quota": (429, {"error": {"code": 429, "message": "Resource has been exhausted.", "status": "RESOURCE_EXHAUSTED"}}),
+    "badkey": (400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT",
                                     "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}]}}),
-    "blocked-once": (200, {"candidates": [{"content": {"role": "model", "parts": []}, "finishReason": "SAFETY"}]}),
-    "drop-once": None,
+    "blocked": (200, {"candidates": [{"content": {"role": "model", "parts": []}, "finishReason": "SAFETY"}]}),
+    "drop": None,
 }
 
 directory = sys.argv[1]
@@ -37,10 +38,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with open(os.path.join(directory, "requests.jsonl"), "a", encoding="utf-8") as log:
             log.write(json.dumps({"path": self.path, "key": self.headers.get("x-goog-api-key"), "body": body}) + "\n")
         for name, fault in FAULTS.items():
-            flag = os.path.join(directory, name)
-            if not os.path.exists(flag):
+            once = os.path.join(directory, name + "-once")
+            if os.path.exists(once):
+                os.remove(once)
+            elif not os.path.exists(os.path.join(directory, name + "-on")):
                 continue
-            os.remove(flag)
             if fault is None:
                 self.close_connection = True
             else:
