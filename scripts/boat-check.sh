@@ -69,6 +69,10 @@ then
     . "$root/tests/cloud/events.sh"
     cases+=("$root/Sources/memo-check/EventChecks.swift")
     cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--event-session" {
+  runEventSession(CommandLine.arguments[2], CommandLine.arguments[3])
+}
 checkEvents()
 SWIFT
   fi

@@ -1,6 +1,8 @@
 import Foundation
 import MemoEvents
 
+/// The event log, through the file it writes and `scripts/memo-events.py`, which reads it. Runs before the other checks:
+/// it counts what `Events` records, and theirs run the code that records.
 func checkEvents() {
   let base = FileManager.default.temporaryDirectory.appending(path: "memo-events-check-\(getpid())")
   try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -14,6 +16,11 @@ func checkEvents() {
   checkEventOutages(base.appending(path: "outages"))
   checkSystemCode(base.appending(path: "codes"))
   checkEventFolder()
+  checkEventReader(base.appending(path: "reader"))
+  checkDamagedLogs(base.appending(path: "damaged"))
+  checkQuestionQuery(base.appending(path: "questions"))
+  checkSessionStates(base.appending(path: "sessions"))
+  checkCrashReports(base.appending(path: "crashes"))
 }
 
 private func eventLog(_ folder: URL, maxBytes: Int = OTLPLogFile.defaultMaxBytes) -> EventLog {
@@ -171,6 +178,10 @@ private func checkEventRotation(_ folder: URL) {
   check(sizes.allSatisfy { $0 > 0 && $0 <= maxBytes }, "neither log file passes its cap (\(sizes))")
   let kept = sequence(folder, OTLPLogFile.previousName) + sequence(folder)
   check(sizes[0] > maxBytes - 1000 && kept == Array((kept.first ?? 0)...300), "rotation keeps the newest events, a full file of them, in order")
+  let (status, answer, _) = reader(["check"], folder)
+  check(status == 0 && answer["ok"] as? Bool == true, "memo-events.py does not call events dropped by rotation lost")
+  let session = (reader(["sessions"], folder).answer["sessions"] as? [[String: Any]])?.first
+  check(session?["truncated"] as? Bool == true, "and marks their session truncated")
 }
 
 /// Whether `work` returns within 2 s. Off this thread, so that a writer that waits for ever fails the check, not the run.
@@ -294,7 +305,333 @@ private func checkEventFolder() {
   expectEqual(path([:]), home + "/Library/Logs/MEMO", "the user's log is in ~/Library/Logs/MEMO")
 }
 
+// memo-events.py
+
+/// Runs `scripts/memo-events.py` on the log in `folder`.
+private func reader(_ arguments: [String], _ folder: URL) -> (status: Int32, answer: [String: Any], text: String) {
+  let python = Process()
+  let out = Pipe()
+  python.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+  python.arguments = ["python3", "-I", repoRoot.appending(path: "scripts/memo-events.py").path] + arguments
+  python.environment = ["PATH": "/usr/bin:/bin", "MEMO_LOG_DIR": folder.path]
+  python.standardOutput = out
+  python.standardError = FileHandle.nullDevice
+  guard (try? python.run()) != nil else { return (-1, [:], "") }
+  let data = out.fileHandleForReading.readDataToEndOfFile()
+  python.waitUntilExit()
+  return (python.terminationStatus, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:], String(decoding: data, as: UTF8.self))
+}
+
+/// JSON with its keys in order, to compare an answer with the one written in a check.
+private func canonical(_ value: Any?) -> String {
+  let data = value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .withoutEscapingSlashes]) }
+  return data.map { String(decoding: $0, as: UTF8.self) } ?? "nothing"
+}
+
+private func expectAnswer(_ actual: Any?, _ json: String, _ label: String) {
+  expectEqual(canonical(actual), canonical(try? JSONSerialization.jsonObject(with: Data(json.utf8))), label)
+}
+
+/// One OTLP line, `second` seconds after 2027-01-15 08:00 UTC. Written here and not by EventLog, so that its times and
+/// durations are known.
+private func otlp(_ session: String, _ seq: Int, _ event: String, at second: Double, pid: Int = 99_999_999, _ more: [String: Any] = [:], trace: String? = nil) -> String {
+  func attributes(_ values: [String: Any]) -> [[String: Any]] {
+    values.map { key, value in
+      let typed: [String: Any] = value is Int ? ["intValue": "\(value)"] : value is Double ? ["doubleValue": value] : ["stringValue": value]
+      return ["key": key, "value": typed]
+    }
+  }
+  let own = ["session.id": session, "memo.seq": seq, "memo.outcome": "ok"].merging(more) { $1 }
+  var record: [String: Any] = ["timeUnixNano": "\(Int((1_800_000_000 + second) * 1000))000000", "eventName": event, "attributes": attributes(own)]
+  if let trace { (record["traceId"], record["spanId"]) = (trace, String(trace.prefix(16))) }
+  let app: [String: Any] = ["service.version": "0.1.0", "vcs.ref.head.revision": "r1", "os.version": "14.7.0", "process.pid": pid]
+  let scopeLogs: [String: Any] = ["scope": ["name": "memo.events"], "logRecords": [record]]
+  let resourceLogs: [String: Any] = ["resource": ["attributes": attributes(app)], "scopeLogs": [scopeLogs]]
+  return canonical(["resourceLogs": [resourceLogs]])
+}
+
 private func writeLog(_ lines: [String], _ folder: URL, _ name: String = OTLPLogFile.name) {
   try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: folder.appending(path: name))
+}
+
+private func checkEventReader(_ folder: URL) {
+  let failed: [String: Any] = [
+    "memo.outcome": "failed", "error.type": "unwritable", "memo.error.domain": "posix", "memo.error.code": 28, "memo.duration_ms": 100.5,
+  ]
+  // A ends but lost event 6. B, on the same pid, never ends. The files are read older first.
+  writeLog([
+    otlp("A", 1, "session.start", at: 0), otlp("A", 2, "memo.notes.save", at: 1, ["memo.duration_ms": 10.5]),
+    otlp("A", 3, "memo.notes.save", at: 2, ["memo.duration_ms": 30.5]),
+  ], folder, OTLPLogFile.previousName)
+  writeLog([
+    otlp("A", 4, "memo.notes.save", at: 3, ["memo.duration_ms": 20.5]), otlp("A", 5, "memo.notes.save", at: 4, failed), "{\"resourceLogs\":",
+    otlp("A", 7, "memo.capture", at: 5, ["memo.outcome": "skipped", "memo.skip_reason": "paused"]), otlp("A", 8, "session.end", at: 6),
+    otlp("B", 1, "session.start", at: 3600), otlp("B", 2, "memo.capture", at: 3601), otlp("B", 3, "memo.surprise", at: 3602),
+  ], folder)
+
+  let summary = reader(["summary"], folder)
+  let save = (summary.answer["events"] as? [[String: Any]])?.first { $0["event"] as? String == "memo.notes.save" }
+  expectAnswer(save, """
+    {"event": "memo.notes.save", "total": 4, "ok": 3, "skipped": 0, "failed": 1, "failure_rate": 0.25, "timed": 4, "p50_ms": 20.5,
+     "p95_ms": 100.5, "max_ms": 100.5, "first": "2027-01-15T08:00:01.000Z", "last": "2027-01-15T08:00:04.000Z"}
+    """, "summary counts outcomes and ranks durations")
+  check(summary.status == 0 && summary.answer["invalid_lines"] as? Int == 1, "a line that is not JSON is counted and does not stop the tool")
+  expectAnswer(reader(["errors"], folder).answer["errors"], """
+    [{"event": "memo.notes.save", "error_type": "unwritable", "error_domain": "posix", "error_code": 28, "count": 1,
+      "first": "2027-01-15T08:00:04.000Z", "last": "2027-01-15T08:00:04.000Z", "sessions": ["A"], "revisions": ["r1"]}]
+    """, "errors groups failures with their sessions and revisions")
+  expectAnswer(reader(["sessions"], folder).answer["sessions"], """
+    [{"session": "A", "state": "ended", "start": "2027-01-15T08:00:00.000Z", "end": "2027-01-15T08:00:06.000Z", "pid": 99999999,
+      "version": "0.1.0", "revision": "r1", "events": 7, "failures": 1, "last_event": "session.end", "truncated": false, "expected": 8,
+      "missing": 1, "missing_ranges": [[6, 6]], "duplicates": 0, "out_of_order": 0},
+     {"session": "B", "state": "unclean", "start": "2027-01-15T09:00:00.000Z", "end": "2027-01-15T09:00:02.000Z", "pid": 99999999,
+      "version": "0.1.0", "revision": "r1", "events": 3, "failures": 0, "last_event": "memo.surprise", "truncated": false, "expected": 3,
+      "missing": 0, "missing_ranges": [], "duplicates": 0, "out_of_order": 0}]
+    """, "sessions finds the lost event and the session that never ended")
+
+  func problems(_ arguments: [String]) -> (Int32, [String]) {
+    let (status, answer, _) = reader(["check"] + arguments, folder)
+    return (status, (answer["problems"] as? [[String: Any]] ?? []).compactMap { $0["problem"] as? String }.sorted())
+  }
+  let all = problems([]), allowed = problems(["--allow-failures"]), later = problems(["--since", "2027-01-15T09:00:00Z", "--allow-failures"])
+  check(all.0 == 1 && all.1 == ["failed", "invalid_lines", "missing_events", "unclean_session", "unknown_name"], "check finds every kind of problem (\(all))")
+  check(allowed.1 == ["invalid_lines", "missing_events", "unclean_session", "unknown_name"], "check --allow-failures leaves out failures only")
+  check(later.1 == ["unclean_session", "unknown_name"], "--since leaves out the session before it")
+  let coverage = reader(["coverage"], folder).answer["operations"] as? [String: [String]]
+  expectEqual(coverage?["seen"], ["session.start", "session.end", "memo.capture", "memo.notes.save"], "coverage lists the operations seen")
+  expectEqual(Set((coverage?["seen"] ?? []) + (coverage?["unseen"] ?? [])), Set(MemoEvents.Operation.allCases.map(\.rawValue)), "coverage reads every operation from Event.swift")
+  let reasons = reader(["coverage"], folder).answer["skip_reasons"] as? [String: [String]]
+  expectEqual(Set((reasons?["seen"] ?? []) + (reasons?["unseen"] ?? [])), Set(SkipReason.allCases.map(\.rawValue)), "and every skip reason, some declared on one line")
+
+  expectAnswer(reader(["sql", "SELECT session, count(*) AS n FROM events GROUP BY session ORDER BY session"], folder).answer["rows"],
+    #"[{"session": "A", "n": 7}, {"session": "B", "n": 3}]"#, "sql answers rows as objects")
+  expectEqual(reader(["sql", "SELECT a.seq, b.seq FROM events a, events b"], folder).status, 2, "sql refuses two columns of one name, which an object cannot hold")
+  for write in ["DELETE FROM events", "ATTACH '\(folder.path)/other.db' AS other", "PRAGMA user_version = 1", "SELECT 1; SELECT 2"] {
+    check(reader(["sql", write], folder).status == 2, "sql refuses \(write.prefix(6))")
+  }
+  let last = reader(["tail", "2"], folder).answer["events"] as? [[String: Any]]
+  expectEqual(last?.map { $0["event"] as? String }, ["memo.capture", "memo.surprise"], "tail shows the newest events, newest last")
+  let recent = reader(["check", "--since", "2027-01-15T09:00:00Z"], folder).answer["problems"] as? [[String: Any]]
+  check(recent?.contains { $0["problem"] as? String == "invalid_lines" } == false, "--since leaves out a broken line from before it")
+  expectEqual(reader(["summary"], folder.appending(path: "none")).status, 2, "a folder without a log is no answer")
+}
+
+/// A log the app wrote, damaged in one place at a time. On 2026-12-28 `check` passed a line twice, two lines swapped and
+/// an unknown outcome, so its numbers could not be trusted. What MEMO itself can leave must still pass.
+private func checkDamagedLogs(_ folder: URL) {
+  func written(_ name: String) -> [String] {
+    let place = folder.appending(path: name), log = eventLog(place)
+    log.record(Event(.sessionStart))
+    for number in 1...12 { log.record(Event(.noteEdit, number == 2 ? .failed(.unwritable) : .ok)) }
+    log.record(Event(.sessionEnd))
+    return String(decoding: contents(place), as: UTF8.self).split(separator: "\n").map(String.init)
+  }
+  func moved(_ line: String, hours: Int) -> String {
+    line.replacing(/"timeUnixNano":"(\d+)"/) { "\"timeUnixNano\":\"\(Int($0.output.1)! + hours * 3_600_000_000_000)\"" }
+  }
+  let log = written("log"), other = written("other")
+  guard log.count == 14, other.count == 14 else { return check(false, "a run of 14 events is 14 lines") }
+  /// What both kinds of `check` find, the recorded failure aside, or nil when their exit does not say so.
+  func found(_ lines: some Sequence<String>, older: some Sequence<String> = [String](), _ options: [String] = []) -> [String]? {
+    let place = folder.appending(path: "changed")
+    try? FileManager.default.removeItem(at: place)
+    if !Array(older).isEmpty { writeLog(Array(older), place, OTLPLogFile.previousName) }
+    writeLog(Array(lines), place)
+    let answers = [["--allow-failures"], []].map { extra in
+      let (status, answer, _) = reader(["check"] + extra + options, place)
+      let names = (answer["problems"] as? [[String: Any]] ?? []).map { "\($0["problem"] ?? "") \($0["count"] ?? $0["missing"] ?? "")" }
+      return (status, names.filter { !$0.hasPrefix("failed") }, names.count)
+    }
+    return answers[0].1 == answers[1].1 && answers.allSatisfy { ($0.0 == 1) == ($0.2 > 0) } ? answers[0].1 : nil
+  }
+  expectEqual(found(log), [], "a log as MEMO wrote it has no problem")
+  expectEqual(found(log[..<3] + [log[2]] + log[3...]), ["duplicate_events 1"], "check finds a line that is there twice")
+  expectEqual(found(log + log), ["duplicate_events 14"], "and a whole run that is, though every number is there")
+  expectEqual(found(log[6...], older: log[...6]), ["duplicate_events 1"], "and a line on both sides of a rotation")
+  expectEqual(found(log[..<2] + [log[3], log[2]] + log[4...]), ["out_of_order 1"], "check finds two lines that changed places")
+  let mystery = log[2].replacing(#""memo.outcome","value":{"stringValue":"failed""#, with: #""memo.outcome","value":{"stringValue":"mystery""#)
+  check(mystery != log[2], "line 3 can be given another outcome")
+  expectEqual(found(log[..<2] + [mystery] + log[3...]), ["unknown_name 1"], "check finds an outcome that is not ok, skipped or failed")
+  expectEqual(found(log[..<2] + log[3...]), ["missing_events 1"], "a line that is gone is a lost event and nothing else")
+
+  expectEqual(found(log[7...], older: log[..<7]), [], "a rotation is no problem")
+  expectEqual(found(zip(log, other).flatMap { [$0, $1] }), [], "nor are two runs that wrote by turns, with the same numbers")
+  expectEqual(found(log[..<5] + log[5...].map { moved($0, hours: -1) }), [], "nor is a clock set back, since the numbers go on")
+
+  let soon = (Date().addingTimeInterval(1800)).formatted(.iso8601)
+  let glimpse = log[..<2] + [moved(log[3], hours: 1)] + log[4...]
+  expectEqual(found(glimpse, ["--since", soon]), ["missing_events 1"], "--since takes in a run with one event in the time, though its last one is older")
+  expectEqual(found(log, ["--since", soon]), ["no_events "], "and leaves out a run with none")
+}
+
+/// The query in the memo-events skill, run as it is written there, on questions that went each way and on older lines.
+private func checkQuestionQuery(_ folder: URL) {
+  func id(_ digit: String) -> String { String(repeating: digit, count: 32) }
+  func failed(_ kind: String) -> [String: Any] { ["memo.outcome": "failed", "error.type": kind] }
+  let request = "memo.ask.request", answer = "memo.ask.answer"
+  writeLog([
+    otlp("A", 1, "session.start", at: 0), otlp("A", 2, answer, at: 1, failed("busy")),
+    // Question 1 recovers while question 2, asked in between, fails for good.
+    otlp("A", 3, request, at: 2, failed("busy"), trace: id("1")), otlp("A", 4, request, at: 3, failed("network"), trace: id("2")),
+    otlp("A", 5, request, at: 4, failed("network"), trace: id("1")), otlp("A", 6, request, at: 5, failed("network"), trace: id("2")),
+    otlp("A", 7, request, at: 6, trace: id("1")), otlp("A", 8, answer, at: 7, failed("network"), trace: id("2")),
+    otlp("A", 9, answer, at: 8, trace: id("1")),
+    otlp("A", 10, request, at: 9, trace: id("3")), otlp("A", 11, answer, at: 10, trace: id("3")),
+    otlp("A", 12, answer, at: 11, failed("no_key"), trace: id("4")), otlp("A", 13, request, at: 12, failed("busy"), trace: id("5")),
+    otlp("A", 14, answer, at: 13, trace: id("0")), otlp("A", 15, answer, at: 14, trace: "not an id"), otlp("A", 16, answer, at: 15, trace: id("A")),
+    otlp("A", 17, "session.end", at: 16),
+  ], folder)
+  let text = (try? String(contentsOf: repoRoot.appending(path: ".claude/skills/memo-events/SKILL.md"), encoding: .utf8)) ?? ""
+  guard let query = text.firstMatch(of: /```sql\n([^`]*)```/)?.output.1 else { return check(false, "the skill has a query for questions") }
+  let rows = reader(["sql", String(query)], folder).answer["rows"] as? [[String: Any]] ?? []
+  let found = rows.map { row in
+    ["requests", "failed_requests", "request_errors", "answer_error", "result"].map { "\(row[$0].flatMap { $0 is NSNull ? nil : $0 } ?? "-")" }.joined(separator: " ")
+  }
+  expectEqual(found, [
+    "3 2 busy,network - recovered", "2 2 network,network network failed", "1 0 - - answered", "0 0 - no_key failed", "1 1 busy - no answer recorded", "0 0 - - answered",
+  ], "the skill's query tells a recovery from a failure the user saw, question by question")
+  expectEqual(rows.last?["trace_id"] as? String, id("a"), "an id in capitals is read as the same id")
+  let later = folder.appending(path: "cut"), took: [String: Any] = ["memo.duration_ms": 6000.0]
+  writeLog([
+    otlp("A", 1, "session.start", at: 0), otlp("A", 2, request, at: 2, failed("busy"), trace: id("1")), otlp("A", 3, request, at: 6, trace: id("1")),
+    otlp("A", 4, answer, at: 7, took, trace: id("1")), otlp("A", 5, answer, at: 20, took.merging(["memo.outcome": "skipped", "memo.skip_reason": "cancelled"]) { $1 }, trace: id("2")),
+  ], later)
+  let turned = folder.appending(path: "turned")
+  writeLog([
+    otlp("A", 1, "session.start", at: 0), otlp("A", 2, request, at: 2, failed("busy"), trace: id("1")), otlp("A", 3, answer, at: -3600, took, trace: id("1")),
+  ], turned)
+  let back = reader(["sql", String(query)], turned).answer["rows"] as? [[String: Any]]
+  expectEqual(back?.map { $0["result"] as? String ?? "" }, ["recovered"], "a clock set back during a question does not hide its requests")
+  let whole = reader(["sql", String(query)], later).answer["rows"] as? [[String: Any]]
+  let part = reader(["sql", String(query), "--since", "2027-01-15T08:00:05Z"], later).answer["rows"] as? [[String: Any]]
+  expectEqual([whole, part].map { $0?.map { $0["result"] as? String ?? "" } }, [["recovered", "cancelled"], ["history cut", "cancelled"]], "a question whose first request is out of sight is not called answered")
+  expectAnswer(reader(["sql", "SELECT seq FROM events WHERE trace_id IS NULL AND span_id IS NULL ORDER BY seq"], folder).answer["rows"],
+    #"[{"seq": 1}, {"seq": 2}, {"seq": 14}, {"seq": 15}, {"seq": 17}]"#, "older lines have no ids, an id that is all zeros or no hex is none, and every line stays")
+}
+
+private func checkSessionStates(_ base: URL) {
+  try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+  let memo = Process()
+  memo.executableURL = base.appending(path: "MEMO")
+  memo.arguments = ["60"]
+  try? FileManager.default.createSymbolicLink(atPath: base.appending(path: "MEMO").path, withDestinationPath: "/bin/sleep")
+  guard (try? memo.run()) != nil else { return check(false, "a process named MEMO starts") }
+  defer { memo.terminate() }
+  let now = Date().timeIntervalSince1970 - 1_800_000_000, pid = Int(memo.processIdentifier)
+  writeLog([
+    otlp("before the pid was reused", 1, "session.start", at: now - 3600, pid: pid), otlp("this check", 1, "session.start", at: now, pid: Int(getpid())),
+    otlp("MEMO", 1, "session.start", at: now, pid: pid),
+  ], base)
+  let states = (reader(["sessions"], base).answer["sessions"] as? [[String: Any]])?.map { "\($0["session"] ?? ""): \($0["state"] ?? "")" }
+  expectEqual(states, ["before the pid was reused: unclean", "this check: unclean", "MEMO: running"], "only a live MEMO that started before the session is running")
+
+  checkSteppedAside(base.appending(path: "second"))
+  checkRealExits(base.appending(path: "exits"))
+}
+
+/// A second MEMO on the same notes file records `memo.app.lock` skipped as already_running and quits. On 2026-12-27 a
+/// Mac run showed it as a crash. Only that one event, numbered 1, may excuse a missing session.end.
+private func checkSteppedAside(_ folder: URL) {
+  let aside: [String: Any] = ["memo.outcome": "skipped", "memo.skip_reason": "already_running"]
+  func answers(_ lines: [String]) -> (state: String?, check: Int32) {
+    writeLog(lines, folder)
+    let sessions = reader(["sessions"], folder).answer["sessions"] as? [[String: Any]]
+    return (sessions?.first?["state"] as? String, reader(["check"], folder).status)
+  }
+  let second = answers([otlp("second", 1, "memo.app.lock", at: 0, aside)])
+  check(second == ("stepped_aside", 0), "a second MEMO that quits is no crash and no problem (\(second))")
+  // Right after a rotation, before the running MEMO writes again, the older file can begin with the second MEMO's line.
+  writeLog([otlp("second", 1, "memo.app.lock", at: 0, aside), otlp("main", 41, "memo.capture", at: 1)], folder, OTLPLogFile.previousName)
+  writeLog([otlp("main", 42, "session.end", at: 2)], folder)
+  let cut = reader(["sessions"], folder).answer["sessions"] as? [[String: Any]]
+  check(cut?.last?["truncated"] as? Bool == true && reader(["check"], folder).status == 0, "a session rotation cut into is truncated though a second MEMO's line comes first")
+  // Rotation dropped lines from before second 0. A session's id says whether it had begun by then.
+  func born(at second: Double) -> String { EventLog.newSession(at: Date(timeIntervalSince1970: 1_800_000_000 + second)).uuidString }
+  func missing(_ older: [String], _ newer: [String]) -> [String]? {
+    writeLog(older, folder, OTLPLogFile.previousName)
+    writeLog(newer, folder)
+    return (reader(["check"], folder).answer["problems"] as? [[String: Any]])?.map { "\($0["problem"] ?? "") \($0["session"] ?? "")" }
+  }
+  let one = born(at: -9), two = born(at: -8), late = born(at: 1)
+  expectEqual(missing([otlp(one, 31, "memo.capture", at: 0), otlp(two, 88, "memo.capture", at: 1)], [otlp(one, 32, "session.end", at: 2), otlp(two, 89, "session.end", at: 3)]), [],
+    "rotation may cut into two sessions at once")
+  expectEqual(missing([otlp(one, 31, "session.end", at: 0)], [otlp(two, 88, "session.end", at: 2)]), [], "also into one that was quiet until the other had ended")
+  expectEqual(missing([otlp(one, 31, "memo.capture", at: 0)], [otlp(one, 32, "session.end", at: -3600)]), [], "nor does a clock set back make rotated events lost ones")
+  expectEqual(missing([otlp(one, 31, "memo.capture", at: 0), otlp(late, 2, "memo.capture", at: 2)], [otlp(one, 32, "session.end", at: 3), otlp(late, 3, "session.end", at: 4)]),
+    ["missing_events \(late)"], "but a session that began since then lost its start for another reason")
+  try? FileManager.default.removeItem(at: folder.appending(path: OTLPLogFile.previousName))
+  let crashes = [
+    "a session with only its start": [otlp("s", 1, "session.start", at: 0)],
+    "a session that lost its start": [otlp("s", 2, "memo.app.lock", at: 0, aside)],
+    "a session that went on after the lock": [otlp("s", 1, "memo.app.lock", at: 0, aside), otlp("s", 2, "memo.capture", at: 1)],
+    "a session that started before the lock": [otlp("s", 1, "session.start", at: 0), otlp("s", 2, "memo.app.lock", at: 0, aside)],
+    "another event alone": [otlp("s", 1, "memo.app.lock", at: 0, ["memo.outcome": "failed", "error.type": "lock_unavailable"])],
+  ]
+  for (label, lines) in crashes.sorted(by: { $0.key < $1.key }) {
+    let found = answers(lines)
+    check(found == ("unclean", 1), "\(label) is still unclean (\(found))")
+  }
+}
+
+/// `memo-check --event-session FOLDER end|abort|kill` records a session as MEMO does and leaves it that way.
+func runEventSession(_ folder: String, _ exit: String) -> Never {
+  Events.start(EventLog(folder: URL(fileURLWithPath: folder), version: "check"))
+  Events.record(.noteAdd, count: 1)
+  switch exit {
+  case "abort": abort()
+  case "kill": kill(getpid(), SIGKILL)
+  default: Events.end()
+  }
+  Foundation.exit(0)
+}
+
+private func checkRealExits(_ base: URL) {
+  for (exit, state, last) in [("end", "ended", "session.end"), ("abort", "unclean", "memo.note.add"), ("kill", "unclean", "memo.note.add")] {
+    let folder = base.appending(path: exit), process = Process()
+    process.executableURL = Bundle.main.executableURL
+    process.arguments = ["--event-session", folder.path, exit]
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return check(false, "memo-check starts itself") }
+    process.waitUntilExit()
+    let sessions = reader(["sessions"], folder).answer["sessions"] as? [[String: Any]]
+    let found = [sessions?.first?["state"] as? String, sessions?.first?["last_event"] as? String]
+    check(found == [state, last] && (process.terminationReason == .uncaughtSignal) == (exit != "end"), "a process that ends by \(exit) is \(state) (\(found))")
+    expectEqual(reader(["check"], folder).status, exit == "end" ? 0 : 1, "and check \(exit == "end" ? "passes" : "reports it")")
+  }
+}
+
+private func checkCrashReports(_ folder: URL) {
+  writeLog([otlp("A", 1, "session.start", at: 0, pid: 4321), otlp("A", 2, "memo.capture", at: 5, pid: 4321)], folder)
+  let reports = folder.appending(path: "reports")
+  let header = #"{"app_name":"MEMO","timestamp":"2027-01-15 17:00:09.00 +0900","app_version":"0.1.0","name":"MEMO"}"#
+  let body = """
+    {"pid": 4321, "procName": "MEMO", "procPath": "/Users/owner/dev/MEMO.app/Contents/MacOS/MEMO", "parentProc": "Private Editor",
+     "procLaunch": "2027-01-15 16:59:59.0000 +0900", "captureTime": "2027-01-15 17:00:08.5000 +0900", "bundleInfo": {"CFBundleShortVersionString": "0.1.0", "CFBundleIdentifier": "io.github.ikusaba-tohki-0415.memo"},
+     "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP", "message": "private note"},
+     "termination": {"namespace": "SIGNAL", "code": 5, "indicator": "private note", "byProc": "Private Editor"},
+     "asi": {"libswiftCore.dylib": ["Fatal error: private note"]}, "faultingThread": 1,
+     "usedImages": [{"name": "libswiftCore.dylib", "path": "/usr/lib/swift/libswiftCore.dylib"},
+       {"name": "MEMO", "path": "/Users/owner/dev/MEMO.app/Contents/MacOS/MEMO"}],
+     "threads": [{"frames": [{"imageIndex": 1, "symbol": "main"}]},
+       {"triggered": true, "frames": [{"imageIndex": 0, "symbol": "_assertionFailure"}, {"imageIndex": 1, "symbol": "PanelModel.save()"},
+         {"imageIndex": 1, "imageOffset": 4096, "symbol": "/Users/owner/private"}]}]}
+    """
+  writeLog([header, body], reports, "MEMO-2027-01-15-170009.ips")
+  writeLog([header, "{"], reports, "MEMO-2027-01-15-180000.ips")
+  writeLog([header, body], reports, "Other-2027-01-15-170009.ips")
+  let (_, answer, text) = reader(["crashes", "--reports", reports.path], folder)
+  expectAnswer(answer, """
+    {"crashes": [{"time": "2027-01-15T08:00:08.500Z", "pid": 4321, "exception_type": "EXC_BREAKPOINT", "signal": "SIGTRAP",
+       "termination_namespace": "SIGNAL", "termination_code": 5, "version": "0.1.0", "functions": ["PanelModel.save()", "MEMO + 4096"],
+       "session": "A", "revision": "r1", "last_event": "memo.capture"}], "unreadable_reports": 1}
+    """, "crashes gives the crash, MEMO's functions on its thread and the session it ended")
+  // The same pid a day later, and the same process under another version, are not the session above.
+  for (from, to) in [("2027-01-15 1", "2027-01-16 1"), (#"ShortVersionString": "0.1.0""#, #"ShortVersionString": "0.2.0""#)] {
+    let other = folder.appending(path: "other")
+    writeLog([header, body.replacingOccurrences(of: from, with: to)], other, "MEMO-2027-01-16-170009.ips")
+    let crash = (reader(["crashes", "--reports", other.path], folder).answer["crashes"] as? [[String: Any]])?.first
+    check(crash?["pid"] as? Int == 4321 && crash?["session"] is NSNull && crash?["revision"] is NSNull, "crashes blames no session of another \(to.hasPrefix("2027") ? "process with that pid" : "version")")
+  }
+  check(!text.isEmpty && !["owner", "rivate"].contains { text.contains($0) }, "crashes leaves out paths, messages and other apps")
 }
