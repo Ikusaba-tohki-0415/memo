@@ -140,11 +140,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let trigger = AskTrigger(
       paused: capturePaused, inMemo: inMemo, secureInput: secureInput, excluded: CaptureGate.frontmostIsExcluded(by: prefs.excludedApps))
     switch trigger {
-    case .ignore:
-      // The reasons in the order `AskTrigger` weighs them.
-      Events.record(.askOpen, .skipped(capturePaused ? .paused : secureInput ? .secureInput : .excludedApp))
-    case .warnSecureInput:
-      HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation)
+    case .paused: Events.record(.askOpen, .skipped(.paused))
+    case .excludedApp: Events.record(.askOpen, .skipped(.excludedApp))
+    case .secureInput(let warns):
+      if warns { HUD.show("Capture is off while secure input is on", at: NSEvent.mouseLocation) }
       Events.record(.askOpen, .skipped(.secureInput))
     case .showPanel:
       ask.show()

@@ -48,8 +48,9 @@ extension CaptureStatus {
 
 /// What a Command double tap does.
 public enum AskTrigger: Equatable, Sendable {
-  case ignore
-  case warnSecureInput
+  case paused
+  case excludedApp
+  case secureInput(warns: Bool)
   /// MEMO has the keyboard, so there is no other app's selection to read: the Ask panel shows as it is.
   case showPanel
   case readSelection
@@ -59,10 +60,10 @@ public enum AskTrigger: Equatable, Sendable {
   /// ignored even inside MEMO, and outside it the user is told why nothing happened.
   public init(paused: Bool, inMemo: Bool, secureInput: Bool, excluded: Bool) {
     self =
-      if paused { .ignore }
-      else if secureInput { inMemo ? .ignore : .warnSecureInput }
+      if paused { .paused }
+      else if secureInput { .secureInput(warns: !inMemo) }
       else if inMemo { .showPanel }
-      else if excluded { .ignore }
+      else if excluded { .excludedApp }
       else { .readSelection }
   }
 }

@@ -115,7 +115,6 @@ def trace_part(value, digits):
 
 
 def rows_of(line):
-    """One tuple in COLUMNS' order for each record of an OTLP line."""
     rows = []
     for resource_logs in json.loads(line)["resourceLogs"]:
         app = attributes(resource_logs["resource"]["attributes"])
@@ -123,12 +122,16 @@ def rows_of(line):
             for record in scope_logs["logRecords"]:
                 own = attributes(record["attributes"])
                 ts = int(record["timeUnixNano"]) / 1e9
-                row = (
-                    iso(ts), ts, own.get("session.id"), own.get("memo.seq"), record["eventName"], own.get("memo.outcome"),
-                    own.get("memo.skip_reason"), own.get("error.type"), own.get("memo.error.domain"), own.get("memo.error.code"),
-                    own.get("memo.duration_ms"), own.get("memo.count"), app.get("service.version"), app.get("vcs.ref.head.revision"), app.get("os.version"),
-                    app.get("process.pid"), trace_part(record.get("traceId"), 32), trace_part(record.get("spanId"), 16))
-                for (name, kind), value in zip(COLUMNS.items(), row):
+                row = {
+                    "time": iso(ts), "ts": ts, "session": own.get("session.id"), "seq": own.get("memo.seq"), "event": record["eventName"],
+                    "outcome": own.get("memo.outcome"), "reason": own.get("memo.skip_reason"), "error_type": own.get("error.type"),
+                    "error_domain": own.get("memo.error.domain"), "error_code": own.get("memo.error.code"),
+                    "duration_ms": own.get("memo.duration_ms"), "count": own.get("memo.count"), "version": app.get("service.version"),
+                    "revision": app.get("vcs.ref.head.revision"), "os": app.get("os.version"), "pid": app.get("process.pid"),
+                    "trace_id": trace_part(record.get("traceId"), 32), "span_id": trace_part(record.get("spanId"), 16),
+                }
+                for name, kind in COLUMNS.items():
+                    value = row[name]
                     if not (value is None and name not in REQUIRED or isinstance(value, TYPES[kind])):
                         raise ValueError(name)
                     if isinstance(value, str):
@@ -144,7 +147,7 @@ class Log:
         self.since = since
         self.invalid = []  # "file:line" of each
         self.cut_before = -math.inf  # lines older than this are gone, dropped by a rotation
-        rows, rotated, waiting = [], False, []
+        self.all, rotated, waiting = [], False, []
         for name, data in read_files(folder):
             for number, line in enumerate(data.split(b"\n"), 1):
                 if not line.strip():
@@ -155,19 +158,18 @@ class Log:
                     waiting.append(f"{name}:{number}")
                     continue
                 # A broken line has no time of its own, so it counts from the time of the next good one.
-                if since is None or found[0][1] >= since:
+                if since is None or found[0]["ts"] >= since:
                     self.invalid += waiting
                 waiting = []
-                rows += found
+                self.all += found
             rotated = rotated or name == NAMES[0]
         self.invalid += waiting
-        self.all = [dict(zip(COLUMNS, row)) for row in rows]
-        if rotated and rows:
+        if rotated and self.all:
             self.cut_before = self.all[0]["ts"]  # the first line and not the least time, since a clock can be set back
         self.db = sqlite3.connect(":memory:")
         self.db.execute("CREATE TABLE events (%s)" % ", ".join(f"{name} {kind}" for name, kind in COLUMNS.items()))
-        kept = (row for row in rows if since is None or row[1] >= since)
-        self.db.executemany("INSERT INTO events VALUES (%s)" % ", ".join("?" * len(COLUMNS)), kept)
+        kept = (row for row in self.all if since is None or row["ts"] >= since)
+        self.db.executemany("INSERT INTO events VALUES (%s)" % ", ".join(f":{name}" for name in COLUMNS), kept)
 
     def query(self, sql, *values):
         cursor = self.db.execute(sql, values)
@@ -352,10 +354,10 @@ def check(log, options):
 
 
 def coverage(log, _):
-    answer = {}
+    answer, vocabularies = {}, vocabulary()
     for enum, key in {"Operation": "operations", "Fault": "faults", "SkipReason": "skip_reasons"}.items():
         logged = {row["name"] for row in log.query(f"SELECT DISTINCT {VOCABULARY_COLUMNS[enum]} AS name FROM events")}
-        names = vocabulary()[enum]
+        names = vocabularies[enum]
         answer[key] = {"seen": [name for name in names if name in logged], "unseen": [name for name in names if name not in logged]}
     return answer
 
