@@ -367,7 +367,7 @@ private struct AskCopy {
   /// Something was copied, and it was not the selection.
   var sawOther = false
   /// Some apps add HTML to their own plain text without another change of ownership.
-  var pending: (count: Int, types: [String], snapshot: PasteboardSnapshot)?
+  var pendingTypes: [String]?
 }
 
 extension SelectionClipboard {
@@ -441,7 +441,7 @@ extension SelectionClipboard {
     while copy.source.isUndisturbed, !Task.isCancelled, clock.now < (arrived == nil ? end : end + .milliseconds(500)) {
       let isDue = arrived.map { clock.now - $0.at >= ($0.look.plain != nil || $0.look.isSecret ? pause : .milliseconds(500)) } ?? false
       // An app that empties the clipboard before it writes does not change the count again, so an empty one is not seen.
-      let seenTypes = arrived?.look.types ?? copy.pending?.types
+      let seenTypes = arrived?.look.types ?? copy.pendingTypes
       let addedType = seenTypes.map { $0 != typeNames(of: pasteboard) } ?? false
       if isDue || addedType || pasteboard.changeCount != copy.seen, let look = look(readsSecrets: reported != nil), !look.types.isEmpty {
         if let known = arrived, known.look == look {
@@ -450,13 +450,6 @@ extension SelectionClipboard {
             return contents(of: look, answer: answer, from: copy.focused)
           }
           if look.isSecret { return .nothing(.skipped(.markedSecret)) }
-          if reported != nil {
-            // Only a stable, unrelated write can replace the saved clipboard. A later owner hides any
-            // secret mark that the first writer added between our reads.
-            let saved = snapshot(of: pasteboard)
-            guard typeNames(of: pasteboard) == look.types, pasteboard.changeCount == look.changeCount else { continue }
-            copy.pending = (look.changeCount, look.types, saved)
-          }
           arrived = nil
         } else if look.isRestore {
           (arrived, copy.seen) = (nil, look.changeCount)
@@ -466,8 +459,7 @@ extension SelectionClipboard {
           let received = clock.now
           guard pasteboard.changeCount == look.changeCount else { continue }
           copy.seen = look.changeCount
-          if let pending = copy.pending, pending.count != look.changeCount { copy.saved = pending.snapshot }
-          copy.pending = nil
+          copy.pendingTypes = nil
 
           let answer: CopiedSelection.Answer?
           switch await compare(look, from: copy.source, reported: reported, isLate: isLate, until: end + .milliseconds(500)) {
@@ -478,7 +470,12 @@ extension SelectionClipboard {
             continue
           case .checked(let value): answer = value
           }
-          if answer == nil, reported != nil { copy.sawOther = true }
+          if answer == nil, reported != nil {
+            copy.sawOther = true
+            // Track added types, never the other writer's data. A secret mark can arrive just before
+            // another owner replaces it, even after a second read. Only restore the pre-Ask snapshot.
+            if !look.isSecret { copy.pendingTypes = look.types }
+          }
           arrived = (look, answer, received)
         }
       }
