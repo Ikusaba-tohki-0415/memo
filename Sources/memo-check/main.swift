@@ -9,6 +9,9 @@ setenv("MEMO_NOTES_PATH", isolatedNotes.path, 1)
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--try-lock" {
   exit(NotesLock(notesURL: URL(fileURLWithPath: CommandLine.arguments[2])) == nil ? 1 : 0)
 }
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--event-session" {
+  runEventSession(CommandLine.arguments[2], CommandLine.arguments[3])
+}
 if CommandLine.arguments.dropFirst().first == "--bench" { runPanelBench() }
 // `memo-check --replay FILE` plays a keylog recording (scripts/keylog.swift) through the gesture detectors MEMO's
 // key tap uses, and prints each gesture with the event that made it.
