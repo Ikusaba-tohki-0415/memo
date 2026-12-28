@@ -1,4 +1,5 @@
 import Foundation
+import MemoEvents
 
 /// Why the notes file and the board are out of step. Each case carries the system's description of the error.
 public enum SyncFailure: Equatable, Sendable {
@@ -64,13 +65,15 @@ struct NotesFile {
     switch Contents(of: target) {
     case .missing:
       break
-    case .unreadable(let reason):
-      failure = .unreadable(reason)
+    case .unreadable(let error):
+      failure = .unreadable(error.localizedDescription)
+      Events.record(.notesTakeIn, .failed(.unreadable, error))
       return board
     case .undecodable(let bytes):
       if bytes != keptUndecodable, (try? keep(bytes, as: "unreadable")) != nil { keptUndecodable = bytes }
       let error = CocoaError(.fileReadUnknownStringEncoding, userInfo: [NSURLErrorKey: target])
       failure = .unreadable(error.localizedDescription)
+      Events.record(.notesTakeIn, .failed(.undecodable))
       return board
     case .text(let text, let bytes, let isUTF8):
       if bytes.isEmpty, seen?.isEmpty == false, !heldEmptyRead {
@@ -81,6 +84,7 @@ struct NotesFile {
         if !isUTF8 {
           do { try keep(bytes, as: "unreadable") } catch {
             failure = .unreadable(error.localizedDescription)
+            Events.record(.notesTakeIn, .failed(.unreadable, error))
             return board
           }
         }
@@ -93,17 +97,27 @@ struct NotesFile {
       failure = nil
       return board
     }
+    let start = ContinuousClock.now
     let text = MarkdownFile.serialize(board)
     do {
       try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-      if !backedUp, let previous { try? previous.write(to: target.appendingPathExtension("bak"), options: .atomic) }
+      if !backedUp, let previous {
+        do {
+          try previous.write(to: target.appendingPathExtension("bak"), options: .atomic)
+          Events.record(.notesBackup)
+        } catch {
+          Events.record(.notesBackup, .failed(.unwritable, error))
+        }
+      }
       backedUp = true
       try Data(text.utf8).write(to: target, options: .atomic)
       seen = text
       base = board
       failure = nil
+      Events.record(.notesSave, since: start, count: board.allNotes.count)
     } catch {
       failure = .unwritable(error.localizedDescription)
+      Events.record(.notesSave, .failed(.unwritable, error), since: start, count: board.allNotes.count)
     }
     return board
   }
@@ -111,11 +125,14 @@ struct NotesFile {
   /// The last sync before quitting. A board that still cannot be saved is kept beside the file instead, or in
   /// the first fallback folder that takes it.
   mutating func flush(_ board: Board) -> Board {
+    let start = ContinuousClock.now
     let board = sync(board)
     let bytes = Data(MarkdownFile.serialize(board).utf8)
     let folders = [target.deletingLastPathComponent()] + fallbackFolders
-    let kept = !hasUnsavedChanges(board) || folders.contains { (try? keep(bytes, as: "unsaved", in: $0)) != nil }
+    let saved = !hasUnsavedChanges(board)
+    let kept = saved || folders.contains { (try? keep(bytes, as: "unsaved", in: $0)) != nil }
     lostUnsavedNotes = !kept
+    Events.record(.notesFlush, saved ? .ok : .failed(kept ? .unwritable : .notesLost), since: start)
     return board
   }
 
@@ -131,6 +148,7 @@ struct NotesFile {
     }
     seen = text
     base = theirs
+    Events.record(.notesTakeIn, count: theirs.allNotes.count)
     return merged.keepingIDs(from: board)
   }
 
@@ -148,9 +166,13 @@ struct NotesFile {
       do {
         try bytes.write(to: copy, options: .withoutOverwriting)
         keptCopies.append(copy)
+        Events.record(.notesKeepCopy)
         return
       } catch CocoaError.fileWriteFileExists where attempt < 100 {
         continue
+      } catch {
+        Events.record(.notesKeepCopy, .failed(.unwritable, error))
+        throw error
       }
     }
   }
@@ -159,7 +181,7 @@ struct NotesFile {
 /// What is at the notes path. Only `.missing` means there is no file: any other failure to read leaves it alone.
 private enum Contents {
   case missing
-  case unreadable(String)
+  case unreadable(any Error)
   /// Bytes that no encoding MEMO knows reads back exactly, so the file is treated as unreadable.
   case undecodable(Data)
   /// `isUTF8` is false when `text` came from another encoding, so `bytes` are the only exact copy of the file.
@@ -173,7 +195,7 @@ private enum Contents {
       self = .missing
       return
     } catch {
-      self = .unreadable(error.localizedDescription)
+      self = .unreadable(error)
       return
     }
     let afterMark = bytes.dropFirst(2)
