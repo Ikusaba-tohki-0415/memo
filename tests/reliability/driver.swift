@@ -1,5 +1,6 @@
 import Foundation
 import MemoCore
+import MemoEvents
 import Observation
 
 /// What the driver was asked to do: driver FIRST COUNT WORKERS TURNS PORT SCHEME MODE, and HANDOFF_WINDOW.
@@ -69,10 +70,15 @@ struct Driver {
 
   static func main() async {
     _ = started
+    if mode.hasPrefix("only-") {
+      let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appending(path: "events")
+      Events.start(EventLog(folder: folder, version: "reliability"))
+    }
     if options.givesUp { Handoffs.shared.watch() }
     await withTaskGroup(of: Void.self) { group in
       for _ in 0..<workers { group.addTask { await work() } }
     }
+    Events.end()
     fflush(nil)
     // Not exit(), whose cleanup of OpenSSL can crash a request that was given up on and is still under way.
     _exit(0)

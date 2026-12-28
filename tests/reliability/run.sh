@@ -22,16 +22,23 @@
 # SEED (default 1228), SHARDS (default 4) and WORKERS per shard (default 250, or 20 for cancel) can be set, and OUT, a
 # folder that is not there yet (default a new one in build/reliability). BASELINE=COMMIT runs that commit's app code
 # instead, one question at a time when it is older than GeminiAnswer.swift. On Linux the server speaks TLS and only the driver's own mount namespace trusts its
-# certificate; on macOS, where that is not possible, and with RELIABILITY_SCHEME=http, it speaks HTTP.
+# certificate; on macOS, where that is not possible, and with RELIABILITY_SCHEME=http, it speaks HTTP. The only-* cases always speak TLS.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$root/tests/reliability"
+[[ $# == 2 ]] || { echo "usage: $0 MODE COUNT" >&2; exit 2; }
 mode="$1" count="$2"
-[[ "$count" =~ ^[1-9][0-9]*$ ]] || { echo "$count is no number of cases" >&2; exit 2; }
+for n in "$count" "${SHARDS:-4}" "${WORKERS:-250}"; do
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "expected positive counts" >&2; exit 2; }
+done
 case "$mode" in
   recover | permanent | stall) ;;
-  only-cert-* | only-tls-*) count=1 SHARDS=1 WORKERS=1 ;;
+  only-cert-untrusted | only-cert-wrong-host | only-cert-expired | only-tls-close | only-tls-reset | only-tls-alert | only-tls-garbage)
+    [[ "$count" == 1 && -z "${BASELINE:-}" && "${RELIABILITY_SCHEME:-https}" == https ]] || {
+      echo "only-* checks one HTTPS case with MEMO's current event log" >&2; exit 2
+    }
+    SHARDS=1 WORKERS=1 ;;
   cancel | handoff | interrupted | entered) ((count % 8 == 0)) || { echo "$mode takes a multiple of 8 cases" >&2; exit 2; } ;;
   *) echo "no mode $mode; see the top of $0" >&2; exit 2 ;;
 esac
@@ -41,12 +48,20 @@ pairs=
 seed="${SEED:-1228}" shards="${SHARDS:-4}" workers="${WORKERS:-${pairs:+20}}"
 workers="${workers:-250}"
 [[ "$shards" =~ ^[1-9][0-9]*$ && "$workers" =~ ^[1-9][0-9]*$ ]] || { echo "SHARDS and WORKERS take a number from 1" >&2; exit 2; }
-out="${OUT:-$root/build/reliability/$mode-$(date -u +%Y%m%dT%H%M%SZ)}"
+umask 077
+if [[ -n "${OUT:-}" ]]; then
+  out=$OUT
+  mkdir -p -- "$(dirname "$out")"
+  mkdir -- "$out" || { echo "OUT must be new" >&2; exit 2; }
+else
+  mkdir -p "$root/build/reliability"
+  out=$(mktemp -d "$root/build/reliability/$mode.XXXXXXXX")
+fi
+out=$(cd "$out" && pwd)
+echo "Results in $out"
 turns=1
 [[ "$mode" == recover ]] && turns=4
 [[ -n "$pairs" ]] && turns=2
-mkdir -p "$(dirname "$out")"
-mkdir "$out"
 mkdir -p "$out/src/core" "$out/src/app"
 
 take() { # FILE TO
@@ -92,13 +107,25 @@ if [[ "$scheme" == https ]]; then
   [[ "$(uname -s)" == Darwin ]] || wrap=(unshare -rm sh -c 'mount --bind "$0" /etc/ssl/certs/ca-certificates.crt && exec "$@"' "$out/certs/ca.pem")
 fi
 
-servers=()
-trap 'kill ${servers[@]+"${servers[@]}"} 2> /dev/null || true' EXIT
+# Each shard has whole conversations. Stop this run's outstanding children when interrupted.
+(( count / shards < 8 )) && shards=$((count / 8))
+(( shards > 0 )) || shards=1
+trap 'kill $(jobs -p) 2> /dev/null || true; wait || true' EXIT
+trap 'exit 130' INT TERM HUP
+launched=$SECONDS servers=()
 for ((i = 0; i < shards; i++)); do
   python3 -B -I "$here/fault-server.py" "$mode" "$seed" "$out/certs" "$out/port-$i" "$out/requests-$i.tsv" &
   servers+=($!)
 done
-for ((i = 0; i < shards; i++)); do until [[ -s "$out/port-$i" ]]; do kill -0 "${servers[i]}" || exit 1; sleep 0.1; done; done
+for ((i = 0; i < shards; i++)); do
+  until [[ -s "$out/port-$i" ]]; do
+    if ! kill -0 "${servers[i]}" 2> /dev/null || (( SECONDS - launched >= 30 )); then
+      echo "fixture $i failed to listen" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+done
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ) began=$SECONDS drivers=() status=0
 per=$((count / shards / 8 * 8))
@@ -112,8 +139,10 @@ done
 for ((i = 0; i < shards; i++)); do
   wait "${drivers[i]}" || { echo "driver $i ended with status $?; see $out/progress-$i.log" >&2; status=1; }
 done
-kill -TERM "${servers[@]}" && wait "${servers[@]}" || true
-servers=()
+for server in "${servers[@]}"; do
+  kill -TERM "$server" && wait "$server" || status=1
+done
+trap - EXIT
 echo "$mode: $count cases, seed $seed, $shards x $workers workers, over $scheme, started $started, took $((SECONDS - began)) s"
 python3 -B -I "$here/judge.py" "$mode" "$seed" 0 "$count" "$out" || status=1
 exit "$status"

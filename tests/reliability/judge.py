@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +68,8 @@ def out_of_turn(got):
     """What is wrong with when a case's requests came: each only once the one before is over and its pause has passed."""
     found = []
     waits = pauses([fields[1] for fields in got])
+    if len(got) > len(PAUSES) + 1:
+        return [f"too many requests ({len(got)})"]
     for number, (before, after) in enumerate(zip(got, got[1:])):
         over = int(before[4]) + MEMO_TIMEOUT_MS - TIMEOUT_SLACK_MS if before[1] == "stall" else int(before[5])
         gap = int(after[4]) - over
@@ -82,6 +85,37 @@ def misasked(case, got):
             if not step.startswith(("tls-", "cert-")) and (valid, turns) != ("valid", digest)]
 
 
+def tls_attempts(sockets, problems):
+    """One URLSession call can make two handshakes. Count calls in the app and verify sockets against their end times."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "memo-events.py")
+    result = subprocess.run(
+        [sys.executable, "-I", script, "sql", "SELECT ts, outcome, error_code FROM events WHERE event='memo.ask.request' ORDER BY seq",
+         "--dir", os.path.join(DIR, "events")], capture_output=True)
+    if result.returncode:
+        problems.append("cannot read the app's request events")
+        return []
+    calls = json.loads(result.stdout)["rows"]
+    matched, index = [], 0
+    for call in calls:
+        end = round(call["ts"] * 1000)
+        if call["outcome"] != "failed" or call["error_code"] is None:
+            problems.append("expected a transport failure")
+        start = index
+        while index < len(sockets) and int(sockets[index][4]) <= end + SLACK_MS:
+            index += 1
+        if index == start:
+            problems.append("an app request made no handshake")
+            continue
+        group = sockets[start:index]
+        if any(step[1] != MODE[5:] for step in group):
+            problems.append("a different TLS fault was played")
+        matched.append(group[0][:5] + [str(end)])
+    if index != len(sockets):
+        problems.append("handshake after the last request")
+    return matched
+
+
+handshake_count = 0
 requests = collections.defaultdict(list)
 wrong = []
 for path in sorted(glob.glob(os.path.join(DIR, "requests-*.tsv"))):
@@ -127,6 +161,9 @@ for path in sorted(glob.glob(os.path.join(DIR, "shown-*.tsv"))):
         if messages != count:
             problems.append(f"{messages} messages in the conversation, not {count}")
         got = requests.pop(case, [])
+        if MODE.startswith("only-"):
+            handshake_count = len(got)
+            got = tls_attempts(got, problems)
         if [fields[1] for fields in got] != steps:
             problems.append(f"requests {[fields[1] for fields in got]}, planned {steps}")
         problems += out_of_turn(got)
@@ -221,6 +258,8 @@ report = {
     "slowest_beyond_its_waits_ms": round(latest_over),
     "retries_handed_to_urlsession": dict(handoffs),
 }
+if MODE.startswith("only-"):
+    report["handshakes"] = handshake_count
 print(json.dumps(report, ensure_ascii=False, indent=2))
 for line in wrong[:20]:
     print("WRONG", line)
