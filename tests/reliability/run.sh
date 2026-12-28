@@ -19,8 +19,9 @@
 #   tests/reliability/run.sh only-cert-untrusted 1   one question to https://127.0.0.1 that meets one fault of plan.py's
 #                                                own-host ones each time; on macOS too, as nothing has to be trusted
 #
-# SEED (default 1228), SHARDS (default 4) and WORKERS per shard (default 250, or 20 for cancel) can be set, and OUT, a
-# folder that is not there yet (default a new one in build/reliability). BASELINE=COMMIT runs that commit's app code
+# SEED defaults to 1228 and SHARDS to 4. WORKERS per shard defaults to 250, or 20 for cancel and handoff.
+# interrupted and entered use one worker per shard. Each only-* case uses one shard and one worker.
+# OUT names a new folder under build/reliability unless set. BASELINE=COMMIT runs that commit's app code
 # instead, one question at a time when it is older than GeminiAnswer.swift. On Linux the server speaks TLS and only the driver's own mount namespace trusts its
 # certificate; on macOS, where that is not possible, and with RELIABILITY_SCHEME=http, it speaks HTTP. The only-* cases always speak TLS.
 set -euo pipefail
@@ -32,22 +33,22 @@ mode="$1" count="$2"
 for n in "$count" "${SHARDS:-4}" "${WORKERS:-250}"; do
   [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "expected positive counts" >&2; exit 2; }
 done
+pairs= turns=1 workers=250
 case "$mode" in
-  recover | permanent | stall) ;;
+  recover) turns=4 ;;
+  permanent | stall) ;;
   only-cert-untrusted | only-cert-wrong-host | only-cert-expired | only-tls-close | only-tls-reset | only-tls-alert | only-tls-garbage)
     [[ "$count" == 1 && -z "${BASELINE:-}" && "${RELIABILITY_SCHEME:-https}" == https ]] || {
       echo "only-* checks one HTTPS case with MEMO's current event log" >&2; exit 2
     }
     SHARDS=1 WORKERS=1 ;;
-  cancel | handoff | interrupted | entered) ((count % 8 == 0)) || { echo "$mode takes a multiple of 8 cases" >&2; exit 2; } ;;
+  cancel | handoff | interrupted | entered)
+    ((count % 8 == 0)) || { echo "$mode takes a multiple of 8 cases" >&2; exit 2; }
+    pairs=yes turns=2 workers=20
+    [[ "$mode" == cancel || "$mode" == handoff ]] || WORKERS=1 ;;
   *) echo "no mode $mode; see the top of $0" >&2; exit 2 ;;
 esac
-pairs=
-[[ "$mode" == cancel || "$mode" == handoff || "$mode" == interrupted || "$mode" == entered ]] && pairs=yes
-[[ "$mode" == interrupted || "$mode" == entered ]] && WORKERS=1
-seed="${SEED:-1228}" shards="${SHARDS:-4}" workers="${WORKERS:-${pairs:+20}}"
-workers="${workers:-250}"
-[[ "$shards" =~ ^[1-9][0-9]*$ && "$workers" =~ ^[1-9][0-9]*$ ]] || { echo "SHARDS and WORKERS take a number from 1" >&2; exit 2; }
+seed="${SEED:-1228}" shards="${SHARDS:-4}" workers="${WORKERS:-$workers}"
 umask 077
 if [[ -n "${OUT:-}" ]]; then
   out=$OUT
@@ -59,9 +60,6 @@ else
 fi
 out=$(cd "$out" && pwd)
 echo "Results in $out"
-turns=1
-[[ "$mode" == recover ]] && turns=4
-[[ -n "$pairs" ]] && turns=2
 mkdir -p "$out/src/core" "$out/src/app"
 
 take() { # FILE TO

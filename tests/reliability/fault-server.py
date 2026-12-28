@@ -84,11 +84,16 @@ seen = {}
 log = open(LOG, "w", buffering=1 << 16)
 
 
-def take(case):
-    """The case's next step and how many requests it has now made."""
-    attempt = seen[case] = seen.get(case, 0) + 1
+def upcoming(case):
+    attempt = seen.get(case, 0) + 1
     steps = plans.plan(MODE, SEED, case)
     return steps[min(attempt, len(steps)) - 1], attempt
+
+
+def take(case):
+    step, attempt = upcoming(case)
+    seen[case] = attempt
+    return step, attempt
 
 
 def now():
@@ -132,14 +137,12 @@ async def serve(reader, writer):
             came = now()
             valid = headers.get("x-goog-api-key") == "reliability-key" and lines[0].startswith("POST /v1beta/models/") and ":generateContent " in lines[0]
             asked = "valid" if valid else "invalid", hashlib.sha256(json.dumps(turns).encode()).hexdigest()[:16]
-            if step != "late-answer":
-                note(case, attempt, step, came, *asked)
+            if step == "late-answer":
+                await asyncio.sleep(2)
+            note(case, attempt, step, came, *asked)
             if step == "stall":
                 await asyncio.sleep(100)
                 return
-            if step == "late-answer":
-                await asyncio.sleep(2)
-                note(case, attempt, step, came, *asked)
             if step in ("reset", "close"):
                 # Not close(), which would send a TLS goodbye and wait for the other side's. A dropped network does neither.
                 if step == "reset":
@@ -187,8 +190,7 @@ async def accepted(loop, sock):
             own = OWN_HOST.search(hello)
             if own or MODE.startswith("only-"):
                 case = int(own[1]) if own else 0
-                steps = plans.plan(MODE, SEED, case)
-                step = steps[min(seen.get(case, 0), len(steps) - 1)]
+                step, _ = upcoming(case)
                 if step.startswith("cert-"):
                     name = step
                     note(case, take(case)[1], step, now())

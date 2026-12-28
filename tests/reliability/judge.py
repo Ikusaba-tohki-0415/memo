@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import typing
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plan as plans
@@ -42,6 +43,15 @@ SHOWN = {
 }
 
 
+class Request(typing.NamedTuple):
+    attempt: str
+    step: str
+    valid: str
+    turns: str
+    came: int
+    written: int
+
+
 def turns_asked(case):
     """The digest of the turns the request for `case` must carry: the earlier questions and answers, then this one."""
     if MODE in PAIRS:
@@ -67,12 +77,12 @@ def pauses(steps):
 def out_of_turn(got):
     """What is wrong with when a case's requests came: each only once the one before is over and its pause has passed."""
     found = []
-    waits = pauses([fields[1] for fields in got])
+    waits = pauses([request.step for request in got])
     if len(got) > len(PAUSES) + 1:
         return [f"too many requests ({len(got)})"]
     for number, (before, after) in enumerate(zip(got, got[1:])):
-        over = int(before[4]) + MEMO_TIMEOUT_MS - TIMEOUT_SLACK_MS if before[1] == "stall" else int(before[5])
-        gap = int(after[4]) - over
+        over = before.came + MEMO_TIMEOUT_MS - TIMEOUT_SLACK_MS if before.step == "stall" else before.written
+        gap = after.came - over
         if gap < waits[number] * 1000 - SLACK_MS:
             found.append(f"request {number + 2} came {gap} ms after request {number + 1} was over, before its pause of {waits[number]} s")
     return found
@@ -81,8 +91,8 @@ def out_of_turn(got):
 def misasked(case, got):
     """What is wrong with what a case's requests carried."""
     digest = turns_asked(case)
-    return [f"{step} got a request with the wrong key, path or turns" for _, step, valid, turns, _, _ in got
-            if not step.startswith(("tls-", "cert-")) and (valid, turns) != ("valid", digest)]
+    return [f"{request.step} got a request with the wrong key, path or turns" for request in got
+            if not request.step.startswith(("tls-", "cert-")) and (request.valid, request.turns) != ("valid", digest)]
 
 
 def tls_attempts(sockets, problems):
@@ -101,15 +111,15 @@ def tls_attempts(sockets, problems):
         if call["outcome"] != "failed" or call["error_code"] is None:
             problems.append("expected a transport failure")
         start = index
-        while index < len(sockets) and int(sockets[index][4]) <= end + SLACK_MS:
+        while index < len(sockets) and sockets[index].came <= end + SLACK_MS:
             index += 1
         if index == start:
             problems.append("an app request made no handshake")
             continue
         group = sockets[start:index]
-        if any(step[1] != MODE[5:] for step in group):
+        if any(socket.step != MODE[5:] for socket in group):
             problems.append("a different TLS fault was played")
-        matched.append(group[0][:5] + [str(end)])
+        matched.append(group[0]._replace(written=end))
     if index != len(sockets):
         problems.append("handshake after the last request")
     return matched
@@ -124,7 +134,8 @@ for path in sorted(glob.glob(os.path.join(DIR, "requests-*.tsv"))):
         if fields[0] == "unplanned" or len(fields) != 7:
             wrong.append(f"a request no case made: {line.strip()}")
         else:
-            requests[int(fields[0])].append(fields[1:])
+            case, *seen, came, written = fields
+            requests[int(case)].append(Request(*seen, int(came), int(written)))
 
 tally, faults, sent = collections.Counter(), collections.Counter(), collections.Counter()
 after = collections.Counter()
@@ -164,12 +175,13 @@ for path in sorted(glob.glob(os.path.join(DIR, "shown-*.tsv"))):
         if MODE.startswith("only-"):
             handshake_count = len(got)
             got = tls_attempts(got, problems)
-        if [fields[1] for fields in got] != steps:
-            problems.append(f"requests {[fields[1] for fields in got]}, planned {steps}")
+        if [request.step for request in got] != steps:
+            problems.append(f"requests {[request.step for request in got]}, planned {steps}")
         problems += out_of_turn(got)
         if got:
-            latest = max(latest, int(got[-1][4]) - int(got[0][4]))
-            if int(got[-1][4]) - int(got[0][4]) > LAST_REQUEST_MS + LATE_MS:
+            last = got[-1].came - got[0].came
+            latest = max(latest, last)
+            if last > LAST_REQUEST_MS + LATE_MS:
                 problems.append("sent a request over a minute after the first")
         problems += misasked(case, got)
         if ms < sum(pauses(steps)) * 1000 - 5:
@@ -207,8 +219,8 @@ if MODE in PAIRS:
         tally["given up on"] += 1
         sent[len(got)] += 1
         wrong.extend(f"case {case} {steps[0]}: {problem}" for problem in out_of_turn(got) + misasked(case, got))
-        if [fields[1] for fields in got] != steps[: len(got)]:
-            wrong.append(f"case {case}: requests {[fields[1] for fields in got]}, planned {steps}")
+        if [request.step for request in got] != steps[: len(got)]:
+            wrong.append(f"case {case}: requests {[request.step for request in got]}, planned {steps}")
         if case not in given_up:
             wrong.append(f"case {case} was never given up on")
             continue
@@ -238,7 +250,7 @@ if MODE in PAIRS:
                 wrong.append(f"case {case}: a retry was handed to URLSession {when}, {start - began:.0f} to {end - began:.0f} ns after it began")
         if not retries:
             handoffs["never"] += 1
-        lags += [int(fields[4]) - int(wall) for fields in got[1:]]
+        lags += [request.came - int(wall) for request in got[1:]]
     handoffs["retries that reached the server"] = len(lags)
     handoffs["retries that reached it after startOver returned"] = sum(lag > 0 for lag in lags)
     handoffs["the latest of them, ms after"] = max(lags, default=0)

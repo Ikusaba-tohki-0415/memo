@@ -32,7 +32,7 @@ struct Options {
 @main
 @MainActor
 struct Driver {
-  static let options: Options = {
+  nonisolated static let options: Options = {
     let environment = ProcessInfo.processInfo.environment
     guard let options = Options(arguments: Array(CommandLine.arguments.dropFirst()), window: environment["HANDOFF_WINDOW"]) else {
       FileHandle.standardError.write(
@@ -41,23 +41,21 @@ struct Driver {
     }
     return options
   }()
-  static let (first, count, workers, turns) = (options.first, options.count, options.workers, options.turns)
-  static let (port, scheme, mode) = (options.port, options.scheme, options.mode)
-  static var next = first
+  static var next = options.first
   static var finished = 0
   static let started = ContinuousClock.now
   /// Longer than the late answer takes (2 s) and than the pause a cancelled question may still be in (2 s).
   static let timeForALateAnswer = Duration.seconds(4)
 
-  nonisolated static func base(of conversation: Conversation, scheme: String, port: String, mode: String) -> URL {
+  nonisolated static func base(of conversation: Conversation) -> URL {
     var address = URLComponents()
-    (address.scheme, address.port) = (scheme, Int(port))
-    guard scheme == "https", !mode.hasPrefix("only-") else {
+    (address.scheme, address.port) = (options.scheme, Int(options.port))
+    guard options.scheme == "https", !options.mode.hasPrefix("only-") else {
       address.host = "127.0.0.1"
       return address.url ?? URL(filePath: "/")
     }
     let number = number(of: conversation)
-    address.host = "\(number % 3 == 0 || mode == "stall" ? "c\(number)" : "api").memo.localhost"
+    address.host = "\(number % 3 == 0 || options.mode == "stall" ? "c\(number)" : "api").memo.localhost"
     return address.url ?? URL(filePath: "/")
   }
 
@@ -70,13 +68,13 @@ struct Driver {
 
   static func main() async {
     _ = started
-    if mode.hasPrefix("only-") {
+    if options.mode.hasPrefix("only-") {
       let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appending(path: "events")
       Events.start(EventLog(folder: folder, version: "reliability"))
     }
     if options.givesUp { Handoffs.shared.watch() }
     await withTaskGroup(of: Void.self) { group in
-      for _ in 0..<workers { group.addTask { await work() } }
+      for _ in 0..<options.workers { group.addTask { await work() } }
     }
     Events.end()
     fflush(nil)
@@ -85,12 +83,12 @@ struct Driver {
   }
 
   static func work() async {
-    let (scheme, port, mode) = (scheme, port, mode)
-    while next < first + count {
+    let end = options.first + options.count
+    while next < end {
       let opening = next
-      next += turns
+      next += options.turns
       let model = AskModel { conversation in
-        let base = base(of: conversation, scheme: scheme, port: port, mode: mode)
+        let base = base(of: conversation)
         defer { Handoffs.shared.noteEnd(of: number(of: conversation)) }
         #if BASELINE
         setenv("MEMO_GEMINI_URL", base.absoluteString, 1)
@@ -104,7 +102,7 @@ struct Driver {
         continue
       }
       model.startOver(quote: opening / 4 % 3 == 0 ? Quote(text: "選択 \(opening): 限界効用は逓減する。", app: "Safari") : nil)
-      for number in opening..<min(opening + turns, first + count) { await ask(number, model) }
+      for number in opening..<min(opening + options.turns, end) { await ask(number, model) }
     }
   }
 
@@ -119,7 +117,7 @@ struct Driver {
   static func giveUp(_ number: Int, _ model: AskModel) async {
     func fail(_ what: String) { print("\(number)\t0\t0\tnever \(what)\t") }
     model.send("case \(number): 逓減の意味は？")
-    switch mode {
+    switch options.mode {
     case "cancel":
       // plan.py's requests_before_cancel says how many requests each wait allows.
       let brink = 990 + number / 8 % 21
@@ -129,18 +127,18 @@ struct Driver {
       try? await Task.sleep(for: .microseconds(options.window.lowerBound + number / 2 * 7919 % options.window.count), tolerance: .zero)
     default:
       guard await Handoffs.shared.firstReply(to: number) else { return fail("replied to") }
-      let place: Handoffs.Hold = mode == "entered" ? .atEntry : .atSession
+      let place: Handoffs.Hold = options.mode == "entered" ? .atEntry : .atSession
       Handoffs.shared.holdNext(place)
       guard await Handoffs.shared.isHeld(place) else { return fail("held") }
     }
     let began = ContinuousClock.now
     model.startOver(quote: nil)
     let returned = ContinuousClock.now
-    if mode == "interrupted" { Handoffs.shared.letGo() }
-    if mode == "entered" { Handoffs.shared.letIn() }
+    if options.mode == "interrupted" { Handoffs.shared.letGo() }
+    if options.mode == "entered" { Handoffs.shared.letIn() }
     let wall = Int(Date().timeIntervalSince1970 * 1000)
     await ask(number + 1, model)
-    if mode == "cancel" { try? await Task.sleep(for: timeForALateAnswer) }
+    if options.mode == "cancel" { try? await Task.sleep(for: timeForALateAnswer) }
     guard await Handoffs.shared.end(of: number) else { return fail("ended") }
     // What ask typed while the new question was waiting. Nothing of the old one may clear it.
     guard model.draft == "twice" else { return fail("left the new draft alone") }
@@ -180,7 +178,7 @@ struct Driver {
     if finished % 100 == 0 { fflush(nil) }
     if finished % 10_000 == 0 {
       let seconds = (ContinuousClock.now - started).components.seconds
-      FileHandle.standardError.write(Data("\(finished) of \(count) cases, \(seconds) s\n".utf8))
+      FileHandle.standardError.write(Data("\(finished) of \(options.count) cases, \(seconds) s\n".utf8))
     }
   }
 }
