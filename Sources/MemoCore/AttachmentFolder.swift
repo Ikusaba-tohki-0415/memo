@@ -1,4 +1,5 @@
 import Foundation
+import MemoEvents
 
 /// Where a file comes from when it is attached.
 public enum AttachmentSource: Sendable {
@@ -37,6 +38,17 @@ public enum AttachmentError: Error, Equatable, Sendable, LocalizedError {
     case .unwritable(let reason): "Can’t save the attachment: \(reason)"
     }
   }
+
+  /// What the event log calls it: the kind, without the name or the reason.
+  public var fault: Fault {
+    switch self {
+    case .tooLarge: .tooLarge
+    case .holdsAttachments: .holdsAttachments
+    case .notFound: .notFound
+    case .unreadable: .unreadable
+    case .unwritable: .unwritable
+    }
+  }
 }
 
 /// The `attachments` folder beside the notes file. A symlinked notes file keeps its attachments beside the file it
@@ -60,6 +72,21 @@ public struct AttachmentFolder: Sendable {
   /// Puts `source` in the folder under a clean, unused name and returns the attachment that names it.
   @discardableResult
   public func add(_ source: AttachmentSource) throws -> Attachment {
+    let start = ContinuousClock.now
+    do {
+      let attachment = try put(source)
+      Events.record(.attachmentWrite, since: start)
+      return attachment
+    } catch let error as AttachmentError {
+      Events.record(.attachmentWrite, .failed(error.fault), since: start)
+      throw error
+    } catch {
+      Events.record(.attachmentWrite, .failed(.unwritable, error), since: start)
+      throw AttachmentError.unwritable(reason: error.localizedDescription)
+    }
+  }
+
+  private func put(_ source: AttachmentSource) throws -> Attachment {
     switch source {
     case .file(let original):
       let name = original.lastPathComponent
@@ -117,16 +144,18 @@ public struct AttachmentFolder: Sendable {
 
   /// Deletes an attachment MEMO has just added and the user has taken back. MEMO never deletes one on its own.
   public func discard(_ attachment: Attachment) {
-    try? FileManager.default.removeItem(at: fileURL(for: attachment))
+    do {
+      try FileManager.default.removeItem(at: fileURL(for: attachment))
+      Events.record(.attachmentRemove)
+    } catch {
+      Events.record(.attachmentRemove, .failed(.unwritable, error))
+    }
   }
 
-  /// Tries `name`, then `name-2`, `name-3`, and so on, until `write` creates a file that was not there.
+  /// Tries `name`, then `name-2`, `name-3`, and so on, until `write` creates a file that was not there. The system's own
+  /// error comes out as it is, for `add` to record its number.
   private func place(named name: String, write: (URL) throws -> Void) throws -> Attachment {
-    do {
-      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    } catch {
-      throw AttachmentError.unwritable(reason: error.localizedDescription)
-    }
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     let clean = AttachmentName.sanitized(name)
     for attempt in 1... {
       let candidate = AttachmentName.numbered(clean, attempt)
@@ -136,10 +165,6 @@ public struct AttachmentFolder: Sendable {
         return attachment
       } catch CocoaError.fileWriteFileExists where attempt < 1000 {
         continue
-      } catch let error as AttachmentError {
-        throw error
-      } catch {
-        throw AttachmentError.unwritable(reason: error.localizedDescription)
       }
     }
     preconditionFailure("unreachable")

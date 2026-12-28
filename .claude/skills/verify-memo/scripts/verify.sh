@@ -98,6 +98,8 @@ stop_cmd() {
       while kill -0 "$MEMO_PID" 2> /dev/null; do sleep 0.1; done
     fi
     say "stopped MEMO $MEMO_PID"
+    # The event log again, now that quitting has written its session.end.
+    [[ -d "$run/data/logs" ]] && cp -R "$run/data/logs" "$EVIDENCE/final/"
   elif [[ -n "${MEMO_PID:-}" ]]; then
     say "MEMO $MEMO_PID of this run was not running"
   fi

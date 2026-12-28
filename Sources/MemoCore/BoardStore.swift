@@ -1,4 +1,5 @@
 import Foundation
+import MemoEvents
 import Observation
 
 /// The board the UI edits, kept in step with the notes file. Local changes save after a short pause,
@@ -112,7 +113,10 @@ public final class BoardStore {
     let before = board
     board.setText(text, of: id)
     guard board != before else { return }
-    if !continues { recordUndo(before) }
+    if !continues {
+      recordUndo(before)
+      Events.record(.noteEdit, count: 1)
+    }
     typing = (id, now)
     scheduleSync(after: Self.typingPause)
   }

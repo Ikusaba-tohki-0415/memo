@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import MemoCore
+import MemoEvents
 
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -78,6 +79,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     drawings.saveBeforeQuitting()
     model.setFocus(.list)
     store.flush()
+    Events.end()
   }
 
   private func applyPreferences() {
