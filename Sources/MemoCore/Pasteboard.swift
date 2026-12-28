@@ -62,6 +62,38 @@ public enum CopiedSelection {
     return plain.map { SelectedText($0).isSameSelection(as: wanted) } ?? false
   }
 
+  static let maxPageBytes = 1_000_000
+
+  public enum Answer: Equatable, Sendable {
+    case original
+    case text(String)
+  }
+
+  /// Keep a rich copy only if its text agrees with the selection. Some apps put Markdown source in text/plain instead.
+  public static func answer(plain: String?, html: String?, webData: Data?, reported: String?, isLate: Bool) -> Answer? {
+    let same = isAnswer(plain: plain, webData: webData, reported: reported, isLate: isLate)
+    guard let reported, let html, let plain else { return same ? .original : nil }
+    if !same, plain.rangeOfCharacter(from: CharacterSet(charactersIn: "*_[]`#|~>-")) == nil { return nil }
+    let page = matchingPage(html: html, reported: reported)
+    if same { return page == nil ? .text(plain) : .original }
+    guard let page, page.matchesMarkdown(plain) else { return nil }
+    return .text(page.text)
+  }
+
+  public static func pageText(html: String?, reported: String?) -> String? {
+    matchingPage(html: html, reported: reported)?.text
+  }
+
+  private static func matchingPage(html: String?, reported: String?) -> PageText? {
+    guard let reported, let html, html.utf8.count <= maxPageBytes else { return nil }
+    let wanted = SelectedText(reported)
+    guard !wanted.letters.isEmpty, let page = try? PageText.read(html) else { return nil }
+    let text = page.text
+    let invisible: Set<Unicode.Scalar> = ["\u{AD}", "\u{200B}", "\u{FEFF}", "\u{FFFC}"]
+    guard text == reported || !text.unicodeScalars.contains(where: invisible.contains) else { return nil }
+    return wanted.acceptsPage(SelectedText(text)) ? page : nil
+  }
+
   /// Whether the copy is only the line the caret is on, which some editors copy when nothing is selected.
   /// `fromStandIn` is whether the focused element could not tell if anything was selected. Only then does an
   /// unmarked single line that ends in a line break count: CodeMirror 5 copies the caret's line that way.
@@ -110,6 +142,11 @@ struct SelectedText {
     matches(other, skipsMarkers: false) || matches(other, skipsMarkers: true) || other.matches(self, skipsMarkers: true)
   }
 
+  /// Accessibility can add list markers. A number present only in HTML must never enter the quote.
+  func acceptsPage(_ page: SelectedText) -> Bool {
+    matches(page, skipsMarkers: false) || matches(page, skipsMarkers: true)
+  }
+
   /// `skipsMarkers` lets this text have list markers that `other` has not.
   private func matches(_ other: SelectedText, skipsMarkers: Bool) -> Bool {
     var (mine, theirs) = (0, 0)
@@ -144,6 +181,168 @@ struct SelectedText {
     else { return nil }
     if ["-", "*"].contains(letters[end]), letters[end + 1].properties.numericType != nil { return nil }
     return (end + 1, number)
+  }
+}
+
+/// Reads the text of a copied fragment without loading its links or running its scripts.
+private struct PageText {
+  let text: String
+  let tags: Set<String>
+
+  /// T3 Code writes the Markdown source alongside its HTML. Only unwrap syntax backed by that HTML.
+  func matchesMarkdown(_ source: String) -> Bool {
+    guard source.utf8.count <= CopiedSelection.maxPageBytes else { return false }
+    var lines: [String] = []
+    for raw in source.split(whereSeparator: \.isNewline) {
+      var line = raw.trimmingCharacters(in: .whitespaces)
+      if tags.contains("li"), line.hasPrefix("- ") || line.hasPrefix("* ") { line.removeFirst(2) }
+      let depth = line.prefix(while: { $0 == "#" }).count
+      if (1...6).contains(depth), tags.contains("h\(depth)"), line.dropFirst(depth).first == " " { line.removeFirst(depth + 1) }
+      if tags.contains("blockquote"), line.hasPrefix("> ") { line.removeFirst(2) }
+      if tags.contains("table"), line.first == "|", line.last == "|", line.count > 1 {
+        let cells = line.dropFirst().dropLast().split(separator: "|", omittingEmptySubsequences: false).map {
+          $0.trimmingCharacters(in: .whitespaces)
+        }
+        if lines.count == 1, !cells.isEmpty, cells.allSatisfy({ cell in
+          let rule = cell.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+          return rule.count >= 3 && rule.allSatisfy { $0 == "-" }
+        }) { continue }
+        line = cells.joined(separator: "\t")
+      }
+      lines.append(line)
+    }
+    let visible = Array(text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+    let raw = Array(lines.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " "))
+    var next = 0
+    var wrappers: [String] = []
+    var index = 0
+    while index < raw.count {
+      let symbol = raw[index]
+      index += 1
+      if next < visible.count, visible[next] == symbol { next += 1; continue }
+      if symbol == "[", tags.contains("a") { wrappers.append("["); continue }
+      if symbol == "]", wrappers.last == "[", index < raw.count, raw[index] == "(" {
+        wrappers.removeLast()
+        index += 1
+        var depth = 1
+        while index < raw.count, depth > 0 {
+          if raw[index] == "(" { depth += 1 }
+          if raw[index] == ")" { depth -= 1 }
+          index += 1
+        }
+        if depth > 0 { return false }
+        continue
+      }
+      let doubled = index < raw.count && raw[index] == symbol
+      switch symbol {
+      case "*", "_":
+        guard !tags.isDisjoint(with: doubled ? ["strong", "b"] : ["em", "i"]) else { return false }
+      case "`" where tags.contains("code"): break
+      case "~" where doubled && !tags.isDisjoint(with: ["del", "s"]): break
+      default: return false
+      }
+      if doubled { index += 1 }
+      let delimiter = String(repeating: String(symbol), count: doubled ? 2 : 1)
+      if wrappers.last == delimiter { wrappers.removeLast() } else { wrappers.append(delimiter) }
+    }
+    return next == visible.count && wrappers.isEmpty
+  }
+
+  private struct BrokenTag: Error {}
+
+  /// Tags that do not break the line they are in.
+  private static let inline: Set = [
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "img", "ins", "kbd", "label", "mark", "meta",
+    "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",
+  ]
+  private static let unseen: Set = ["script", "style", "title"]
+  private static let entities: [String: Unicode.Scalar] = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{A0}"]
+
+  static func read(_ html: String) throws -> Self {
+    var tags = Set<String>()
+    let html = Array(html.unicodeScalars)
+    var text: [Unicode.Scalar] = []
+    var index = 0
+    var skipping: String?
+    var preDepth = 0
+    while index < html.count {
+      try Task.checkCancellation()
+      let scalar = html[index]
+      if scalar == "<", let end = try commentEnd(html, at: index) {
+        index = end
+      } else if scalar == "<", let tag = try tag(html, at: index) {
+        index = tag.end
+        if skipping != nil {
+          if tag.closes, tag.name == skipping { skipping = nil }
+          continue
+        }
+        if !tag.closes, unseen.contains(tag.name) { skipping = tag.name }
+        if tag.name == "pre" { preDepth = max(0, preDepth + (tag.closes ? -1 : 1)) }
+        if !tag.closes { tags.insert(tag.name) }
+        if inline.contains(tag.name) { continue }
+        let isCell = tag.name == "td" || tag.name == "th"
+        if preDepth == 0, text.last == " " || !isCell && text.last == "\t" { text.removeLast() }
+        if let last = text.last, last != "\n", !(isCell && last == "\t") { text.append(isCell ? "\t" : "\n") }
+      } else if skipping != nil {
+        index += 1
+      } else if scalar == "&", let (character, end) = entity(html, after: index) {
+        text.append(character)
+        index = end
+      } else {
+        index += 1
+        // Outside `pre`, white space in the source, line breaks included, is one space on the page.
+        guard preDepth == 0, ["\n", "\r", "\t", " "].contains(scalar) else { text.append(scalar); continue }
+        if let last = text.last, ![" ", "\n", "\t"].contains(last) { text.append(" ") }
+      }
+    }
+    var kept = String.UnicodeScalarView()
+    kept.append(contentsOf: text)
+    return Self(text: String(kept).trimmingCharacters(in: .whitespacesAndNewlines), tags: tags)
+  }
+
+  private static func commentEnd(_ html: [Unicode.Scalar], at start: Int) throws -> Int? {
+    guard html[start...].starts(with: "<!--".unicodeScalars) else { return nil }
+    var index = start + 4
+    while index < html.count, !html[index...].starts(with: "-->".unicodeScalars) { index += 1 }
+    guard index < html.count else { throw BrokenTag() }
+    return index + 3
+  }
+
+  /// nil when the "<" at `start` begins no tag. A ">" inside a quoted attribute does not end one.
+  private static func tag(_ html: [Unicode.Scalar], at start: Int) throws -> (name: String, closes: Bool, end: Int)? {
+    var index = start + 1
+    let closes = index < html.count && html[index] == "/"
+    if closes { index += 1 }
+    var name = ""
+    while index < html.count, html[index].isASCII, Character(html[index]).isLetter || Character(html[index]).isNumber {
+      name.unicodeScalars.append(html[index])
+      index += 1
+    }
+    guard name.first?.isLetter == true else { return nil }
+    while index < html.count, !html[index].properties.isWhitespace, html[index] != "/", html[index] != ">" {
+      if html[index] == "<" { throw BrokenTag() }
+      name.unicodeScalars.append(html[index])
+      index += 1
+    }
+    var quote: Unicode.Scalar?
+    while index < html.count, quote != nil || html[index] != ">" {
+      if quote == nil, html[index] == "<" { throw BrokenTag() }
+      if quote == html[index] { quote = nil } else if quote == nil, ["\"", "'"].contains(html[index]) { quote = html[index] }
+      index += 1
+    }
+    guard index < html.count else { throw BrokenTag() }
+    return (name.lowercased(), closes, index + 1)
+  }
+
+  private static func entity(_ html: [Unicode.Scalar], after start: Int) -> (Unicode.Scalar, end: Int)? {
+    guard let stop = html[start...].prefix(10).firstIndex(of: ";") else { return nil }
+    var name = String.UnicodeScalarView()
+    name.append(contentsOf: html[(start + 1)..<stop])
+    if let known = entities[String(name)] { return (known, stop + 1) }
+    guard name.first == "#" else { return nil }
+    let digits = String(name).dropFirst().lowercased()
+    let number = digits.hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
+    return number.flatMap(Unicode.Scalar.init).map { ($0, stop + 1) }
   }
 }
 
