@@ -20,16 +20,6 @@ func invariantHolds(_ board: Board) -> Bool {
 
 func texts(_ board: Board) -> [String] { board.allNotes.map(\.text) }
 
-func repoFile(_ relativePath: String) -> String {
-  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  let url = root.appendingPathComponent(relativePath)
-  guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-    print("cannot read \(url.path)")
-    exit(2)
-  }
-  return text
-}
-
 struct Lcg: RandomNumberGenerator {
   var state: UInt64
   mutating func next() -> UInt64 {

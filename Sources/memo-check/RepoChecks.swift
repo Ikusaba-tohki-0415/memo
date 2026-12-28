@@ -10,6 +10,15 @@ struct RepoRule: Sendable {
 
 let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
+func repoFile(_ relativePath: String) -> String {
+  let url = repoRoot.appendingPathComponent(relativePath)
+  guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+    print("cannot read \(url.path)")
+    exit(2)
+  }
+  return text
+}
+
 let repoRules: [RepoRule] = [
   // PanelController.show and Activation.bringForward: NSApp.isActive stays true for a
   // moment after MEMO hands the keyboard back, so the previous app stayed in front.
