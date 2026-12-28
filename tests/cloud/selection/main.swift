@@ -353,6 +353,23 @@ case "reasons":
   Events.end()
 
 case "own-copy":
+  for late in [false, true] {
+    for mark in [PasteboardPolicy.concealedType, PasteboardPolicy.transientType] {
+      start(FakeApp { $0.selectedText = "東京" })
+      await wait { Mac.commandCs == 1 }
+      if late { await wait { SelectionClipboard.isWatchingForLateCopy } }
+      let board = NSPasteboard.general
+      let count = board.changeCount
+      board.pasteboardItems?.first?.setData(Data(), forType: .init(mark))
+      check(board.changeCount == count && SelectionClipboard.typeNames(of: board).contains(mark), "the saved copy gained a mark without changing owner")
+      await wait(0.18) { false }
+      board.put(plain("東京"))
+      await wait { flow.ask.shown == 1 && flow.ask.model.conversation.quote?.text == "東京" && !SelectionClipboard.isWatchingForLateCopy }
+      expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selection still arrives after a mark on the previous copy")
+      expectEqual(clipboardNow(), plain("東京"), "leave the selection in place instead of restoring the previous copy without its mark")
+    }
+  }
+
   let emptyField = FakeApp { $0.isWeb = true; $0.selected = 0; $0.characters = 0 }
   let ownCopy = plain("the user's own copy")
   start(emptyField)

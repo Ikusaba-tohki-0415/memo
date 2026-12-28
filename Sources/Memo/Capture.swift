@@ -363,6 +363,7 @@ private struct AskCopy {
   let focused: FocusedText
   let source: AskSource
   var saved = PasteboardSnapshot(itemTypes: []) { _, _ in nil }
+  var savedCount = 0
   var seen = 0
   /// Something was copied, and it was not the selection.
   var sawOther = false
@@ -439,6 +440,12 @@ extension SelectionClipboard {
     let reported = copy.focused.selected
     var arrived: (look: Look, answer: CopiedSelection.Answer?, at: ContinuousClock.Instant)?
     while copy.source.isUndisturbed, !Task.isCancelled, clock.now < (arrived == nil ? end : end + .milliseconds(500)) {
+      // A clipboard owner can add a secret mark without changing the count. Once seen, it rules
+      // out the whole saved copy, even if the selection arrives after the Ask panel opens.
+      if !copy.saved.items.isEmpty, pasteboard.changeCount == copy.savedCount,
+         PasteboardPolicy.holdsSecret(typeNames(of: pasteboard)), pasteboard.changeCount == copy.savedCount {
+        copy.saved.items.removeAll()
+      }
       let isDue = arrived.map { clock.now - $0.at >= ($0.look.plain != nil || $0.look.isSecret ? pause : .milliseconds(500)) } ?? false
       // An app that empties the clipboard before it writes does not change the count again, so an empty one is not seen.
       let seenTypes = arrived?.look.types ?? copy.pendingTypes
@@ -516,6 +523,7 @@ extension SelectionClipboard {
     for _ in 0..<3 {
       let count = pasteboard.changeCount
       copy.saved = snapshot(of: pasteboard)
+      copy.savedCount = count
       copy.seen = count
       if pasteboard.changeCount == count { return }
     }
