@@ -9,6 +9,7 @@ struct NoteCard: View {
   let look: CardLook
   @State private var fullHeight: CGFloat = 0
   @State private var clampedHeight: CGFloat = 0
+  @State private var reading = CardReading()
   /// The selfcheck counts these to see which cards a change redraws.
   static var bodies = 0
 
@@ -20,8 +21,7 @@ struct NoteCard: View {
   var body: some View {
     let _ = Self.bodies += 1
     let glyph = note.isDone ? "checkmark.circle.fill" : "circle"
-    let (body, attachments) = Attachments.split(note.text)
-    let blocks = MarkdownBlock.parse(body)
+    let _ = reading.read(note.text)
     ZStack(alignment: .topLeading) {
       Button {
         model.perform(.toggleDone, on: [note.id])
@@ -45,7 +45,7 @@ struct NoteCard: View {
           DraftField(model: model, prompt: "", axis: .vertical)
             .font(.system(size: 13))
         } else {
-          content(blocks, attachments: attachments)
+          content(look.isExpanded ? reading.blocks : reading.opening, attachments: reading.attachments)
         }
       }
       .padding(.horizontal, 10)
@@ -61,7 +61,7 @@ struct NoteCard: View {
     .contextMenu { CardMenu(model: model, id: note.id, isLong: isLong) }
     .animation(.easeOut(duration: 0.5), value: isHighlighted)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel(spoken(blocks, attachments))
+    .accessibilityLabel(reading.spoken)
     .accessibilityValue(note.isDone ? "Done" : "")
     .accessibilityAddTraits(look.isSelected ? .isSelected : [])
     .accessibilityAction { model.click(note.id, modifiers: []) }
@@ -105,12 +105,6 @@ struct NoteCard: View {
     }
   }
 
-  private func spoken(_ blocks: [MarkdownBlock], _ attachments: [Attachment]) -> String {
-    let text = MarkdownBlock.plainText(blocks)
-    guard !attachments.isEmpty else { return text }
-    return (text.isEmpty ? "" : text + ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
-  }
-
   private var background: some View {
     let shape = RoundedRectangle(cornerRadius: 9)
     let fill: Color =
@@ -120,6 +114,31 @@ struct NoteCard: View {
     let emphasized = look.isSelected || look.isEditing || look.isDropTarget
     let stroke: Color = emphasized ? Color.memoAccent.opacity(0.55) : Color.primary.opacity(0.07)
     return shape.fill(fill).strokeBorder(stroke, lineWidth: emphasized ? 1 : 0.5)
+  }
+}
+
+/// A card's text as it is shown and spoken, worked out again only when the text changes: selecting a card or marking it
+/// done redraws it, and a captured page can hold thousands of blocks.
+private final class CardReading {
+  private var text: String?
+  private(set) var blocks: [MarkdownBlock] = []
+  /// What a collapsed card draws of `blocks`: several times its height, so it still finds out that there is more.
+  private(set) var opening: [MarkdownBlock] = []
+  private(set) var attachments: [Attachment] = []
+  private(set) var spoken = ""
+
+  func read(_ text: String) {
+    // Compared by bytes: two spellings of one character are equal Strings, but can look different.
+    if let last = self.text, last.utf8.elementsEqual(text.utf8) { return }
+    self.text = text
+    let (body, attachments) = Attachments.split(text)
+    self.attachments = attachments
+    blocks = MarkdownBlock.parse(body)
+    opening = MarkdownBlock.opening(blocks, lines: 40)
+    spoken = MarkdownBlock.plainText(blocks)
+    if !attachments.isEmpty {
+      spoken += (spoken.isEmpty ? "" : ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
+    }
   }
 }
 
