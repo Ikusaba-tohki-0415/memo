@@ -148,26 +148,9 @@ func checkHTML() {
     expectEqual(HTMLToMarkdown.convert(testCase.html), testCase.markdown, testCase.label)
   }
 
-  var outputs: [String: String] = [:]
   for name in ["chrome", "safari"] {
     let markdown = HTMLToMarkdown.convert(repoFile("tests/fixtures/\(name).html"))
-    outputs[name] = markdown
-    print("---- tests/fixtures/\(name).html as Markdown ----")
-    print(markdown)
-    print("---- end ----")
-
     expectEqual(markdown, expectedFixtureMarkdown, "\(name) fixture converts to the expected Markdown")
-    for fragment in [
-      "**Bold part.**", "*Italic part.*", "`config resolve --print`", "[link](https://example.com/x)",
-      "1. A `version` field", "2. An effective-config command.", "- item one", "- item **two**",
-      "```\ntool.toml\n[core]\nx = 1\n```", "**太字**", "**Three things worth locking down**",
-    ] {
-      check(markdown.contains(fragment), "\(name) fixture contains \(fragment.debugDescription)")
-    }
-    check(!markdown.contains("\n\n\n"), "\(name) fixture never has two blank lines in a row")
-    check(markdown == markdown.trimmingCharacters(in: .whitespacesAndNewlines), "\(name) fixture output is trimmed")
-    check(!markdown.contains("<") && !markdown.contains("font-"), "\(name) fixture output carries no HTML or style residue")
   }
-  expectEqual(outputs["chrome"], outputs["safari"], "Chrome and Safari copies of the same page give identical Markdown")
   checkHTMLHostile()
 }

@@ -295,11 +295,7 @@ private func checkAttachmentSources(in dir: URL) {
   expectEqual(failure, .notFound(name: "gone.txt"), "attaching a missing file says so")
 
   let huge = originals.appending(path: "huge.bin")
-  FileManager.default.createFile(atPath: huge.path, contents: nil)
-  if let handle = try? FileHandle(forWritingTo: huge) {
-    try? handle.truncate(atOffset: UInt64(AttachmentFolder.maxBytes + 1))
-    try? handle.close()
-  }
+  sparse(huge, bytes: AttachmentFolder.maxBytes + 1)
   let before = (try? FileManager.default.contentsOfDirectory(atPath: folder.url.path))?.count
   do { try folder.add(.file(huge)) } catch { failure = error as? AttachmentError }
   expectEqual(failure, .tooLarge(name: "huge.bin", bytes: AttachmentFolder.maxBytes + 1), "a file over the cap is refused")

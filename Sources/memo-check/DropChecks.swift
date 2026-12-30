@@ -63,7 +63,7 @@ func checkDrops() {
   check(original?.bytes == converted?.bytes, "and the same pixels")
   let kept = DropContents.pictureFile(webp, format: .original)
   check(kept?.data == sampleWebP && kept?.ext == "webp", "a WebP is kept as its own bytes when the owner chooses the original")
-  let jpeg = DroppedPicture(type: "public.jpeg", data: tinyJPEG())
+  let jpeg = DroppedPicture(type: "public.jpeg", data: encoded(.jpeg, frames: [(1, 0, 0)]))
   check(DropContents.pictureFile(jpeg, format: .png).map { $0.data == jpeg.data && $0.ext == "jpg" } == true, "a JPEG is kept as it is")
   expectEqual(
     DropContents.pictureFile(DroppedPicture(type: "org.webmproject.webp", data: Data("not a picture".utf8)), format: .png)?.ext, nil,
@@ -126,17 +126,4 @@ private func orientation(of data: Data) -> Int? {
   CGImageSourceCreateWithData(data as CFData, nil)
     .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
     .flatMap { $0[kCGImagePropertyOrientation] as? Int }
-}
-
-private func tinyJPEG() -> Data {
-  let context = CGContext(
-    data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-  context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-  context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-  let output = NSMutableData()
-  let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)!
-  CGImageDestinationAddImage(destination, context.makeImage()!, nil)
-  CGImageDestinationFinalize(destination)
-  return output as Data
 }
