@@ -1,0 +1,48 @@
+From 9a2bdec2cae4aa81dd6bc8d0103b0c59c8b32ca1 Mon Sep 17 00:00:00 2001
+From: MEMO on Boat <memo@boat.invalid>
+Date: Wed, 30 Dec 2026 19:21:40 +0000
+Subject: [PATCH] =?UTF-8?q?perf(core):=20Merge=20Notes=E3=81=AE=E6=99=82?=
+ =?UTF-8?q?=E9=96=93=E3=82=92=E4=BB=B6=E6=95=B0=E3=81=AE=E4=BA=8C=E4=B9=97?=
+ =?UTF-8?q?=E3=81=8B=E3=82=89=E6=AF=94=E4=BE=8B=E3=81=AB=E8=BF=91=E3=81=A5?=
+ =?UTF-8?q?=E3=81=91=E3=82=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+結合では、ノートを足すたびに結合済みの全文を読み直して、閉じていない
+コードフェンスを探していた。フェンスは足すたびに閉じるので、開いたまま
+残りうるのは直前の1件だけ。その1件だけを調べる。結合後の本文は変わらない。
+
+結合、undo用の比較、保存までの中央値（Linux x86_64、合成データ）:
+200件 139ms → 11.5ms、800件 1,676ms → 43.5ms、2,000件 14.4秒 → 98ms。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Sources/MemoCore/Board+Operations.swift | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/Sources/MemoCore/Board+Operations.swift b/Sources/MemoCore/Board+Operations.swift
+index 63a0e0f..c0cbdf5 100644
+--- a/Sources/MemoCore/Board+Operations.swift
++++ b/Sources/MemoCore/Board+Operations.swift
+@@ -62,10 +62,13 @@ public extension Board {
+   @discardableResult mutating func merge(_ ids: Set<NoteID>) -> NoteID? {
+     let selected = allNotes.filter { ids.contains($0.id) }
+     guard let survivor = selected.first else { return nil }
+-    let joined = selected.map(\.text).reduce(into: "") { joined, text in
+-      if joined.isEmpty { return joined = text }
+-      if let close = Attachments.closingFence(after: joined) { joined += "\n" + close }
+-      joined += "\n\n" + text
++    var joined = survivor.text
++    var last = survivor.text
++    for text in selected.dropFirst().map(\.text) {
++      // Fences before `last` are closed already, so only `last` can leave one open.
++      if let close = Attachments.closingFence(after: last) { joined += "\n" + close }
++      joined += joined.isEmpty ? text : "\n\n" + text
++      last = text
+     }
+     delete(Set(selected.dropFirst().map(\.id)))
+     setText(joined, of: survivor.id)
+-- 
+2.43.0
+

@@ -1,0 +1,123 @@
+--- a/Sources/MemoCore/MarkdownBlock.swift
++++ b/Sources/MemoCore/MarkdownBlock.swift
+@@ -45,6 +45,44 @@
+     }.joined(separator: "\n")
+   }
+ 
++  /// The start of `blocks`, cut once it holds `lines` lines, for a card that shows only its first few. A paragraph is
++  /// never cut, since its emphasis can close anywhere in it, and more than one block never becomes just one.
++  public static func opening(_ blocks: [MarkdownBlock], lines: Int) -> [MarkdownBlock] {
++    var left = lines
++    var opening = take(blocks, &left)
++    if opening.count == 1, blocks.count > 1 { opening.append(blocks[1]) }
++    return opening
++  }
++
++  private static func take(_ blocks: [MarkdownBlock], _ left: inout Int) -> [MarkdownBlock] {
++    var taken: [MarkdownBlock] = []
++    for block in blocks {
++      guard left > 0 else { break }
++      switch block {
++      case .paragraph(let text):
++        taken.append(block)
++        left -= text.utf8.count { $0 == 0x0A } + 1
++      case .code(let code):
++        let kept = code.split(separator: "\n", maxSplits: left, omittingEmptySubsequences: false).prefix(left)
++        taken.append(.code(kept.joined(separator: "\n")))
++        left -= kept.count
++      case .quote(let blocks):
++        taken.append(.quote(take(blocks, &left)))
++      case .list(let items):
++        var kept: [ListItem] = []
++        for item in items {
++          guard left > 0 else { break }
++          let before = left
++          kept.append(ListItem(item.marker, take(item.blocks, &left)))
++          // An empty item still shows its marker.
++          if left == before { left -= 1 }
++        }
++        taken.append(.list(kept))
++      }
++    }
++    return taken
++  }
++
+   private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {
+     var blocks: [MarkdownBlock] = []
+     var paragraph: [String] = []
+--- a/Sources/Memo/NoteCard.swift
++++ b/Sources/Memo/NoteCard.swift
+@@ -9,6 +9,7 @@
+   let look: CardLook
+   @State private var fullHeight: CGFloat = 0
+   @State private var clampedHeight: CGFloat = 0
++  @State private var reading = CardReading()
+   /// The selfcheck counts these to see which cards a change redraws.
+   static var bodies = 0
+ 
+@@ -20,8 +21,8 @@
+   var body: some View {
+     let _ = Self.bodies += 1
+     let glyph = note.isDone ? "checkmark.circle.fill" : "circle"
+-    let (body, attachments) = Attachments.split(note.text)
+-    let blocks = MarkdownBlock.parse(body)
++    let reading = reading.read(note.text)
++    let (blocks, attachments) = (look.isExpanded ? reading.blocks : reading.opening, reading.attachments)
+     ZStack(alignment: .topLeading) {
+       Button {
+         model.perform(.toggleDone, on: [note.id])
+@@ -61,7 +62,7 @@
+     .contextMenu { CardMenu(model: model, id: note.id, isLong: isLong) }
+     .animation(.easeOut(duration: 0.5), value: isHighlighted)
+     .accessibilityElement(children: .contain)
+-    .accessibilityLabel(spoken(blocks, attachments))
++    .accessibilityLabel(reading.spoken)
+     .accessibilityValue(note.isDone ? "Done" : "")
+     .accessibilityAddTraits(look.isSelected ? .isSelected : [])
+     .accessibilityAction { model.click(note.id, modifiers: []) }
+@@ -105,12 +106,6 @@
+     }
+   }
+ 
+-  private func spoken(_ blocks: [MarkdownBlock], _ attachments: [Attachment]) -> String {
+-    let text = MarkdownBlock.plainText(blocks)
+-    guard !attachments.isEmpty else { return text }
+-    return (text.isEmpty ? "" : text + ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
+-  }
+-
+   private var background: some View {
+     let shape = RoundedRectangle(cornerRadius: 9)
+     let fill: Color =
+@@ -123,6 +118,32 @@
+   }
+ }
+ 
++/// What a card shows and speaks of its text, worked out again only when the text changes: selecting a card or marking it
++/// done redraws it, and a captured page can hold thousands of blocks.
++private final class CardReading {
++  /// Far more lines than a collapsed card shows, so the card still finds out that there is more and fades.
++  private static let openingLines = 40
++
++  private var text: String?
++  private(set) var blocks: [MarkdownBlock] = []
++  /// `blocks` as far as a collapsed card can show them.
++  private(set) var opening: [MarkdownBlock] = []
++  private(set) var attachments: [Attachment] = []
++  private(set) var spoken = ""
++
++  func read(_ text: String) -> CardReading {
++    guard text != self.text else { return self }
++    self.text = text
++    let (body, attachments) = Attachments.split(text)
++    self.attachments = attachments
++    blocks = MarkdownBlock.parse(body)
++    opening = MarkdownBlock.opening(blocks, lines: Self.openingLines)
++    let words = MarkdownBlock.plainText(blocks)
++    spoken = attachments.isEmpty ? words : (words.isEmpty ? "" : words + ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
++    return self
++  }
++}
++
+ /// A card's context menu, a view of its own: what it reads of the selection and the board stays out of the card.
+ private struct CardMenu: View {
+   let model: PanelModel

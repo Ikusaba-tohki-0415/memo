@@ -1,0 +1,90 @@
+From 5e34b713d9f68d5cbf1b0726e1e45d9b0b239f03 Mon Sep 17 00:00:00 2001
+From: MEMO on Boat <memo@boat.invalid>
+Date: Wed, 30 Dec 2026 19:21:30 +0000
+Subject: [PATCH] =?UTF-8?q?perf(core):=20=E5=A4=89=E3=82=8F=E3=81=A3?=
+ =?UTF-8?q?=E3=81=A6=E3=81=84=E3=81=AA=E3=81=84=E3=83=A1=E3=83=A2=E3=82=92?=
+ =?UTF-8?q?=E5=90=8C=E6=9C=9F=E3=81=AE=E3=81=9F=E3=81=B3=E3=81=AB=E6=9B=B8?=
+ =?UTF-8?q?=E3=81=8D=E5=87=BA=E3=81=95=E3=81=AA=E3=81=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+同期のたびに、今の盤面と最後に知っている盤面の両方をメインスレッドで書き出して
+比べていた。何も変わっていなくても同じで、1件の編集では約5回になる。
+
+盤面が等しければ書き出さずに「未保存なし」とし、最後に保存した本文は覚えておく。
+外部の変更を取り込むとき、未保存の編集がなければ base に返す盤面を入れて配列を
+共有する。未保存の編集があるときは、これまで通りファイル側の内容を base にする。
+
+Linux x86_64、合成データ、200 / 2,000 / 10,000件の中央値:
+- 起動時の読み込み: 10.6 / 113 / 511ms → 2.4 / 27.6 / 115ms
+- 1件の編集と保存: 10.9 / 79 / 496ms → 4.6 / 42.7 / 185ms
+- 変化なしの同期: 4.6 / 30.6 / 153ms → 0.03 / 0.13 / 0.81ms
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Sources/MemoCore/NotesFile.swift | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/Sources/MemoCore/NotesFile.swift b/Sources/MemoCore/NotesFile.swift
+index dcd8012..839b86c 100644
+--- a/Sources/MemoCore/NotesFile.swift
++++ b/Sources/MemoCore/NotesFile.swift
+@@ -24,6 +24,8 @@ struct NotesFile {
+   private var backedUp = false
+   /// The undecodable file last kept beside the notes, so retrying the sync does not keep it again.
+   private var keptUndecodable: Data?
++  /// The board last written, with its text, so checks against it need not serialize it again.
++  private var saved: (board: Board, text: String)?
+   /// The last sync found the file empty although it held notes, and left it for the next sync to confirm,
+   /// since a writer that empties the file before writing it looks the same for a moment.
+   private(set) var holdingEmptyRead = false
+@@ -44,7 +46,10 @@ struct NotesFile {
+   var target: URL { url.resolvingLinks }
+ 
+   func hasUnsavedChanges(_ board: Board) -> Bool {
+-    MarkdownFile.serialize(board) != MarkdownFile.serialize(base)
++    // Equal boards serialize the same, and comparing them is instant while they share storage.
++    guard board != base else { return false }
++    let baseText = if let saved, saved.board == base { saved.text } else { MarkdownFile.serialize(base) }
++    return MarkdownFile.serialize(board) != baseText
+   }
+ 
+   /// Reads the file at launch. Nil means nothing is at the path, the only case that counts as a first run.
+@@ -84,7 +89,11 @@ struct NotesFile {
+             return board
+           }
+         }
+-        board = takeIn(text, over: board)
++        let unsaved = hasUnsavedChanges(board)
++        board = takeIn(text, over: board, unsaved: unsaved)
++        // Sharing storage keeps the next check instant. With unsaved edits `base` must stay the file's version,
++        // or the merged edits would never be written.
++        if !unsaved { base = board }
+       }
+       rewrite = !isUTF8
+       previous = isUTF8 ? bytes : nil
+@@ -101,6 +110,7 @@ struct NotesFile {
+       try Data(text.utf8).write(to: target, options: .atomic)
+       seen = text
+       base = board
++      saved = (board, text)
+       failure = nil
+     } catch {
+       failure = .unwritable(error.localizedDescription)
+@@ -121,10 +131,10 @@ struct NotesFile {
+ 
+   /// Merges an outside edit into a board with unsaved changes. When both changed the same note, the
+   /// outside version is also kept as it was, beside the file.
+-  private mutating func takeIn(_ text: String, over board: Board) -> Board {
++  private mutating func takeIn(_ text: String, over board: Board, unsaved: Bool) -> Board {
+     let theirs = MarkdownFile.parse(text)
+     var merged = theirs
+-    if hasUnsavedChanges(board) {
++    if unsaved {
+       let result = Board.merge(base: base, ours: board, theirs: theirs)
+       merged = result.board
+       if result.conflicted { try? keep(Data(text.utf8), as: "conflict") }
+-- 
+2.43.0
+

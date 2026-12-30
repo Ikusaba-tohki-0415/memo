@@ -87,39 +87,59 @@ jobs:
           echo "integrity $INTEGRITY, presubmit $PRESUBMIT"
           test "$INTEGRITY" = success && test "$PRESUBMIT" = success
 
-  # Started by hand only. The branch chosen in "Run workflow" is the tree checked.
+  # MEASUREMENT BRANCH, never to be merged: on this branch the screen job times MEMO's panel, notes file and canvas off
+  # screen before and after a few changes (tests/runtime-bench). Started by hand only, with this branch chosen in "Run
+  # workflow". It needs no account, no key and no permission.
   screen:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Xcode with the Swift the project builds with
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)"
-      - name: Screen
-        run: scripts/gate.sh screen
+      # A step that fails leaves the next ones running, and the summary shows what is missing.
+      - name: Build base
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build base
+      - name: Build core
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build core
+      - name: Build card
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build card
+      - name: Measure cards
+        continue-on-error: true
+        timeout-minutes: 7
+        run: tests/runtime-bench/run.sh measure cards
+      - name: Measure list
+        continue-on-error: true
+        timeout-minutes: 7
+        run: tests/runtime-bench/run.sh measure list
+      - name: Measure canvas
+        continue-on-error: true
+        timeout-minutes: 5
+        run: tests/runtime-bench/run.sh measure canvas
+      - name: Measure store
+        continue-on-error: true
+        timeout-minutes: 5
+        run: tests/runtime-bench/run.sh measure store
+      - name: Measure picture
+        continue-on-error: true
+        timeout-minutes: 3
+        run: tests/runtime-bench/run.sh measure picture
       - name: Summary
         if: always()
-        run: |
-          mkdir -p build/verify
-          screencapture -x build/verify/screen-at-end.png || true
-          shopt -s nullglob
-          {
-            echo "| Log | Last result line |"
-            echo "| --- | --- |"
-            for f in build/verify/*.txt; do
-              echo "| $(basename "$f" .txt) | $(grep -E 'passed|PASS|FAIL' "$f" | tail -1 | tr '|' '/') |"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+        run: tests/runtime-bench/run.sh summary
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: gate-screen
-          path: |
-            build/gate
-            build/verify
-            build/evidence
-            build/demo
-          if-no-files-found: ignore
+          name: runtime-bench
+          path: build/runtime-bench
+          if-no-files-found: warn
+          retention-days: 14
