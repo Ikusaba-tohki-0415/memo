@@ -1,0 +1,62 @@
+--- a/Sources/Memo/NoteText.swift
++++ b/Sources/Memo/NoteText.swift
+@@ -40,10 +40,16 @@
+   let blocks: [MarkdownBlock]
+ 
+   var body: some View {
+-    VStack(alignment: .leading, spacing: 6) {
+-      ForEach(blocks.indices, id: \.self) { index in
+-        BlockView(block: blocks[index])
+-      }
++    if blocks.count > 60 {
++      LazyVStack(alignment: .leading, spacing: 6) { rows }
++    } else {
++      VStack(alignment: .leading, spacing: 6) { rows }
++    }
++  }
++
++  private var rows: some View {
++    ForEach(blocks.indices, id: \.self) { index in
++      BlockView(block: blocks[index])
+     }
+   }
+ }
+@@ -72,19 +78,25 @@
+           Capsule().fill(Color.primary.opacity(0.2)).frame(width: 2)
+         }
+     case .list(let items):
+-      VStack(alignment: .leading, spacing: 3) {
+-        ForEach(items.indices, id: \.self) { index in
+-          ItemLayout {
+-            Text(items[index].marker.symbol)
+-              .monospacedDigit()
+-              .foregroundStyle(.secondary)
+-              .frame(minWidth: 12, alignment: .trailing)
+-            if items[index].blocks.count == 1 {
+-              BlockView(block: items[index].blocks[0])
+-            } else {
+-              Blocks(blocks: items[index].blocks)
+-            }
+-          }
++      if items.count > 60 {
++        LazyVStack(alignment: .leading, spacing: 3) { rows(items) }
++      } else {
++        VStack(alignment: .leading, spacing: 3) { rows(items) }
++      }
++    }
++  }
++
++  private func rows(_ items: [MarkdownBlock.ListItem]) -> some View {
++    ForEach(items.indices, id: \.self) { index in
++      ItemLayout {
++        Text(items[index].marker.symbol)
++          .monospacedDigit()
++          .foregroundStyle(.secondary)
++          .frame(minWidth: 12, alignment: .trailing)
++        if items[index].blocks.count == 1 {
++          BlockView(block: items[index].blocks[0])
++        } else {
++          Blocks(blocks: items[index].blocks)
+         }
+       }
+     }

@@ -113,6 +113,14 @@ jobs:
         continue-on-error: true
         timeout-minutes: 8
         run: tests/runtime-bench/run.sh build expanded
+      - name: Build flat
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build flat
+      - name: Build lazy
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build lazy
       - name: Build all
         continue-on-error: true
         timeout-minutes: 8

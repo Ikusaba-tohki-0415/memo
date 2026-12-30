@@ -1,0 +1,15 @@
+--- a/Sources/Memo/NoteText.swift
++++ b/Sources/Memo/NoteText.swift
+@@ -79,7 +79,11 @@
+               .monospacedDigit()
+               .foregroundStyle(.secondary)
+               .frame(minWidth: 12, alignment: .trailing)
+-            Blocks(blocks: items[index].blocks)
++            if items[index].blocks.count == 1 {
++              BlockView(block: items[index].blocks[0])
++            } else {
++              Blocks(blocks: items[index].blocks)
++            }
+           }
+         }
+       }
