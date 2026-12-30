@@ -87,39 +87,83 @@ jobs:
           echo "integrity $INTEGRITY, presubmit $PRESUBMIT"
           test "$INTEGRITY" = success && test "$PRESUBMIT" = success
 
-  # Started by hand only. The branch chosen in "Run workflow" is the tree checked.
+  # TRIAL ONLY, on this branch: the screen job times the presubmit gate with each CI speed-up (tests/ci-trial/run.sh).
+  # The first run finds no cache, compiles and saves one, and times every variant. Started again, a run finds that cache
+  # on a new Mac and times only the restore and the short plan. Both write build/ci-trial, uploaded as ci-speed-trial.
   screen:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Xcode with the Swift the project builds with
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)"
-      - name: Screen
-        run: scripts/gate.sh screen
-      - name: Summary
+      # From here a step that fails leaves the next ones running, and the verdict names what is missing.
+      - run: tests/ci-trial/run.sh stamp restore-new-mac-start
+      - id: new-mac
+        name: Restore on a new Mac
+        continue-on-error: true
+        uses: ./.github/actions/swift-modules
+      - run: tests/ci-trial/run.sh stamp restore-new-mac-end
+      - name: Prepare
+        id: prepare
+        continue-on-error: true
+        timeout-minutes: 3
+        run: tests/ci-trial/run.sh prepare
+      - name: Compile the modules
+        id: fill
+        if: steps.new-mac.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: tests/ci-trial/run.sh fill
+      - name: Keep a copy in case the cache cannot be used
+        if: steps.new-mac.outputs.hit != 'true'
+        continue-on-error: true
+        run: tests/ci-trial/run.sh keep copied
+      - run: tests/ci-trial/run.sh stamp save-start
+      - name: Save
+        if: steps.new-mac.outputs.hit != 'true' && steps.fill.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/memo-swift-modules
+          key: ${{ steps.new-mac.outputs.key }}
+      - run: tests/ci-trial/run.sh stamp save-end
+      - run: rm -rf ~/Library/Caches/memo-swift-modules
+      - run: tests/ci-trial/run.sh stamp restore-1-start
+      - id: restore-1
+        name: Restore, first time
+        continue-on-error: true
+        uses: ./.github/actions/swift-modules
+      - run: tests/ci-trial/run.sh stamp restore-1-end
+      - run: rm -rf ~/Library/Caches/memo-swift-modules
+      - run: tests/ci-trial/run.sh stamp restore-2-start
+      - id: restore-2
+        name: Restore, second time
+        continue-on-error: true
+        uses: ./.github/actions/swift-modules
+      - run: tests/ci-trial/run.sh stamp restore-2-end
+      - name: Keep the restored modules
+        if: steps.restore-2.outputs.hit == 'true'
+        continue-on-error: true
+        run: tests/ci-trial/run.sh keep restored
+      - name: Note which restores hit
+        run: echo "restore-new-mac=${{ steps.new-mac.outputs.hit }} restore-1=${{ steps.restore-1.outputs.hit }} restore-2=${{ steps.restore-2.outputs.hit }}" > build/ci-trial/hits.txt
+      - name: Measure
+        continue-on-error: true
+        timeout-minutes: 38
+        run: tests/ci-trial/run.sh measure ${{ steps.new-mac.outputs.hit == 'true' && 'short' || 'full' }}
+      - name: Verdict
         if: always()
-        run: |
-          mkdir -p build/verify
-          screencapture -x build/verify/screen-at-end.png || true
-          shopt -s nullglob
-          {
-            echo "| Log | Last result line |"
-            echo "| --- | --- |"
-            for f in build/verify/*.txt; do
-              echo "| $(basename "$f" .txt) | $(grep -E 'passed|PASS|FAIL' "$f" | tail -1 | tr '|' '/') |"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+        shell: bash
+        run: python3 -I tests/ci-trial/verdict.py build/ci-trial | tee build/ci-trial/summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: gate-screen
-          path: |
-            build/gate
-            build/verify
-            build/evidence
-            build/demo
-          if-no-files-found: ignore
+          name: ci-speed-trial
+          path: build/ci-trial
+          if-no-files-found: warn
+          retention-days: 14

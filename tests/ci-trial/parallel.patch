@@ -1,0 +1,117 @@
+diff --git a/Sources/memo-check/SuitesApart.swift b/Sources/memo-check/SuitesApart.swift
+new file mode 100644
+--- /dev/null
++++ b/Sources/memo-check/SuitesApart.swift
+@@ -0,0 +1,66 @@
++import Foundation
++import MemoCore
++
++/// Suites that each run in a process of their own, `memo-check --suite NAME`, while the rest run here. They need
++/// processes, not threads: the counts, MEMO_NOTES_PATH and the main run loop belong to one process.
++@MainActor
++final class SuitesApart {
++  typealias Suite = (name: String, run: @MainActor () -> Void)
++  private let suites: [Suite]
++  private var started: [(name: String, process: Process, output: Pipe)] = []
++
++  init(_ suites: [Suite]) { self.suites = suites }
++
++  /// Starts the first suites, one per core at most.
++  func start() {
++    for suite in suites.prefix(ProcessInfo.processInfo.activeProcessorCount) {
++      let process = Process()
++      let output = Pipe()
++      process.executableURL = Bundle.main.executableURL
++      process.arguments = ["--suite", suite.name]
++      process.standardOutput = output
++      if (try? process.run()) != nil { started.append((suite.name, process, output)) }
++    }
++  }
++
++  /// Runs a suite in this process, unless it has one of its own.
++  func runHere(_ name: String) {
++    guard let suite = suites.first(where: { $0.name == name }) else { return check(false, "\(name) is one of the suites that can run apart") }
++    if !started.contains(where: { $0.name == name }) { suite.run() }
++  }
++
++  /// What `memo-check --suite NAME` does.
++  func runAlone(_ name: String) -> Never {
++    // When the memo-check that started it is killed, the suite ends too. No time limit: a Mac that slept would hit it.
++    let parent = getppid()
++    Thread.detachNewThread {
++      while getppid() == parent { sleep(1) }
++      _exit(1)
++    }
++    runHere(name)
++    if BoardStore.defaultURL().path != isolatedNotes.path { check(false, "after \(name), the default notes file is still memo-check's own") }
++    finishChecks()
++  }
++
++  /// Waits for the started suites and adds their results to this run's. A suite that ends without saying how many
++  /// checks it ran, or whose exit status says otherwise, is a failure.
++  func collect() {
++    for (name, process, output) in started {
++      let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
++      var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
++      process.waitUntilExit()
++      if lines.last == "" { lines.removeLast() }
++      let summary = lines.last?.wholeMatch(of: /memo-check: (?:(\d+) failed, )?(\d+) (?:checks )?passed/)
++      if summary != nil { lines.removeLast() }
++      lines.forEach { print($0) }
++      let (failed, passed) = (summary?.1.flatMap { Int($0) } ?? 0, summary.flatMap { Int($0.2) } ?? 0)
++      let (status, ended) = (process.terminationStatus, process.terminationReason)
++      guard failed + passed > 0, ended == .exit, status == (failed == 0 ? 0 : 1) else {
++        check(false, "\(name) ran to its end in its own process (\(ended == .exit ? "exit" : "signal") \(status), \(failed) failed, \(passed) passed)")
++        continue
++      }
++      Checks.passed += passed
++      Checks.failures += Array(repeating: name, count: failed)
++    }
++  }
++}
+diff --git a/Sources/memo-check/main.swift b/Sources/memo-check/main.swift
+--- a/Sources/memo-check/main.swift
++++ b/Sources/memo-check/main.swift
+@@ -6,6 +6,14 @@ import MemoCore
+ let isolatedNotes = FileManager.default.temporaryDirectory.appending(path: "memo-check-\(getpid())/notes.md")
+ setenv("MEMO_NOTES_PATH", isolatedNotes.path, 1)
+ 
++// These three take most of a run's time, so each gets a process of its own; a run then lasts about as long as the
++// first. checkStore mostly sleeps. `memo-check --serial` runs every suite in this process, one after another.
++let apart = SuitesApart([
++  ("checkMarkdownBlocks", checkMarkdownBlocks), ("checkStore", checkStore), ("checkMerge", checkMerge),
++])
++if CommandLine.arguments.count == 1 { apart.start() }
++if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--suite" { apart.runAlone(CommandLine.arguments[2]) }
++
+ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--try-lock" {
+   exit(NotesLock(notesURL: URL(fileURLWithPath: CommandLine.arguments[2])) == nil ? 1 : 0)
+ }
+@@ -39,10 +47,10 @@ checkShiftChord()
+ checkCommandDoubleTap()
+ checkMarkdownFile()
+ checkBoard()
+-checkMerge()
++apart.runHere("checkMerge")
+ checkHTML()
+ checkHTMLTagSoup()
+-checkStore()
++apart.runHere("checkStore")
+ checkHTMLCode()
+ checkHTMLCodeSoup()
+ checkMarkdownEscape()
+@@ -50,7 +58,7 @@ checkCaptureRules()
+ checkPasteboard()
+ checkCaptureText()
+ checkPanel()
+-checkMarkdownBlocks()
++apart.runHere("checkMarkdownBlocks")
+ checkAttachments()
+ checkDrawing()
+ checkDrawingRender()
+@@ -61,4 +69,5 @@ checkRepo()
+ checkGuard()
+ checkRedGreen()
+ expectEqual(BoardStore.defaultURL().path, isolatedNotes.path, "after every check, the default notes file is still memo-check's own")
++apart.collect()
+ finishChecks()

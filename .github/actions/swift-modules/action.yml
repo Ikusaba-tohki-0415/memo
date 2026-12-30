@@ -1,0 +1,36 @@
+# Restores the SDK modules (SwiftUI, AppKit, Foundation) an earlier run compiled into the folder Package.swift names.
+# Run it after xcode-select. .github/workflows/swift-modules.yml saves them; a PR's gate only restores.
+#
+# The key names everything the modules are built from, and there are no restore-keys, so an older toolchain's modules are
+# never offered. The compiler also checks each module against the SDK's headers and compiles it again when they differ.
+name: Compiled SDK modules
+description: Restores the SDK modules compiled earlier with the selected Xcode.
+outputs:
+  key:
+    description: The cache key for this macOS, Xcode, Swift and Package.swift.
+    value: ${{ steps.toolchain.outputs.key }}
+  hit:
+    description: Whether the modules were restored ("true").
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: |
+        macos=$(sw_vers -buildVersion)
+        xcode=$(plutil -extract ProductBuildVersion raw "$(xcode-select -p)/../version.plist")
+        swift=$(swiftc --version 2> /dev/null | shasum -a 256 | cut -c1-12)
+        package=$(shasum -a 256 "$GITHUB_ACTION_PATH/../../../Package.swift" | cut -c1-12)
+        echo "key=swift-modules-v1-macos$macos-xcode$xcode-swift$swift-package$package" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+      with:
+        path: ~/Library/Caches/memo-swift-modules
+        key: ${{ steps.toolchain.outputs.key }}
+    # A download that failed halfway counts as a miss and may leave cut-off files, which stop the compiler.
+    - if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: rm -rf ~/Library/Caches/memo-swift-modules

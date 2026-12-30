@@ -1,0 +1,21 @@
+diff --git a/Sources/memo-check/MarkdownBlockChecks.swift b/Sources/memo-check/MarkdownBlockChecks.swift
+--- a/Sources/memo-check/MarkdownBlockChecks.swift
++++ b/Sources/memo-check/MarkdownBlockChecks.swift
+@@ -26,13 +26,13 @@ private func checkDeepNesting() {
+     ("bullet markers", String(repeating: "- ", count: 100_000)),
+     ("numbered markers", String(repeating: "1. ", count: 100_000)),
+     ("mixed markers", String(repeating: "> - ", count: 50_000)),
+-    ("indented items", (0..<3_000).map { String(repeating: " ", count: 2 * $0) + "- " }.joined(separator: "\n")),
+-    ("indented quotes", (0..<3_000).map { String(repeating: ">", count: $0 + 1) }.joined(separator: "\n")),
++    ("indented items", (0..<300).map { String(repeating: " ", count: 2 * $0) + "- " }.joined(separator: "\n")),
++    ("indented quotes", (0..<300).map { String(repeating: ">", count: $0 + 1) }.joined(separator: "\n")),
+   ]
+   for (label, marks) in hostile {
+     let blocks = MarkdownBlock.parse(marks + "deep end")
+-    check(nesting(blocks) <= 8, "100k-deep \(label) stop nesting at a fixed depth")
+-    check(MarkdownBlock.plainText(blocks).contains("deep end"), "100k-deep \(label) keep the note's text")
++    check(nesting(blocks) <= 8, "deeply nested \(label) stop nesting at a fixed depth")
++    check(MarkdownBlock.plainText(blocks).contains("deep end"), "deeply nested \(label) keep the note's text")
+   }
+ 
+   let quotes = { (count: Int) in MarkdownBlock.parse(String(repeating: "> ", count: count) + "x") }

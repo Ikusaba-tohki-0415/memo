@@ -1,0 +1,20 @@
+diff --git a/scripts/gate.sh b/scripts/gate.sh
+--- a/scripts/gate.sh
++++ b/scripts/gate.sh
+@@ -70,8 +70,14 @@ report() {
+ }
+ 
+ check_actionlint() { "$root/scripts/actionlint.sh" -no-color -shellcheck= -pyflakes=; }
+-check_build() { swift build --package-path "$root" -Xswiftc -warnings-as-errors; }
+-check_memo-check() { swift build --package-path "$root" --product memo-check && "$root/.build/debug/memo-check"; }
++# Both checks build with the same flags first: SwiftPM compiles MemoCore and memo-check again when a flag differs.
++# memo-check then retries without the flag, so a warning fails build alone and memo-check still runs.
++strict_build() { swift build --package-path "$root" -Xswiftc -warnings-as-errors "$@"; }
++check_build() { strict_build; }
++check_memo-check() {
++  { strict_build --product memo-check || swift build --package-path "$root" --product memo-check; } &&
++    "$root/.build/debug/memo-check"
++}
+ check_memo-check-tsan() {
+   swift build --package-path "$root" --product memo-check --sanitize=thread --scratch-path "$root/.build/tsan" &&
+     TSAN_OPTIONS="halt_on_error=1" "$root/.build/tsan/debug/memo-check"
