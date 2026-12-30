@@ -87,9 +87,9 @@ jobs:
           echo "integrity $INTEGRITY, presubmit $PRESUBMIT"
           test "$INTEGRITY" = success && test "$PRESUBMIT" = success
 
-  # TRIAL BRANCH, never to be merged: on this branch the screen job compares three of the on-screen checks with the same
-  # checks written for https://e2e.com (tests/e2e-trial), on the healthy app and on one defect at a time. Started by hand
-  # only, with this branch chosen in "Run workflow". It needs no account, no key and no model.
+  # TRIAL BRANCH, never to be merged: on this branch the screen job runs the second e2e.com trial (tests/e2e-trial): the
+  # delete-done check against two defects, and ten runs of all three e2e tests on the healthy app. Started by hand only,
+  # with this branch chosen in "Run workflow". It needs no account, no key and no model.
   screen:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
@@ -107,33 +107,29 @@ jobs:
         timeout-minutes: 8
         run: scripts/ci-runner-setup.sh build
       - name: Grant MEMO its permissions
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: scripts/ci-runner-setup.sh grant
       # From here a step that fails leaves the next ones running, and the verdict says NOT RUN for what is missing.
       - name: Build one MEMO per defect
         continue-on-error: true
-        timeout-minutes: 7
+        timeout-minutes: 4
         run: tests/e2e-trial/run.sh defects
       - name: Install e2e and check its permissions
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: tests/e2e-trial/run.sh install
-      - name: Healthy MEMO, both tests
+      - name: Healthy MEMO, e2e ten times and the original once
         continue-on-error: true
-        timeout-minutes: 7
+        timeout-minutes: 4
         run: tests/e2e-trial/run.sh check healthy
-      - name: Defect delete-done, both tests
+      - name: Defect, Delete deletes nothing
         continue-on-error: true
-        timeout-minutes: 4
-        run: tests/e2e-trial/run.sh check delete-done
-      - name: Defect circle, both tests
+        timeout-minutes: 3
+        run: tests/e2e-trial/run.sh check delete-done-none
+      - name: Defect, Delete deletes in one section only
         continue-on-error: true
-        timeout-minutes: 4
-        run: tests/e2e-trial/run.sh check circle
-      - name: Defect reload, both tests
-        continue-on-error: true
-        timeout-minutes: 4
-        run: tests/e2e-trial/run.sh check reload
+        timeout-minutes: 3
+        run: tests/e2e-trial/run.sh check delete-done-partial
       - name: Verdict
         if: always()
         run: tests/e2e-trial/run.sh verdict

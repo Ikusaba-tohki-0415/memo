@@ -1,11 +1,12 @@
 #!/bin/bash
-# The e2e.com trial on a GitHub-hosted runner: MEMO as it is and with one defect put in at a time, each checked by the
-# repository's own on-screen test and by the e2e version of the same step. This branch is for the trial only.
+# The second e2e.com trial on a GitHub-hosted runner: whether the rewritten delete-done test catches its defects where the
+# repository's own on-screen test does, and whether all three e2e tests pass ten times in a row on the healthy app. This
+# branch is for the trial only.
 #
 #   tests/e2e-trial/run.sh defects        build one MEMO.app per patch in tests/e2e-trial/defects, beside the healthy one
 #   tests/e2e-trial/run.sh install        install e2e from the lock file and check its permissions
-#   tests/e2e-trial/run.sh check VARIANT  run both tests on one build: healthy, delete-done, circle or reload
-#   tests/e2e-trial/run.sh verdict        write the table; exit 0 only when e2e did as well as the original everywhere
+#   tests/e2e-trial/run.sh check VARIANT  run both tests on one build: healthy, delete-done-none or delete-done-partial
+#   tests/e2e-trial/run.sh verdict        write the table; exit 0 only when both defects are caught and nothing flaked
 set -uo pipefail
 if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
   echo "e2e-trial: it deletes the notes in the home folder, so it runs only on a GitHub-hosted runner" >&2
@@ -41,7 +42,9 @@ build_defects() {
 e2e() { (cd "$trial" && npx --no-install e2e "$@"); }
 
 install() {
+  local start=$SECONDS
   (cd "$trial" && npm ci --ignore-scripts --no-audit --no-fund && npm audit signatures) || return 1
+  echo "0 $((SECONDS - start))" > "$out/healthy-install.exit"
   e2e doctor --target mac 2>&1 | tee "$out/doctor.txt"
   return "${PIPESTATUS[0]}"
 }
@@ -57,12 +60,10 @@ original() {
 }
 
 check() {
-  local variant="$1" code=0 start repeat=1 scenario
-  local scenarios=(main)
+  local variant="$1" code=0 start repeat=3
   case "$variant" in
-    healthy) scenarios=(trash main) repeat=3 ;;
-    delete-done) scenarios=(trash) ;;
-    circle | reload) ;;
+    healthy) repeat=10 ;;
+    delete-done-none | delete-done-partial) ;;
     *) echo "e2e-trial: unknown build $variant" >&2; return 2 ;;
   esac
   [[ -d "$builds/$variant/MEMO.app" ]] || { echo "NOT RUN: there is no $variant build"; return 1; }
@@ -80,7 +81,7 @@ check() {
 
   # The original starts only with a regular app in front to hand the focus back to.
   open -b com.apple.finder && sleep 2
-  for scenario in "${scenarios[@]}"; do original "$variant" "$scenario"; done
+  original "$variant" trash
   screencapture -x "$out/$variant-after-original.png" || true
 }
 

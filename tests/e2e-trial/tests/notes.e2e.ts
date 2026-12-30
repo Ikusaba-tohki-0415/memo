@@ -41,6 +41,7 @@ async function picture(app: App, label: string) {
 
 test('delete-done: the trash button deletes every done note, after asking', async ({ app, screen }) => {
   const seed = '## Alpha\n- [ ] alpha one\n- [x] alpha done\n- [ ] alpha three\n\n## Beta\n- [x] beta done\n- [ ] beta one\n';
+  const open = '## Alpha\n- [ ] alpha one\n- [ ] alpha three\n\n## Beta\n- [ ] beta one\n';
   await openFirstRun(app);
   await replaceNotes(seed);
   await expect(screen.getByText('beta done').first()).toBeVisible();
@@ -57,10 +58,9 @@ test('delete-done: the trash button deletes every done note, after asking', asyn
 
   await trash.tap();
   await screen.getByRole('button', 'Delete').tap();
-  await expect.poll(notes, { message: 'some done notes are gone', timeout: 10_000 }).not.toBe(seed);
+  // The whole file in one check, so deleting nothing, too little or too much all fail here.
+  await expect.poll(notes, { message: 'Delete removes the done notes of every section', timeout: 10_000 }).toBe(open);
   await picture(app, 'delete-done-after');
-  await expect.poll(notes, { message: 'Delete removes the done notes of every section' }).not.toContain('[x]');
-  expect(await notes()).toMatch(/alpha one[^]*alpha three[^]*beta one/);
   await expect(trash, 'the button is disabled with no done notes').toBeDisabled();
 });
 

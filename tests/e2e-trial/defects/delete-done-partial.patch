@@ -1,0 +1,12 @@
+diff --git a/Sources/Memo/PanelModel.swift b/Sources/Memo/PanelModel.swift
+--- a/Sources/Memo/PanelModel.swift
++++ b/Sources/Memo/PanelModel.swift
+@@ -265,7 +265,7 @@ final class PanelModel {
+     state.confirmingDeleteDone = false
+     setFocus(.list)
+     let deleted = store.update { board in
+-      let ids = board.doneIDs
++      let ids = board.doneIDs.intersection(board.sections.first { !$0.notes.isEmpty }?.notes.map(\.id) ?? [])
+       board.delete(ids)
+       return ids
+     }
