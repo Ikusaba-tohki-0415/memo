@@ -84,13 +84,16 @@ let repoRules: [RepoRule] = [
     offends: { line in
       let code = line.trimmingCharacters(in: .whitespaces)
       guard code.hasPrefix("//") || code.hasPrefix("#") || line.contains(" // ") else { return false }
-      return line.matches(of: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,8}\b/).contains { !isCommit(String($0.output)) }
+      return line.matches(of: shortID).contains { !isCommit(String($0.output)) }
     },
     instead: "cites a commit or session this repository does not have; say what happened and when instead"),
 ]
 
 /// This account's home folder on a Mac. Read once: NSUserName() looks the account up again on every call.
 let homeFolder = "/Users/\(NSUserName())/"
+
+/// A shortened commit or session id. Kept in one place because a regex literal inside a rule is compiled again for every line.
+nonisolated(unsafe) let shortID = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,8}\b/
 
 /// Whether `id` names a commit in this repository.
 func isCommit(_ id: String) -> Bool {
