@@ -1,0 +1,10 @@
+{
+  "name": "screen-trial",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.8.0" },
+  "devDependencies": {
+    "@e2e-dev/desktop": "0.1.1",
+    "e2e": "0.26.1"
+  }
+}

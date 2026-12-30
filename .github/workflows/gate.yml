@@ -87,39 +87,63 @@ jobs:
           echo "integrity $INTEGRITY, presubmit $PRESUBMIT"
           test "$INTEGRITY" = success && test "$PRESUBMIT" = success
 
-  # Started by hand only. The branch chosen in "Run workflow" is the tree checked.
+  # TRIAL BRANCH, never to be merged: on this branch the screen job compares three of the on-screen checks with the same
+  # checks written for https://e2e.com (tests/e2e-trial), on the healthy app and on one defect at a time. Started by hand
+  # only, with this branch chosen in "Run workflow". It needs no account, no key and no model.
   screen:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.1
       - name: Xcode with the Swift the project builds with
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)"
-      - name: Screen
-        run: scripts/gate.sh screen
-      - name: Summary
+      - name: Build and sign MEMO
+        timeout-minutes: 8
+        run: scripts/ci-runner-setup.sh build
+      - name: Grant MEMO its permissions
+        timeout-minutes: 3
+        run: scripts/ci-runner-setup.sh grant
+      # From here a step that fails leaves the next ones running, and the verdict says NOT RUN for what is missing.
+      - name: Build one MEMO per defect
+        continue-on-error: true
+        timeout-minutes: 7
+        run: tests/e2e-trial/run.sh defects
+      - name: Install e2e and check its permissions
+        continue-on-error: true
+        timeout-minutes: 3
+        run: tests/e2e-trial/run.sh install
+      - name: Healthy MEMO, both tests
+        continue-on-error: true
+        timeout-minutes: 7
+        run: tests/e2e-trial/run.sh check healthy
+      - name: Defect delete-done, both tests
+        continue-on-error: true
+        timeout-minutes: 4
+        run: tests/e2e-trial/run.sh check delete-done
+      - name: Defect circle, both tests
+        continue-on-error: true
+        timeout-minutes: 4
+        run: tests/e2e-trial/run.sh check circle
+      - name: Defect reload, both tests
+        continue-on-error: true
+        timeout-minutes: 4
+        run: tests/e2e-trial/run.sh check reload
+      - name: Verdict
         if: always()
-        run: |
-          mkdir -p build/verify
-          screencapture -x build/verify/screen-at-end.png || true
-          shopt -s nullglob
-          {
-            echo "| Log | Last result line |"
-            echo "| --- | --- |"
-            for f in build/verify/*.txt; do
-              echo "| $(basename "$f" .txt) | $(grep -E 'passed|PASS|FAIL' "$f" | tail -1 | tr '|' '/') |"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+        run: tests/e2e-trial/run.sh verdict
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: gate-screen
+          name: e2e-trial
           path: |
-            build/gate
-            build/verify
+            build/e2e-trial
             build/evidence
-            build/demo
-          if-no-files-found: ignore
+            tests/e2e-trial/out
+          if-no-files-found: warn
+          retention-days: 14

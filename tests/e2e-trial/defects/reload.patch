@@ -1,0 +1,11 @@
+diff --git a/Sources/MemoCore/FileWatcher.swift b/Sources/MemoCore/FileWatcher.swift
+--- a/Sources/MemoCore/FileWatcher.swift
++++ b/Sources/MemoCore/FileWatcher.swift
+@@ -32,7 +32,6 @@ public final class FileWatcher {
+     source.setEventHandler { [weak self] in
+       MainActor.assumeIsolated {
+         guard let self, let current = self.source else { return }
+-        if !current.data.isDisjoint(with: [.delete, .rename]) { self.arm() }
+         self.onChange()
+       }
+     }
