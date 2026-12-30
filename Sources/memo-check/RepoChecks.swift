@@ -68,7 +68,7 @@ let repoRules: [RepoRule] = [
   // The open-source plan, 2026-12-05: replayed commands carried the owner's home folder into the public source.
   RepoRule(
     files: { _ in true },
-    offends: { $0.contains("/Users/\(NSUserName())/") },
+    offends: { $0.contains(homeFolder) },
     instead: "names this Mac's home folder, which is personal and differs on every Mac; use $HOME, a relative path or /Users/owner"),
   // The open-source plan, 2026-12-05: gate.yml ran fork code under pull_request_target on the owner's Mac.
   RepoRule(
@@ -88,6 +88,9 @@ let repoRules: [RepoRule] = [
     },
     instead: "cites a commit or session this repository does not have; say what happened and when instead"),
 ]
+
+/// This account's home folder on a Mac. Read once: NSUserName() looks the account up again on every call.
+let homeFolder = "/Users/\(NSUserName())/"
 
 /// Whether `id` names a commit in this repository.
 func isCommit(_ id: String) -> Bool {
