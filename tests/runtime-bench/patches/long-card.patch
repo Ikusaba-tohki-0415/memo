@@ -1,0 +1,160 @@
+From bfcae7e27ab14e2f6dc9e12e2b008a8904adf341 Mon Sep 17 00:00:00 2001
+From: MEMO on Boat <memo@boat.invalid>
+Date: Wed, 30 Dec 2026 20:11:58 +0000
+Subject: [PATCH] =?UTF-8?q?perf(core):=20=E7=95=B3=E3=82=93=E3=81=A0?=
+ =?UTF-8?q?=E3=82=AB=E3=83=BC=E3=83=89=E3=81=AB=E9=95=B7=E3=81=84=E6=9C=AC?=
+ =?UTF-8?q?=E6=96=87=E3=81=AE=E5=85=A8=E4=BD=93=E3=82=92=E4=B8=A6=E3=81=B9?=
+ =?UTF-8?q?=E3=81=95=E3=81=9B=E3=81=AA=E3=81=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+畳んだカードは、全文を2回レイアウトしていた。見える分と、全文の高さを知るための隠れた分である。
+選択や完了で描き直すたびに、Markdownと読み上げの文も作り直していた。
+畳んだカードには最初の40行分のブロックだけを渡し、解析した結果は本文が変わるまで使い回す。
+何も描かない段落、空の項目、空の引用も高さを取るので1行と数える。段落は途中で切らない。
+
+GitHubの仮想Mac、画面外、5万字の箇条書き1枚。同じ切り方になる試作の値:
+パネルの表示 7.2秒 -> 0.40秒、カードの選択 551ms -> 18ms。
+500字のカードでは差がない。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Sources/Memo/NoteCard.swift          | 39 +++++++++++++++++++++-------
+ Sources/MemoCore/MarkdownBlock.swift | 35 +++++++++++++++++++++++++
+ 2 files changed, 64 insertions(+), 10 deletions(-)
+
+diff --git a/Sources/Memo/NoteCard.swift b/Sources/Memo/NoteCard.swift
+index 34f6b51..dbb1771 100644
+--- a/Sources/Memo/NoteCard.swift
++++ b/Sources/Memo/NoteCard.swift
+@@ -9,6 +9,7 @@ struct NoteCard: View {
+   let look: CardLook
+   @State private var fullHeight: CGFloat = 0
+   @State private var clampedHeight: CGFloat = 0
++  @State private var reading = CardReading()
+   /// The selfcheck counts these to see which cards a change redraws.
+   static var bodies = 0
+ 
+@@ -20,8 +21,7 @@ struct NoteCard: View {
+   var body: some View {
+     let _ = Self.bodies += 1
+     let glyph = note.isDone ? "checkmark.circle.fill" : "circle"
+-    let (body, attachments) = Attachments.split(note.text)
+-    let blocks = MarkdownBlock.parse(body)
++    let _ = reading.read(note.text)
+     ZStack(alignment: .topLeading) {
+       Button {
+         model.perform(.toggleDone, on: [note.id])
+@@ -45,7 +45,7 @@ struct NoteCard: View {
+           DraftField(model: model, prompt: "", axis: .vertical)
+             .font(.system(size: 13))
+         } else {
+-          content(blocks, attachments: attachments)
++          content(look.isExpanded ? reading.blocks : reading.opening, attachments: reading.attachments)
+         }
+       }
+       .padding(.horizontal, 10)
+@@ -61,7 +61,7 @@ struct NoteCard: View {
+     .contextMenu { CardMenu(model: model, id: note.id, isLong: isLong) }
+     .animation(.easeOut(duration: 0.5), value: isHighlighted)
+     .accessibilityElement(children: .contain)
+-    .accessibilityLabel(spoken(blocks, attachments))
++    .accessibilityLabel(reading.spoken)
+     .accessibilityValue(note.isDone ? "Done" : "")
+     .accessibilityAddTraits(look.isSelected ? .isSelected : [])
+     .accessibilityAction { model.click(note.id, modifiers: []) }
+@@ -105,12 +105,6 @@ struct NoteCard: View {
+     }
+   }
+ 
+-  private func spoken(_ blocks: [MarkdownBlock], _ attachments: [Attachment]) -> String {
+-    let text = MarkdownBlock.plainText(blocks)
+-    guard !attachments.isEmpty else { return text }
+-    return (text.isEmpty ? "" : text + ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
+-  }
+-
+   private var background: some View {
+     let shape = RoundedRectangle(cornerRadius: 9)
+     let fill: Color =
+@@ -123,6 +117,31 @@ struct NoteCard: View {
+   }
+ }
+ 
++/// A card's text as it is shown and spoken, worked out again only when the text changes: selecting a card or marking it
++/// done redraws it, and a captured page can hold thousands of blocks.
++private final class CardReading {
++  private var text: String?
++  private(set) var blocks: [MarkdownBlock] = []
++  /// What a collapsed card draws of `blocks`: several times its height, so it still finds out that there is more.
++  private(set) var opening: [MarkdownBlock] = []
++  private(set) var attachments: [Attachment] = []
++  private(set) var spoken = ""
++
++  func read(_ text: String) {
++    // Compared by bytes: two spellings of one character are equal Strings, but can look different.
++    if let last = self.text, last.utf8.elementsEqual(text.utf8) { return }
++    self.text = text
++    let (body, attachments) = Attachments.split(text)
++    self.attachments = attachments
++    blocks = MarkdownBlock.parse(body)
++    opening = MarkdownBlock.opening(blocks, lines: 40)
++    spoken = MarkdownBlock.plainText(blocks)
++    if !attachments.isEmpty {
++      spoken += (spoken.isEmpty ? "" : ". ") + "Attached: " + attachments.map(\.label).joined(separator: ", ")
++    }
++  }
++}
++
+ /// A card's context menu, a view of its own: what it reads of the selection and the board stays out of the card.
+ private struct CardMenu: View {
+   let model: PanelModel
+diff --git a/Sources/MemoCore/MarkdownBlock.swift b/Sources/MemoCore/MarkdownBlock.swift
+index 343c74c..5c38e07 100644
+--- a/Sources/MemoCore/MarkdownBlock.swift
++++ b/Sources/MemoCore/MarkdownBlock.swift
+@@ -45,6 +45,41 @@ public enum MarkdownBlock: Equatable, Sendable {
+     }.joined(separator: "\n")
+   }
+ 
++  /// The start of `blocks`, cut once it holds `lines` lines, for a card that shows only its first few. A line here takes
++  /// up height whatever its Markdown draws, so a paragraph counts as one, as an empty item or quote does. A paragraph is
++  /// never cut, since its emphasis can close anywhere in it.
++  public static func opening(_ blocks: [MarkdownBlock], lines: Int) -> [MarkdownBlock] {
++    var left = lines
++    return opening(blocks, &left)
++  }
++
++  private static func opening(_ blocks: [MarkdownBlock], _ left: inout Int) -> [MarkdownBlock] {
++    if blocks.isEmpty { left -= 1 }
++    var kept: [MarkdownBlock] = []
++    for block in blocks {
++      guard left > 0 else { break }
++      switch block {
++      case .paragraph:
++        kept.append(block)
++        left -= 1
++      case .code(let code):
++        let start = code.split(separator: "\n", maxSplits: left, omittingEmptySubsequences: false).prefix(left)
++        kept.append(.code(start.joined(separator: "\n")))
++        left -= start.count
++      case .quote(let blocks):
++        kept.append(.quote(opening(blocks, &left)))
++      case .list(let items):
++        var start: [ListItem] = []
++        for item in items {
++          guard left > 0 else { break }
++          start.append(ListItem(item.marker, opening(item.blocks, &left)))
++        }
++        kept.append(.list(start))
++      }
++    }
++    return kept
++  }
++
+   private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {
+     var blocks: [MarkdownBlock] = []
+     var paragraph: [String] = []
+-- 
+2.43.0
+

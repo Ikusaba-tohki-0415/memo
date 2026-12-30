@@ -126,6 +126,17 @@ enum RuntimeBench {
       line("store-edit-save", "notes=\(count)", (0..<5).map { round in timed { store.updateText(of: id, to: "edited \(round)"); store.flush() } })
       line("store-save-unchanged", "notes=\(count)", (0..<5).map { _ in timed { store.flush() } })
     }
+    // The sync a file watcher starts when the file was written but says the same, as after each of MEMO's own saves.
+    for count in [200, 2_000, 10_000] {
+      let store = makeModel(texts(count), in: dir).store
+      let id = store.board.allNotes[0].id
+      store.updateText(of: id, to: "saved once")
+      store.flush()
+      _ = busy {}
+      let same = (try? Data(contentsOf: store.fileURL)) ?? Data()
+      line("sync-unchanged", "notes=\(count)", (0..<5).map { _ in busy { try? same.write(to: store.fileURL) } })
+      line("sync-idle-loop", "notes=\(count)", (0..<5).map { _ in busy {} })
+    }
     for count in [100, 200, 400, 800] {
       let store = makeModel(texts(count), in: dir).store
       line("store-merge-notes", "notes=\(count)", [timed { store.update { _ = $0.merge(Set($0.allNotes.map(\.id))) } }])
@@ -204,7 +215,9 @@ enum RuntimeBench {
             view.cacheDisplay(in: frame, to: rep)
           }
         }
-        line("canvas-move\(picture ? "-over-5K" : "")", "strokes=\(strokes)", moves)
+        // The first move of a gesture settles what was drawn before it, so it is told apart from the rest.
+        line("canvas-first-move\(picture ? "-over-5K" : "")", "strokes=\(strokes)", [moves[0]])
+        line("canvas-move\(picture ? "-over-5K" : "")", "strokes=\(strokes)", Array(moves.dropFirst()))
       }
     }
   }
