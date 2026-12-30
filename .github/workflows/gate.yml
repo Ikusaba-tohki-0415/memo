@@ -109,14 +109,26 @@ jobs:
         continue-on-error: true
         timeout-minutes: 8
         run: tests/runtime-bench/run.sh build card
+      - name: Build expanded
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/runtime-bench/run.sh build expanded
       - name: Build all
         continue-on-error: true
         timeout-minutes: 8
         run: tests/runtime-bench/run.sh build all
+      - name: Measure expanded
+        continue-on-error: true
+        timeout-minutes: 14
+        run: tests/runtime-bench/run.sh measure expanded
       - name: Card pictures, before and after
         continue-on-error: true
         timeout-minutes: 14
         run: tests/runtime-bench/run.sh shots card
+      - name: Measure canvas
+        continue-on-error: true
+        timeout-minutes: 7
+        run: tests/runtime-bench/run.sh measure canvas
       - name: Canvas pictures, before and after
         continue-on-error: true
         timeout-minutes: 8
@@ -125,18 +137,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         run: tests/runtime-bench/run.sh selfcheck
-      - name: Measure cards
-        continue-on-error: true
-        timeout-minutes: 7
-        run: tests/runtime-bench/run.sh measure cards
-      - name: Measure canvas
-        continue-on-error: true
-        timeout-minutes: 5
-        run: tests/runtime-bench/run.sh measure canvas
-      - name: Measure store
-        continue-on-error: true
-        timeout-minutes: 6
-        run: tests/runtime-bench/run.sh measure store
       - name: Summary
         if: always()
         run: tests/runtime-bench/run.sh summary

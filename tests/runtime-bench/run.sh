@@ -3,9 +3,11 @@
 # before and after each change. Runs only on a GitHub-hosted macOS runner, one step per call, so one failure leaves the
 # rest running:
 #
-#   run.sh build <variant>    base, card (the collapsed-card change alone) or all (every change)
-#   run.sh measure <part>     store, cards, list, canvas or picture, every variant in turn, twice
-#   run.sh shots <kind>       card or canvas: the same scenes drawn by the old build twice and the new build once,
+#   run.sh build <variant>    base, card (the collapsed-card change alone), expanded (card and the expanded-card
+#                             prototype) or all (the notes-file changes, card and the canvas)
+#   run.sh measure <part>     store, cards, expanded, list, canvas or picture, every variant in turn, twice
+#   run.sh shots <kind>       card (card twice, then expanded) or canvas (base twice, then all): the same scenes drawn by
+#                             the old build twice and the new build once,
 #                             compared pixel for pixel. The two old sets show what differs from run to run anyway
 #   run.sh selfcheck          MEMO --selfcheck of every variant
 #   run.sh summary            one table of the medians and every verdict, to the job summary
@@ -16,7 +18,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out="$root/build/runtime-bench"
 work="${RUNNER_TEMP:-/tmp}/runtime-bench"
-variants=(base card all)
+variants=(base card expanded all)
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || { echo 'run.sh: GitHub-hosted runners only' >&2; exit 2; }
 mkdir -p "$out" "$work"
 
@@ -25,6 +27,7 @@ build() {
   case "$name" in
     base) ;;
     card) patches=(long-card) ;;
+    expanded) patches=(long-card expanded) ;;
     all) patches=(merge-notes sync serialize long-card canvas) ;;
     *) echo "no variant $name" >&2; exit 2 ;;
   esac
@@ -69,7 +72,7 @@ measure() {
       [[ -x "$binary" ]] || { echo "NOT RUN $name: it did not build" | tee -a "$log"; continue; }
       echo "== $name round $round load $(sysctl -n vm.loadavg)" >> "$log"
       # A stopped run keeps the lines it printed.
-      MEMO_NOTES_PATH="$work/none/notes.md" BENCH="$part" /usr/bin/perl -e 'alarm shift; exec @ARGV' 150 "$binary" --bench >> "$log" 2>&1 ||
+      MEMO_NOTES_PATH="$work/none/notes.md" BENCH="$part" /usr/bin/perl -e 'alarm shift; exec @ARGV' 170 "$binary" --bench >> "$log" 2>&1 ||
         { echo "STOPPED $name $part round $round (exit $?)" >> "$log"; rc=1; }
     done
   done
@@ -85,16 +88,19 @@ capped() {
 }
 
 shots() {
-  local kind="$1" new=card dir="$out/shots-$1" set name pids=() rc=0
-  [[ "$kind" == canvas ]] && new=all
-  for name in base "$new"; do
+  local kind="$1" old=card new=expanded dir="$out/shots-$1" set name pids=() rc=0
+  if [[ "$kind" == canvas ]]; then
+    old=base
+    new=all
+  fi
+  for name in "$old" "$new"; do
     [[ -x "$work/$name/.build/release/Memo" ]] || { mkdir -p "$dir"; echo "NOT RUN $kind pictures: $name did not build" | tee "$dir/verdict.txt"; return 1; }
   done
   mkdir -p "$dir"
   # Every scene but the times, which need the machine to themselves and come last.
-  export SHOTS=short,long,code,quote,nested,empty-items,draws-nothing,emphasis,italic-edge,paragraph,done,selected,expanded,search,attachments,changes,huge
+  export SHOTS=short,long,code,quote,nested,empty-items,draws-nothing,emphasis,italic-edge,paragraph,done,selected,expanded,search,attachments,changes,huge,expanded-numbered,expanded-numbered-end,expanded-nested,expanded-items,expanded-mixed
   for set in before again after; do
-    name=base
+    name=$old
     [[ "$set" == after ]] && name=$new
     mkdir -p "$dir/$set"
     capped 780 "$name" "--$kind-shots" "$dir/$set" > "$dir/$set.log" 2>&1 & pids+=($!)
@@ -105,12 +111,6 @@ shots() {
     at=$((at + 1))
     echo "$set: $(find "$dir/$set" -name '*.png' | wc -l | tr -d ' ') pictures. $(tail -1 "$dir/$set.log")"
   done
-  if [[ "$kind" == card ]]; then
-    for name in base "$new"; do
-      mkdir -p "$dir/times-$name"
-      SHOTS=times capped 120 "$name" --card-shots "$dir/times-$name" > "$dir/times-$name.log" 2>&1 || echo "STOPPED times $name"
-    done
-  fi
   for set in again after; do
     /usr/bin/python3 "$here/compare.py" "$dir/before" "$dir/$set" > "$dir/compare-$set.txt" 2>&1 && echo "SAME $kind before/$set" || {
       echo "DIFFERENT $kind before/$set"
@@ -126,7 +126,7 @@ import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 said = "".join(f.read_text(errors="replace") for f in root.glob("compare-*.txt"))
 for picture in root.glob("*/*.png"):
-    if picture.name not in said and not picture.name.startswith(("long-light-1x", "canvas-200-sheet-1x")):
+    if picture.name not in said and not picture.name.startswith(("long-light-1x", "expanded-nested-light-2x", "canvas-200-sheet-1x")):
         picture.unlink()
 PY
   return "$rc"
@@ -159,12 +159,12 @@ for log in sorted(out.glob("*.txt")):
         elif name and (found := re.match(r"(\S+)\t(\S+)\t.*median=([\d.]+)ms.*longestStall=([\d.]+)ms", line)):
             rows.setdefault(found.group(1, 2), {}).setdefault(name, []).append((float(found[3]), float(found[4])))
 print("Main-thread ms on a virtual machine, off screen: the lower of two rounds. Compare ratios, not absolute times.\n")
-print("| Case | Size | " + " | ".join(variants) + " | base / card | base / all |")
-print("| --- | --- |" + " ---: |" * (len(variants) + 2))
+print("| Case | Size | " + " | ".join(variants) + " | base / card | card / expanded | base / all |")
+print("| --- | --- |" + " ---: |" * (len(variants) + 3))
 for (case, size), by in rows.items():
     best = {v: min(m for m, _ in by[v]) for v in variants if v in by}
-    ratio = lambda v: f"{best['base'] / best[v]:.1f}x" if "base" in best and best.get(v) else "-"
-    print(f"| {case} | {size} | " + " | ".join(f"{best[v]:.2f}" if v in best else "-" for v in variants) + f" | {ratio('card')} | {ratio('all')} |")
+    ratio = lambda v, old="base": f"{best[old] / best[v]:.1f}x" if old in best and best.get(v) else "-"
+    print(f"| {case} | {size} | " + " | ".join(f"{best[v]:.2f}" if v in best else "-" for v in variants) + f" | {ratio('card')} | {ratio('expanded', 'card')} | {ratio('all')} |")
 print("\n" + "\n".join(notes))
 for verdict in sorted(out.glob("shots-*/verdict.txt")) + sorted(out.glob("*.verdict")):
     print("\n".join("- " + line for line in verdict.read_text().splitlines() if line.startswith(("SAME", "DIFFERENT", "NOT RUN", "selfcheck"))))

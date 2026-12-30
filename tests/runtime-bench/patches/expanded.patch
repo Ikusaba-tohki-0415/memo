@@ -1,0 +1,77 @@
+diff --git a/Sources/Memo/NoteCard.swift b/Sources/Memo/NoteCard.swift
+index dbb1771..48173ae 100644
+--- a/Sources/Memo/NoteCard.swift
++++ b/Sources/Memo/NoteCard.swift
+@@ -39,8 +39,9 @@ struct NoteCard: View {
+       .padding(.top, 8)
+       .zIndex(1)
+ 
+-      HStack(alignment: .top, spacing: 8) {
+-        Color.clear.frame(width: 16, height: 17)
++      // Beside the circle by padding, not in an HStack, which would lay a long text out three times to learn how far it
++      // stretches.
++      Group {
+         if look.isEditing {
+           DraftField(model: model, prompt: "", axis: .vertical)
+             .font(.system(size: 13))
+@@ -48,6 +49,8 @@ struct NoteCard: View {
+           content(look.isExpanded ? reading.blocks : reading.opening, attachments: reading.attachments)
+         }
+       }
++      .frame(minHeight: 17, alignment: .top)
++      .padding(.leading, 24)
+       .padding(.horizontal, 10)
+       .padding(.vertical, 8)
+       .frame(maxWidth: .infinity, alignment: .leading)
+diff --git a/Sources/Memo/NoteText.swift b/Sources/Memo/NoteText.swift
+index a7f9bf6..634087a 100644
+--- a/Sources/Memo/NoteText.swift
++++ b/Sources/Memo/NoteText.swift
+@@ -74,7 +74,7 @@ private struct BlockView: View {
+     case .list(let items):
+       VStack(alignment: .leading, spacing: 3) {
+         ForEach(items.indices, id: \.self) { index in
+-          HStack(alignment: .firstTextBaseline, spacing: 5) {
++          ItemLayout {
+             Text(items[index].marker.symbol)
+               .monospacedDigit()
+               .foregroundStyle(.secondary)
+@@ -87,6 +87,38 @@ private struct BlockView: View {
+   }
+ }
+ 
++/// A list item beside its marker, on one first baseline. An HStack lays its views out at no width and at endless width
++/// too, to learn how far each one stretches, and in nested lists that multiplies.
++private struct ItemLayout: Layout {
++  private static let gap: CGFloat = 5
++
++  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
++    let (marker, item) = measured(subviews, in: proposal)
++    let baseline = max(marker[VerticalAlignment.firstTextBaseline], item[VerticalAlignment.firstTextBaseline])
++    let below = max(marker.height - marker[VerticalAlignment.firstTextBaseline], item.height - item[VerticalAlignment.firstTextBaseline])
++    return CGSize(width: marker.width + Self.gap + item.width, height: baseline + below)
++  }
++
++  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
++    let (marker, item) = measured(subviews, in: proposal)
++    let baseline = max(marker[VerticalAlignment.firstTextBaseline], item[VerticalAlignment.firstTextBaseline])
++    subviews[0].place(
++      at: CGPoint(x: bounds.minX, y: bounds.minY + baseline - marker[VerticalAlignment.firstTextBaseline]), anchor: .topLeading, proposal: .unspecified)
++    subviews[1].place(
++      at: CGPoint(x: bounds.minX + marker.width + Self.gap, y: bounds.minY + baseline - item[VerticalAlignment.firstTextBaseline]),
++      anchor: .topLeading, proposal: room(beside: marker, in: proposal))
++  }
++
++  private func measured(_ subviews: Subviews, in proposal: ProposedViewSize) -> (marker: ViewDimensions, item: ViewDimensions) {
++    let marker = subviews[0].dimensions(in: .unspecified)
++    return (marker, subviews[1].dimensions(in: room(beside: marker, in: proposal)))
++  }
++
++  private func room(beside marker: ViewDimensions, in proposal: ProposedViewSize) -> ProposedViewSize {
++    ProposedViewSize(width: proposal.width.map { max(0, $0 - marker.width - Self.gap) }, height: proposal.height)
++  }
++}
++
+ /// `Text` ignores the code presentation intent, so code runs get their monospaced font and background here.
+ private func inlineMarkdown(_ text: String) -> AttributedString {
+   var result =

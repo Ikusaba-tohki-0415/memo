@@ -101,6 +101,7 @@ enum RuntimeBench {
     print("screen scale \(NSScreen.main?.backingScaleFactor ?? 0), \(NSScreen.screens.count) screens")
     if only.contains("store") { store(dir) }
     if only.contains("cards") { cards(dir) }
+    if only.contains("expanded") { expanded(dir) }
     if only.contains("list") { list(dir) }
     if only.contains("canvas") { canvas() }
     if only.contains("picture") { picture(dir) }
@@ -164,6 +165,44 @@ enum RuntimeBench {
     }
   }
 
+  /// One long card among eleven short ones, expanded: each round on a panel of its own, so no layout is left over from
+  /// the round before. Only the main thread's work is timed, with no picture taken.
+  private static func expanded(_ dir: URL) {
+    for (shape, size) in [("list", 5_000), ("list", 50_000), ("article", 50_000), ("paragraph", 50_000)] {
+      var times: [String: [(total: Double, longest: Double)]] = [:]
+      let steps = ["show", "expand", "select-another", "select-itself", "scroll", "collapse", "expand-again"]
+      for _ in 0..<3 {
+        let model = makeModel([long(shape, size)] + (1...11).map { "card \($0)" }, in: dir)
+        let (controller, shown) = open(model)
+        let ids = model.board.allNotes.map(\.id)
+        times["show", default: []].append(shown)
+        times["expand", default: []].append(busy { model.perform(.expand, on: [ids[0]]) })
+        model.click(ids[0], modifiers: [])
+        _ = busy {}
+        times["select-another", default: []].append(busy { model.click(ids[1], modifiers: []) })
+        times["select-itself", default: []].append(busy { model.click(ids[0], modifiers: []) })
+        if let scroll = scrollView(in: controller.window.contentView) {
+          times["scroll", default: []].append(
+            busy {
+              scroll.contentView.scroll(to: NSPoint(x: 0, y: 2_000))
+              scroll.reflectScrolledClipView(scroll.contentView)
+            })
+        }
+        times["collapse", default: []].append(busy { model.perform(.expand, on: [ids[0]]) })
+        times["expand-again", default: []].append(busy { model.perform(.expand, on: [ids[0]]) })
+        controller.window.orderOut(nil)
+      }
+      for step in steps { if let runs = times[step] { line("expanded-\(step)-\(shape)", "chars=\(size)", runs) } }
+    }
+  }
+
+  private static func scrollView(in view: NSView?) -> NSScrollView? {
+    guard let view else { return nil }
+    if let scroll = view as? NSScrollView, scroll.documentView != nil { return scroll }
+    for child in view.subviews { if let found = scrollView(in: child) { return found } }
+    return nil
+  }
+
   /// Short cards only: opening, one composer key, one arrow key, one search key.
   private static func list(_ dir: URL) {
     for count in [200, 2_000, 10_000] {
@@ -213,6 +252,23 @@ enum RuntimeBench {
           timed {
             session.edit { $0.pointerDragged(to: CGPoint(x: 100 + Double(step) * 10, y: 100 + Double(step) * 6)) }
             view.cacheDisplay(in: frame, to: rep)
+          }
+        }
+        session.edit { $0.pointerUp(at: CGPoint(x: 180, y: 150)) }
+        if strokes >= 500 {
+          // Moving the top shape, then the bottom one, which has every other shape over it.
+          session.edit { $0.choose(.select) }
+          for (name, shape) in [("top", session.editor.shapes.last), ("bottom", session.editor.shapes.first)] {
+            guard let shape, case .stroke(let points) = shape.kind, let grab = points.first else { continue }
+            session.edit { $0.pointerDown(at: grab) }
+            let drags = (1...7).map { step in
+              timed {
+                session.edit { $0.pointerDragged(to: CGPoint(x: grab.x + Double(step) * 4, y: grab.y + Double(step) * 3)) }
+                view.cacheDisplay(in: frame, to: rep)
+              }
+            }
+            session.edit { $0.pointerUp(at: CGPoint(x: grab.x + 28, y: grab.y + 21)) }
+            line("canvas-drag-\(name)\(picture ? "-over-5K" : "")", "strokes=\(strokes)", Array(drags.dropFirst(2)))
           }
         }
         // The first move of a gesture settles what was drawn before it, so it is told apart from the rest.

@@ -44,7 +44,7 @@ enum CardShots {
     if wanted("times") { times(dir) }
     // SwiftUI builds its accessibility tree only once an assistive app asks for it, as VoiceOver does with this attribute.
     _ = NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-    for scene in scenes where wanted(scene.name) {
+    for scene in scenes + expandedScenes where wanted(scene.name) {
       let model = makeModel(scene.notes, in: dir)
       scene.arrange(model, model.board.allNotes.map(\.id))
       for dark in [false, true] {
@@ -154,6 +154,24 @@ enum CardShots {
       name: "search",
       notes: [lines(200) { $0 == 150 ? "- the needle, far past the cut" : "- hay \($0)" }, "A short needle", "Only hay", paragraphs(60) { "More hay \($0)" }]
     ) { model, _ in model.query = "needle" },
+  ]
+
+  /// Every note open, one scene per shape, each short enough to be seen.
+  private static func opened(_ name: String, _ notes: [String]) -> Sheet {
+    Sheet(name: "expanded-" + name, notes: notes) { model, ids in model.perform(.expand, on: Set(ids)) }
+  }
+
+  private static let expandedScenes: [Sheet] = [
+    opened("numbered", [lines(110) { "\($0). numbered item" }]),
+    opened("numbered-end", ["98. ninety-eight\n99. ninety-nine\n100. one hundred, with words enough to wrap onto a second line in a narrow panel\n101. on", "1) one\n2) two"]),
+    opened(
+      "nested",
+      [
+        lines(4) { "- outer \($0)\n  - inner with words enough to wrap onto a second line in a narrow panel\n    1. innermost" }, String(repeating: "- ", count: 9) + "nine deep",
+        "- - a list in an item\n- > quoted in an item\n- ```\n  code in an item\n  ```", "- first\n\n  A second paragraph in the item\n- ",
+      ]),
+    opened("items", [lines(6) { "- 項目 \($0) は折り返すほど長い日本語の文で、**強調**と `code` と [リンク](https://example.com) を含みます。" }, "- \n- \n- 1", "* one\n+ two"]),
+    opened("mixed", ["Words\n\n- one\n- two\n\n> quoted\n> - an item\n\n```\ncode\n```\n\nMore words", "One paragraph", "```\nonly code\n```", "> only a quote", ""]),
   ]
 
   private static let mixed = [
@@ -289,7 +307,15 @@ enum CardShots {
       for child in ((element as? NSView)?.subviews ?? []) as [AnyObject] + ((element.accessibilityChildren?() ?? nil) ?? []).map({ $0 as AnyObject }) { walk(child) }
     }
     if let content = window.contentView { walk(content) }
-    return (["Expand buttons: \(expand), Collapse buttons: \(collapse)"] + lines, texts)
+    let list = window.contentView.flatMap { scrollView(in: $0) }
+    let place = "list height \(list?.documentView?.frame.height ?? -1), scrolled to \(list?.contentView.bounds.minY ?? -1)"
+    return ([place, "Expand buttons: \(expand), Collapse buttons: \(collapse)"] + lines, texts)
+  }
+
+  private static func scrollView(in view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView, scroll.documentView != nil { return scroll }
+    for child in view.subviews { if let found = scrollView(in: child) { return found } }
+    return nil
   }
 
   // MARK: Scenes with steps
@@ -359,6 +385,19 @@ enum CardShots {
       }
     }
     step("expanded") { model.perform(.expand, on: [ids[0]]) }
+    step("scrolled-while-expanded") {
+      if let list = window.contentView.flatMap { scrollView(in: $0) } {
+        list.contentView.scroll(to: NSPoint(x: 0, y: 700))
+        list.reflectScrolledClipView(list.contentView)
+      }
+    }
+    step("selected-another-while-expanded") { model.click(ids[1], modifiers: []) }
+    step("scrolled-back") {
+      if let list = window.contentView.flatMap { scrollView(in: $0) } {
+        list.contentView.scroll(to: .zero)
+        list.reflectScrolledClipView(list.contentView)
+      }
+    }
     step("typed-while-expanded") { type(ids[0], "- newer\n" + long) }
     step("shortened-while-expanded") { type(ids[0], "- only this") }
     step("collapsed-short") { model.perform(.expand, on: [ids[0]]) }
