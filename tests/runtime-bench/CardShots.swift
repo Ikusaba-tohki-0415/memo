@@ -263,18 +263,21 @@ enum CardShots {
     var (texts, expand, collapse) = (0, 0, 0)
     // Holds the elements, so an address is never used again while the tree is walked.
     var seen: [ObjectIdentifier: AnyObject] = [:]
-    func string(_ element: AnyObject, _ key: String) -> String {
+    @MainActor func string(_ element: AnyObject, _ key: String) -> String {
       guard let object = element as? NSObject, object.responds(to: NSSelectorFromString(key)) else { return "" }
       return (object.value(forKey: key) as? String) ?? ""
     }
-    func isSelected(_ element: AnyObject) -> Bool {
+    @MainActor func isSelected(_ element: AnyObject) -> Bool {
       guard let object = element as? NSObject, object.responds(to: NSSelectorFromString("isAccessibilitySelected")) else { return false }
       return (object.value(forKey: "accessibilitySelected") as? Bool) == true
     }
-    func walk(_ element: AnyObject) {
+    @MainActor func walk(_ element: AnyObject) {
       guard seen.updateValue(element, forKey: ObjectIdentifier(element)) == nil else { return }
       let role = (element.accessibilityRole?() ?? nil)?.rawValue ?? ""
-      let said = ["accessibilityIdentifier", "accessibilityLabel", "accessibilityTitle", "accessibilityValue"].map { string(element, $0) }
+      let said = [
+        string(element, "accessibilityIdentifier"), string(element, "accessibilityLabel"), string(element, "accessibilityTitle"),
+        string(element, "accessibilityValue"),
+      ]
       if role == "AXStaticText" {
         texts += 1
       } else if said.contains(where: { !$0.isEmpty }) {

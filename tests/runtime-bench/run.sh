@@ -87,6 +87,9 @@ capped() {
 shots() {
   local kind="$1" new=card dir="$out/shots-$1" set name pids=() rc=0
   [[ "$kind" == canvas ]] && new=all
+  for name in base "$new"; do
+    [[ -x "$work/$name/.build/release/Memo" ]] || { mkdir -p "$dir"; echo "NOT RUN $kind pictures: $name did not build" | tee "$dir/verdict.txt"; return 1; }
+  done
   mkdir -p "$dir"
   # Every scene but the times, which need the machine to themselves and come last.
   export SHOTS=short,long,code,quote,nested,empty-items,draws-nothing,emphasis,italic-edge,paragraph,done,selected,expanded,search,attachments,changes,huge
@@ -132,6 +135,7 @@ PY
 selfcheck() {
   local name rc=0
   for name in "${variants[@]}"; do
+    [[ -x "$work/$name/.build/release/Memo" ]] || { echo "selfcheck $name: NOT RUN, it did not build" | tee -a "$out/selfcheck.verdict"; rc=1; continue; }
     capped 240 "$name" --selfcheck > "$out/selfcheck-$name.log" 2>&1 || rc=1
     echo "selfcheck $name: $(grep -E 'checks passed|failed,' "$out/selfcheck-$name.log" | tail -1)" | tee -a "$out/selfcheck.verdict"
     grep '^FAIL' "$out/selfcheck-$name.log" || true
@@ -163,7 +167,7 @@ for (case, size), by in rows.items():
     print(f"| {case} | {size} | " + " | ".join(f"{best[v]:.2f}" if v in best else "-" for v in variants) + f" | {ratio('card')} | {ratio('all')} |")
 print("\n" + "\n".join(notes))
 for verdict in sorted(out.glob("shots-*/verdict.txt")) + sorted(out.glob("*.verdict")):
-    print("\n".join("- " + line for line in verdict.read_text().splitlines() if line.startswith(("SAME", "DIFFERENT", "selfcheck"))))
+    print("\n".join("- " + line for line in verdict.read_text().splitlines() if line.startswith(("SAME", "DIFFERENT", "NOT RUN", "selfcheck"))))
 for log in sorted(out.glob("shots-*/*/recorded*.txt")):
     print("\n".join(f"- {log.parent.name}: " + " ".join(line.split("\t")) for line in log.read_text().splitlines() if line.startswith("time")))
 PY
