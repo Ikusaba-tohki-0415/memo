@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -373,8 +375,158 @@ class MachineTests(unittest.TestCase):
         self.assertTrue(all(not s.get("runOnWorktreeCreate") for s in config["scripts"]))
         self.assertEqual({s["command"] for s in config["scripts"]},
                          {'"$T3CODE_PROJECT_ROOT/scripts/boat" ' + action for action in
-                          ("open", "web", "phone", "status", "stop")} |
+                          ("open", "web", "phone", "send", "pull", "status", "stop")} |
                          {'"$T3CODE_PROJECT_ROOT/scripts/boat-check.sh"'})
+
+
+class TransferTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        env = patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
+                                      "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "Test",
+                                      "GIT_COMMITTER_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                                      "GIT_COMMITTER_EMAIL": "test@example.invalid"}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.cloud = self.home / "memo"
+        self.mac = self.home / "Mac with spaces"
+        git(self.home, "init", "-q", "-b", "main", str(self.cloud))
+        (self.cloud / "note").write_text("base\n")
+        (self.cloud / "old").write_text("old\n")
+        (self.cloud / ".gitignore").write_text("ignored\n")
+        git(self.cloud, "add", ".")
+        git(self.cloud, "commit", "-qm", "base")
+        git(self.home, "clone", "-q", "--no-local", str(self.cloud), str(self.mac))
+        git(self.cloud, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        git(self.cloud, "switch", "-qc", "t3/test")
+        (self.mac / "note").write_text("independent local edit\n")
+        scripts = self.mac / "scripts"
+        (scripts / "cloud").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/boat", scripts)
+        shutil.copy(ROOT / "scripts/cloud/export.sh", scripts / "cloud")
+        shutil.copy(ROOT / "scripts/cloud/receive.sh", scripts / "cloud")
+        self.api = runpy.run_path(str(scripts / "boat"))["main"].__globals__
+        self.api["remote"] = self.remote
+        self.api["boat"] = Mock(side_effect=self.transfer)
+        self.output = io.StringIO()
+
+    def remote(self, machine, script, *args, **kwargs):
+        self.assertEqual(machine, "box")
+        if script.startswith("rm -f"):
+            self.assertEqual(Path(args[0]).parent, Path("/tmp"))
+            self.assertRegex(args[0], r"^/tmp/memo-(?:export\.[a-zA-Z0-9]{10}\.tar|send\.[a-zA-Z0-9]{10})$")
+        result = subprocess.run(["/bin/bash", "-c", script, "memo", *args], cwd=self.cloud,
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(result.stderr or "export rejected")
+        return result.stdout.strip()
+
+    def transfer(self, command, action, machine, source, target, **kwargs):
+        self.assertEqual((command, machine), ("files", "box"))
+        self.assertIn(action, ("get", "put"))
+        shutil.copyfile(source, target)
+
+    def receive(self, branch="t3/test"):
+        with contextlib.redirect_stdout(self.output):
+            return self.api["pull"]("box", branch)
+
+    def test_round_trip_including_commit_partial_stage_delete_and_binary(self):
+        (self.cloud / "note").write_text("not pushed\n")
+        git(self.cloud, "commit", "-qam", "local commit")
+        (self.cloud / "note").write_text("staged\n")
+        git(self.cloud, "add", "note")
+        (self.cloud / "note").write_text("not staged\n")
+        (self.cloud / "old").unlink()
+        name = "new 資料\nfile"
+        (self.cloud / name).write_bytes(bytes(range(256)))
+        (self.cloud / "ignored").write_text("private")
+        before = git(self.cloud, "status", "--porcelain")
+        with patch("builtins.input", return_value="1"):
+            out = self.receive(None)
+        self.assertEqual(git(self.cloud, "status", "--porcelain"), before)
+        self.assertEqual(git(out, "status", "--porcelain"), before)
+        self.assertEqual(git(out, "rev-parse", "HEAD"), git(self.cloud, "rev-parse", "HEAD"))
+        self.assertEqual(git(out, "show", ":note"), "staged")
+        self.assertEqual((out / "note").read_text(), "not staged\n")
+        self.assertEqual((out / name).read_bytes(), bytes(range(256)))
+        self.assertFalse((out / "ignored").exists())
+        self.assertEqual((self.mac / "note").read_text(), "independent local edit\n")
+        (out / "note").write_text("work after import")
+        self.assertRaises(SystemExit, self.receive)
+        self.assertEqual((out / "note").read_text(), "work after import")
+
+    def test_refuses_secret_names_before_transfer_even_in_history(self):
+        for name in [".env", ".env.prod", "private.pem", "id_ed25519", ".npmrc", "credentials.json"]:
+            secret = self.cloud / name
+            secret.write_text("fixture")
+            with self.assertRaisesRegex(SystemExit, "Credential-like"):
+                self.receive()
+            secret.unlink()
+        key = self.cloud / "example.key"
+        key.write_text("fixture")
+        git(self.cloud, "add", key.name)
+        self.assertRaises(SystemExit, self.receive)
+        git(self.cloud, "commit", "-qm", "added")
+        key.unlink()
+        git(self.cloud, "commit", "-qam", "deleted")
+        self.assertRaises(SystemExit, self.receive)
+        self.api["boat"].assert_not_called()
+
+    def test_corrupt_snapshot_cannot_create_a_worktree(self):
+        (self.cloud / "note").write_text("different\n")
+
+        def corrupt(*args, **kwargs):
+            target = args[-1]
+            with tarfile.open(args[-2]) as source, tarfile.open(target, "w") as copy:
+                for member in source:
+                    if member.name == "files":
+                        member.size = 0
+                    copy.addfile(member, source.extractfile(member))
+
+        self.api["boat"].side_effect = corrupt
+        with self.assertRaisesRegex(SystemExit, "一致"):
+            self.receive()
+        self.assertEqual(git(self.mac, "worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertEqual(git(self.mac, "branch", "--list", "boat/*"), "")
+
+    def test_unknown_branch_is_rejected_without_downloading(self):
+        self.assertRaises(SystemExit, self.receive, "t3/elsewhere")
+        self.api["boat"].assert_not_called()
+
+    def test_send_preserves_both_checkouts_and_uses_the_previewed_bytes(self):
+        file = self.home / "changes.patch"
+        (self.mac / "binary").write_bytes(bytes(range(256)))
+        git(self.mac, "add", "binary")
+        (self.mac / "untracked").write_text("not sent")
+        mac_before = git(self.mac, "status", "--porcelain")
+        with patch("builtins.input", return_value="y"), contextlib.redirect_stdout(self.output):
+            base, tree, branch = self.api["prepare_send"](file)
+            self.assertEqual(mac_before, git(self.mac, "status", "--porcelain"))
+            (self.mac / "note").write_text("after preview")
+            self.api["send"]("box", file, base, tree, branch)
+            first = git(self.cloud, "rev-parse", branch)
+            self.api["send"]("box", file, base, tree, branch)
+        self.assertEqual(git(self.cloud, "rev-parse", branch), first)
+        self.assertEqual(git(self.cloud, "rev-parse", branch + "^"), base)
+        self.assertEqual(git(self.cloud, "show", branch + ":note"), "independent local edit")
+        self.assertEqual(git(self.cloud, "rev-parse", branch + ":binary"), git(self.mac, "rev-parse", ":binary"))
+        self.assertNotIn("untracked", git(self.cloud, "ls-tree", "--name-only", branch))
+        self.assertEqual(git(self.cloud, "status", "-sb"), "## t3/test")
+        self.assertIn(branch, self.output.getvalue())
+
+    def test_send_cancels_before_contacting_boat(self):
+        self.api["remote"] = Mock()
+        with patch("builtins.input", return_value=""), contextlib.redirect_stdout(self.output):
+            self.assertRaises(SystemExit, self.api["prepare_send"], self.home / "patch")
+        (self.mac / ".env.dev").write_text("fixture")
+        git(self.mac, "add", ".env.dev")
+        with patch("builtins.input") as prompt:
+            self.assertRaises(SystemExit, self.api["prepare_send"], self.home / "patch")
+            prompt.assert_not_called()
+        self.api["remote"].assert_not_called()
+        self.api["boat"].assert_not_called()
 
 
 if __name__ == "__main__":

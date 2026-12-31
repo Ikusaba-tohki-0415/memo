@@ -5,6 +5,8 @@
     { "name": "Boat で開く", "icon": "play", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" open" },
     { "name": "Boat をブラウザで開く", "icon": "play", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" web" },
     { "name": "スマホで開く", "icon": "configure", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" phone" },
+    { "name": "Mac の変更を Boat に送る", "icon": "build", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" send" },
+    { "name": "Mac に取り込む", "icon": "build", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" pull" },
     { "name": "テスト", "icon": "test", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat-check.sh\"" },
     { "name": "Boat の状態", "icon": "debug", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" status" },
     { "name": "Boat を停止", "icon": "configure", "command": "\"$T3CODE_PROJECT_ROOT/scripts/boat\" stop" }

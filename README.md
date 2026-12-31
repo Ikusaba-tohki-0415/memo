@@ -62,6 +62,15 @@ Set up an agent in Boat. The machine uses your Boat agent logins and hours. Only
 3. Run `memo-check-cloud` in the Boat terminal. The Boat test action parses all Swift targets and runs
    the portable checks. If an agent skips repository checks, rerun the command in the terminal.
    Building and testing the macOS app requires a Mac.
+4. Run `scripts/boat pull` on your Mac and select a branch. The command verifies the commit, index and working files
+   in a new worktree under the sibling `memo-boat` directory. Review the changes there and run `scripts/gate.sh`
+   on macOS before you push or open a PR. Boat has no GitHub login and disables pushes to origin.
+   Even if T3 suggests a push, push from your Mac.
+
+To start from local edits, run `scripts/boat send`. Check the file list and confirm. Select the printed `mac/…`
+branch as your starting point in T3. Boat records one commit with your tracked changes since the common base.
+Use `git add` to include a new file. Keep secrets out of the changes. The filename check cannot detect secrets in file contents.
+Pull includes ordinary untracked files from Boat, so review those too.
 
 #### Use pstack on Boat
 
@@ -78,18 +87,18 @@ In a new T3 session, start a Codex prompt with `$pstack:poteto-mode` or a Claude
 
 Boat saves and stops after **15 minutes of inactivity** across all T3 projects on the machine. You can close your Mac.
 Set a different wait when you open it, for example `MEMO_BOAT_IDLE_MINUTES=30 scripts/boat`. Each launch
-from the Mac reads this variable. Opening or pairing without it restores the 15-minute default.
+from the Mac reads this variable. Opening, pairing or sending without it restores the 15-minute default.
 Use `scripts/boat status` to see branches and the last observation without resetting the timer.
 
 The monitor checks about every 30 seconds and again before stopping. Running threads, requests for input,
-pending background tasks, foreground terminal jobs and setup keep the machine awake. A new run, a change
+pending background tasks, foreground terminal jobs and transfers keep the machine awake. A new run, a change
 to a thread, a failed check or a gap in monitoring starts the wait over. An open tab or an idle shell can stay open.
 Detached processes outside T3 may be suspended. Run `scripts/boat stop` to save and stop sooner.
 Reopen with `scripts/boat` within 14 days. Bring important changes back to your Mac before the snapshot expires.
 
 The launcher enables two user services on Boat. A cold resume starts T3 and the monitor with the last wait.
 Reopen from your Mac to reconnect the local tunnel. The monitor uses an API key restricted to `sandbox.stop`
-on this machine. Manual and automatic stops check for work while holding the same lock as setup.
+on this machine. Manual and automatic stops check for work while holding the same lock as transfers.
 If the machine's key is missing or revoked, `scripts/boat stop` can still stop it from your Mac.
 It holds the lock over SSH and checks for work again before making the request.
 T3 can still accept a request between that last check and Boat's stop. Check the saved state if you start a task
@@ -100,7 +109,7 @@ list against the local project, thread and run indexes in read-only mode. If it 
 the machine running. Initial setup failures can also leave a machine running. Both consume hours.
 If T3 exits after startup, the monitor keeps waiting without restarting T3 or sending a notification.
 Check `scripts/boat status` and reopen to restart T3 and repair the monitor. If recovery fails, verify that all
-work and setup have finished before using `boat stop --exact <machine-id>`. This bypasses the checks.
+work and transfers have finished before using `boat stop --exact <machine-id>`. This bypasses the checks.
 
 To let agents on this Mac work on Boat, approve a separate T3 environment link. Use the
 `http://127.0.0.1:…` address shown by **Boat の状態** on this Mac. The command checks that the tunnel
