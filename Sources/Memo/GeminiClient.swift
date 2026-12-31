@@ -15,9 +15,26 @@ enum GeminiClient {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = Gemini.requestBody(conversation)
     return await Gemini.answer {
-      let (body, response) = try await URLSession.shared.data(for: request)
+      let (body, response) = try await load(request)
       let http = response as? HTTPURLResponse
       return (http?.statusCode ?? 0, body, http?.value(forHTTPHeaderField: "Retry-After"))
+    }
+  }
+
+  /// Not `data(for:)`, which hands a request over even for a task that is already cancelled. The handover is on the main
+  /// actor, where a conversation is given up on, so the two never overlap. The wait for the reply is not.
+  @MainActor
+  private static func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    try await startedUnlessCancelled(isolation: MainActor.shared) { finish in
+      let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        if let response, error == nil {
+          finish(.success((data ?? Data(), response)))
+        } else {
+          finish(.failure(error ?? URLError(.unknown)))
+        }
+      }
+      task.resume()
+      return { task.cancel() }
     }
   }
 }

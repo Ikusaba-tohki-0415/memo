@@ -17,8 +17,8 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-core=(DoubleTap CaptureRules Pasteboard Chat Gemini GeminiAnswer)
-checks=(Check DoubleTapChecks ShiftChordChecks CommandTapChecks CaptureRulesChecks PasteboardChecks RepoChecks ChatChecks GeminiAnswerChecks)
+core=(DoubleTap CaptureRules Pasteboard Chat Gemini GeminiAnswer CancellableStart)
+checks=(Check DoubleTapChecks ShiftChordChecks CommandTapChecks CaptureRulesChecks PasteboardChecks RepoChecks ChatChecks GeminiAnswerChecks CancellableStartChecks)
 sources=()
 cases=()
 for f in "${core[@]}"; do sources+=("$PWD/Sources/MemoCore/$f.swift"); done
@@ -33,6 +33,7 @@ checkCaptureRules()
 checkPasteboard()
 checkChat()
 checkGeminiAnswer()
+checkCancellableStart()
 SWIFT
 if python3 - <<'PY'
 import errno, socket

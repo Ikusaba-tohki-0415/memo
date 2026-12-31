@@ -87,6 +87,12 @@ let repoRules: [RepoRule] = [
       return line.matches(of: shortID).contains { !isCommit(String($0.output)) }
     },
     instead: "cites a commit or session this repository does not have; say what happened and when instead"),
+  // The Mac run of 2026-12-27 (UTC): of 1000 questions given up on near their retry, 8 were handed to URLSession by a task that
+  // was already cancelled, and one of them reached the server.
+  RepoRule(
+    files: { $0.path.hasSuffix("/Sources/Memo/GeminiClient.swift") },
+    offends: { $0.range(of: #"\.(data|upload|download|bytes)\((for|from):"#, options: .regularExpression) != nil },
+    instead: "hands a request to URLSession even for a cancelled task; start a dataTask in startedUnlessCancelled, as GeminiClient does"),
 ]
 
 /// This account's home folder on a Mac. Read once: NSUserName() looks the account up again on every call.
@@ -201,6 +207,9 @@ func checkRepo() {
   check(!repoRules[8].offends("# never run it under pull_request_target."), "and lets a comment name them")
   check(repoRules[9].offends("# 1e7c3840 2026-11-18: the owner answered with \"日本語で\"."), "the id rule catches a session id in a comment")
   check(!repoRules[9].offends("  let hash = \"1e7c3840\""), "and leaves code alone")
+  check(repoRules[10].offends("      let (body, response) = try await URLSession.shared.data(for: request)"), "the request rule catches GeminiClient's old line")
+  check(repoRules[10].offends("      let (body, response) = try await session.data(for: request)"), "whatever the session is called")
+  check(!repoRules[10].offends("      let task = URLSession.shared.dataTask(with: request) { data, response, error in"), "and leaves its data task alone")
   if let owner = repoOwner {
     check(repoRules[6].offends("repo=\"${GATE_REPO:-\(owner)/margin}\""), "the account rule catches apply-rulesets.sh's old default")
   }

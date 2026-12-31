@@ -11,7 +11,8 @@ extension Gemini {
   static let window: Duration = .seconds(62)
 
   /// The answer that `exchange`, one request and its reply, brings, or the last failure once asking again cannot help.
-  /// Requests go one after another, and none starts once the task is cancelled.
+  /// Requests go one after another, and `exchange` is not called for a task found cancelled. The task can be cancelled
+  /// between that and the request, so `exchange` starts it with `startedUnlessCancelled`.
   /// Gemini keeps nothing between requests, so one whose reply was lost can be sent again.
   public static func answer<C: Clock>(
     clock: C = ContinuousClock(), exchange: () async throws -> Received
