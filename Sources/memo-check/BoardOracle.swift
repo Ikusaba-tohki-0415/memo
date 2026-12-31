@@ -635,11 +635,8 @@ enum BoardOracle: Oracle {
       rewriting(.moves, "moves that do nothing") { if case .move = $0 { nil } else if case .moveToSection = $0 { nil } else { $0 } },
       rewriting(.reorders, "reorder one index too far") { if case .reorder(let key, let index) = $0 { .reorder(key, to: index + 1) } else { $0 } },
       rewriting(.sections, "deleteSection that does nothing") { if case .deleteSection = $0 { nil } else { $0 } },
-      Calibration(law: .filters, wrong: "a filter that answers the whole board", answer: .trace { history, observed in
-        observed.map { seen in
-          guard case .action(let index) = seen.checkpoint, case .filter = history.actions[index] else { return seen }
-          return Observed(checkpoint: seen.checkpoint, value: BoardSight(sections: seen.value.sections, answer: render(seen.value.sections)))
-        }
+      Calibration(law: .filters, wrong: "a filter that answers the whole board", answer: .answersToActions { _, action, seen in
+        if case .filter = action { BoardSight(sections: seen.sections, answer: render(seen.sections)) } else { seen }
       }),
       rewriting(.copies, "copy as a list for plain and plain for a list") { if case .copy(let keys, let list) = $0 { .copy(keys, asList: !list) } else { $0 } },
       rewriting(.finds, "the slot below ignores whether done notes are hidden") {

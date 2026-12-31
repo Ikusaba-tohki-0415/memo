@@ -553,15 +553,12 @@ enum KeyGesturesOracle: Oracle {
   }
 
   static var calibrations: [Calibration<KeyGesturesOracle>] {
-    func swapped(_ from: KeyGesture, _ to: KeyGesture) -> Calibration<KeyGesturesOracle>.Wrong {
-      .trace { _, observed in observed.map { Observed(checkpoint: $0.checkpoint, value: $0.value == from ? to : $0.value) } }
-    }
-    return [
+    [
       Calibration(law: .captureTap, wrong: "a key tap that ignores the stored setting", answer: .driver { history, _, observe in
         drive(history, capture: .shift, observe)
       }),
-      Calibration(law: .commandTap, wrong: "a router that sends a Command double tap to capture", answer: swapped(.commandDoubleTap, .doubleTap)),
-      Calibration(law: .chord, wrong: "a router that forgets Command at the chord", answer: swapped(.commandBothShifts, .bothShifts)),
+      Calibration(law: .commandTap, wrong: "a router that sends a Command double tap to capture", answer: .answers { $0 == .commandDoubleTap ? .doubleTap : $0 }),
+      Calibration(law: .chord, wrong: "a router that forgets Command at the chord", answer: .answers { $0 == .commandBothShifts ? .bothShifts : $0 }),
       Calibration(law: .replay, wrong: "a replay that reads timestamps as microseconds", answer: .driver { history, _, observe in
         drive(history, capture: Modifier(captureSetting: history.setup.captureSetting), replayClock: { $0 / 1000 }, observe)
       }),

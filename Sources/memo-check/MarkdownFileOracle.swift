@@ -320,31 +320,22 @@ enum MarkdownFileOracle: Oracle {
   }
 
   static var calibrations: [Calibration<MarkdownFileOracle>] {
-    func corrupt(_ law: MarkdownFileLaw, _ wrong: String, _ change: @escaping (FileProbe, FileReading) -> FileReading) -> Calibration<MarkdownFileOracle> {
-      Calibration(law: law, wrong: wrong, answer: .trace { history, observed in
-        observed.map { seen in
-          guard case .action(let index) = seen.checkpoint else { return seen }
-          return Observed(checkpoint: seen.checkpoint, value: change(history.actions[index], seen.value))
-        }
-      })
-    }
-    return [
-      corrupt(.layout, "a file without its final newline") { probe, reading in
+    [
+      Calibration(law: .layout, wrong: "a file without its final newline", answer: .answersToActions { _, probe, reading in
         guard case .serialize = probe, case .file(let file) = reading, file.hasSuffix("\n") else { return reading }
         return .file(String(file.dropLast()))
-      },
+      }),
       Calibration(law: .roundTrip, wrong: "a round trip that loses done marks", answer: .driver { history, _, observe in
         drive(history, reparse: { board in sight(board).map { SectionSketch(title: $0.title, notes: $0.notes.map { NoteSketch(text: $0.text) }) } }, observe)
       }),
-      corrupt(.freshIDs, "a second parse that reuses the first one's ids") { _, reading in
-        guard case .ids(let count) = reading else { return reading }
-        return .ids(count / 2)
-      },
-      corrupt(.losesNothing, "a parse that drops the last word of a file") { _, reading in
+      Calibration(law: .freshIDs, wrong: "a second parse that reuses the first one's ids", answer: .answers { reading in
+        if case .ids(let count) = reading { .ids(count / 2) } else { reading }
+      }),
+      Calibration(law: .losesNothing, wrong: "a parse that drops the last word of a file", answer: .answers { reading in
         guard case .hand(var hand) = reading else { return reading }
         hand.words = Array(hand.words.dropLast())
         return .hand(hand)
-      },
+      }),
     ]
   }
 

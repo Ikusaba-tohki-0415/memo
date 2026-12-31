@@ -394,12 +394,7 @@ enum MergeOracle: Oracle {
 
   static var calibrations: [Calibration<MergeOracle>] {
     func corrupt(_ law: MergeLaw, _ wrong: String, at probes: Set<MergeProbe>, _ change: @escaping (MergeCase, MergeSight) -> MergeSight) -> Calibration<MergeOracle> {
-      Calibration(law: law, wrong: wrong, answer: .trace { history, observed in
-        observed.map { point in
-          guard case .action(let index) = point.checkpoint, probes.contains(history.actions[index]) else { return point }
-          return Observed(checkpoint: point.checkpoint, value: change(history.setup, point.value))
-        }
-      })
+      Calibration(law: law, wrong: wrong, answer: .answersToActions { merge, probe, seen in probes.contains(probe) ? change(merge, seen) : seen })
     }
     let base = { (merge: MergeCase, _: MergeSight) in MergeSight.outcome(MergeOutcome(tokens: merge.base, conflicted: false)) }
     return [

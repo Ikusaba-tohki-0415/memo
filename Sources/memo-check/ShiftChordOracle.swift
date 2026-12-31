@@ -217,9 +217,7 @@ enum ShiftChordOracle: Oracle {
       }
     }
     return [
-      Calibration(law: .fires, wrong: "a detector that forgets Command", answer: .trace { _, observed in
-        observed.map { Observed(checkpoint: $0.checkpoint, value: $0.value.map { _ in .plain }) }
-      }),
+      Calibration(law: .fires, wrong: "a detector that forgets Command", answer: .answers { $0.map { _ in .plain } }),
       Calibration(law: .skew, wrong: "a detector that allows 0.2 s more skew", answer: .driver { history, _, observe in
         drive(history, detector: ShiftChordDetector(maxSkew: (history.setup ?? OwnerTiming.maxSkew) + 0.2), feeding: { $0 }, observe)
       }),
