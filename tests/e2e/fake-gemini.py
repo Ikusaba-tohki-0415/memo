@@ -9,6 +9,7 @@ removed. Runs until killed.
 import http.server
 import json
 import os
+import socketserver
 import sys
 
 ANSWER = "Three points:\n\n- first point\n- second point\n- third point"
@@ -65,7 +66,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+# Not HTTPServer: as it starts, it looks up this machine's name, and macOS can answer that with a dialog about finding
+# devices on the local network. The server waits for the lookup, and the dialog covers the panel under test.
+server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
 port_file = os.path.join(directory, "port")
 with open(port_file + ".tmp", "w") as out:
     out.write(str(server.server_address[1]))
