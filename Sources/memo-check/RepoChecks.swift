@@ -87,8 +87,6 @@ let repoRules: [RepoRule] = [
       return line.matches(of: shortID).contains { !isCommit(String($0.output)) }
     },
     instead: "cites a commit or session this repository does not have; say what happened and when instead"),
-  // 2026-12-14: the trash button's confirmationDialog opened a sheet that took the keyboard from the panel, and MEMO
-  // hung for good inside the input method's wait. The drawing, Ask and settings windows are ordinary windows.
   RepoRule(
     files: { file in
       file.path.contains("/Sources/Memo/") && file.pathExtension == "swift"
