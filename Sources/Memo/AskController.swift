@@ -32,6 +32,7 @@ final class AskController: NSObject, NSWindowDelegate {
     model = AskModel(send: send)
   }
 
+  var isShown: Bool { window.isVisible }
   var isKey: Bool { window.isVisible && window.isKeyWindow }
 
   /// Starts a new conversation about `quote` and shows it, ready for the question.
