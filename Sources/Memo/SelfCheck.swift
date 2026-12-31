@@ -1516,9 +1516,14 @@ enum SelfCheck {
     let controller = PanelController(model: model, remembersFrame: false)
     let window = controller.window
     let (left, right) = real.divided(atDistance: (real.width / 2).rounded(.down), from: .minXEdge)
-    // 24 pt from the right and top edges of each half.
-    let onLeft = CGRect(x: left.maxX - 24 - 340, y: left.maxY - 24 - 560, width: 340, height: 560)
-    let onRight = CGRect(x: right.maxX - 24 - 340, y: right.maxY - 24 - 560, width: 340, height: 560)
+    func topRight(of screen: CGRect) -> CGRect {
+      let size = CGSize(width: 340, height: 560)
+      let margin: CGFloat = 24
+      let origin = CGPoint(x: screen.maxX - margin - size.width, y: screen.maxY - margin - size.height)
+      return CGRect(origin: origin, size: size)
+    }
+    let onLeft = topRight(of: left)
+    let onRight = topRight(of: right)
     controller.screens = { [left, right] }
     window.setFrame(onLeft, display: true)
     window.orderFrontRegardless()

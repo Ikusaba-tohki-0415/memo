@@ -1,6 +1,5 @@
 import CoreGraphics
 
-/// Where the panel goes when it moves to the next display.
 public enum DisplayHop {
   public static let minimumSize = CGSize(width: 280, height: 320)
 
@@ -25,7 +24,6 @@ public enum DisplayHop {
       width: width, height: height)
   }
 
-  /// Ranks a display by how much of the panel it holds, then by how near its center is to the panel's.
   private static func rank(_ screen: CGRect, _ panel: CGRect) -> (CGFloat, CGFloat) {
     let overlap = screen.intersection(panel)
     return (overlap.width * overlap.height, -hypot(screen.midX - panel.midX, screen.midY - panel.midY))
