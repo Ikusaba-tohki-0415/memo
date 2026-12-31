@@ -11,23 +11,8 @@ private struct Picture {
 
   /// Decodes PNG data to RGBA, the way any app that opens the file sees it. Row 0 is the top.
   init?(_ png: Data) {
-    guard let source = CGImageSourceCreateWithData(png as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-      let space = CGColorSpace(name: CGColorSpace.sRGB)
-    else { return nil }
-    let (w, h) = (image.width, image.height)
-    var raw = [UInt8](repeating: 0, count: w * h * 4)
-    let drawn = raw.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(
-        data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-      else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-      return true
-    }
-    guard drawn else { return nil }
-    width = w
-    height = h
-    bytes = raw
+    guard let decoded = memo_check.rgba(png) else { return nil }
+    (width, height, bytes) = decoded
   }
 
   func rgba(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int, a: Int) {
@@ -76,11 +61,10 @@ func checkDrawingRender() {
   let box = DrawingShape(kind: .rectangle(CGRect(x: 100, y: 100, width: 200, height: 100)))
   guard let framed = picture([box]) else { return check(false, "a rectangle renders to a PNG that decodes") }
   expectEqual([framed.width, framed.height], [504, 304], "the picture is the drawing's size plus its padding, at 2x")
-  check(framed.isWhite(0, 0) && framed.isWhite(503, 303), "the picture is white where nothing is drawn")
+  check(framed.isWhite(0, 0) && framed.isWhite(503, 303), "the picture is opaque white where nothing is drawn")
   check(framed.isInk(52, 152), "the box's left side is drawn in ink where it sits")
   check(framed.isInk(252, 52) && framed.isInk(252, 252), "the box's top and bottom are drawn where they sit, so the picture is not upside down")
   check(framed.isWhite(252, 152), "the inside of a box is not filled")
-  check(framed.rgba(0, 0).a == 255 && framed.rgba(252, 152).a == 255, "every pixel is opaque")
 
   let onePerPoint = picture([box], scale: 1)
   expectEqual([onePerPoint?.width, onePerPoint?.height] as [Int?], [252, 152], "scale 1 gives one pixel per point")
