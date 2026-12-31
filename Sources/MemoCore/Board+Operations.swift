@@ -62,10 +62,13 @@ public extension Board {
   @discardableResult mutating func merge(_ ids: Set<NoteID>) -> NoteID? {
     let selected = allNotes.filter { ids.contains($0.id) }
     guard let survivor = selected.first else { return nil }
-    let joined = selected.map(\.text).reduce(into: "") { joined, text in
-      if joined.isEmpty { return joined = text }
-      if let close = Attachments.closingFence(after: joined) { joined += "\n" + close }
-      joined += "\n\n" + text
+    var joined = survivor.text
+    var last = survivor.text
+    for text in selected.dropFirst().map(\.text) {
+      // Fences before `last` are closed already, so only `last` can leave one open.
+      if let close = Attachments.closingFence(after: last) { joined += "\n" + close }
+      joined += joined.isEmpty ? text : "\n\n" + text
+      last = text
     }
     delete(Set(selected.dropFirst().map(\.id)))
     setText(joined, of: survivor.id)
