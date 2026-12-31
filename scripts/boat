@@ -85,6 +85,17 @@ def remote(machine, script, *args, timeout=60):
     return result["stdout"].strip()
 
 
+@contextmanager
+def uploaded(machine, source, prefix, error, timeout=240):
+    path = remote(machine, 'umask 077; mktemp "$1.XXXXXXXXXX"', prefix)
+    require(re.fullmatch(re.escape(prefix) + r"\.[A-Za-z0-9]{10}", path), error)
+    try:
+        boat("files", "put", machine, str(source), path, timeout=timeout)
+        yield path
+    finally:
+        remote(machine, 'rm -f -- "$1"', path)
+
+
 def server(machine, *args):
     return json.loads(remote(machine, 'cd "$HOME/memo" && exec "$@"', f"/home/user/.t3/runtime/versions/{T3}/t3", *args))
 
@@ -276,14 +287,9 @@ def ensure_key(machine):
             local = Path(tmp) / "stop.json"
             local.touch(mode=0o600)
             local.write_text(json.dumps(dict(id=key["id"], secret=created["secret"], machine=machine)))
-            path = remote(machine, 'umask 077; cd "$HOME/.local/state/memo-boat" && mktemp "$PWD/install.XXXXXXXXXX"')
-            require(re.fullmatch(r"/home/user/\.local/state/memo-boat/install\.[A-Za-z0-9]{10}", path),
-                    "停止用の保存先を確認できません。")
-            try:
-                boat("files", "put", machine, str(local), path)
+            with uploaded(machine, local, "/home/user/.local/state/memo-boat/install",
+                          "停止用の保存先を確認できません。", timeout=90) as path:
                 remote(machine, 'chmod 600 "$1" && mv "$1" "$HOME/.local/state/memo-boat/stop.json"', path)
-            finally:
-                remote(machine, 'rm -f -- "$1"', path)
         require(idle_command(machine, "key", machine) == key["id"], "停止用の権限を設置できませんでした。")
     except BaseException:
         boat("api-key", "revoke", key["id"])
@@ -328,13 +334,8 @@ def sync_pstack(machine):
             print("pstack  Codex・Claude Code ともに同期済み")
             return
         print("pstack と cursor-team-kit を同期しています。", flush=True)
-        target = remote(machine, "mktemp /tmp/memo-tools.XXXXXXXXXX")
-        require(re.fullmatch(r"/tmp/memo-tools\.[A-Za-z0-9]{10}", target), "スキルの転送先を確認できません。")
-        try:
-            boat("files", "put", machine, str(archive), target, timeout=240)
+        with uploaded(machine, archive, "/tmp/memo-tools", "スキルの転送先を確認できません。") as target:
             require(remote(*command, target, timeout=180) == "ready", "pstack の導入を確認できません。")
-        finally:
-            remote(machine, 'rm -f -- "$1"', target)
         print("pstack  Codex・Claude Code に導入しました。")
 
 
@@ -483,15 +484,10 @@ def prepare_send(patch):
 
 
 def send(machine, patch, base, tree, branch):
-    path = remote(machine, "mktemp /tmp/memo-send.XXXXXXXXXX")
-    require(re.fullmatch(r"/tmp/memo-send\.[a-zA-Z0-9]{10}", path), "転送先を確認できません。")
-    try:
-        boat("files", "put", machine, str(patch), path, timeout=240)
+    with uploaded(machine, patch, "/tmp/memo-send", "転送先を確認できません。") as path:
         receive = (SCRIPTS / "cloud/receive.sh").read_text()
         received = remote(machine, receive, path, base, tree, branch, timeout=180)
         require(received == tree, "転送先の内容が一致しません。")
-    finally:
-        remote(machine, 'rm -f -- "$1"', path)
     print(f"MEMO · Boat で New worktree の起点に {branch} を選んでください。")
 
 
@@ -562,6 +558,22 @@ def pull(machine, selected):
     return directory
 
 
+def show_status(info):
+    if not info:
+        print("未作成。scripts/boat で開けます。")
+        return
+    print(f"{info['id']}  {info['state']}")
+    if info["archiveAfter"]:
+        print(f"Boat 固定期限 {local_time(info['archiveAfter'])}")
+    if info["state"] == "stopped":
+        verified = local_time(info["snapshotVerifiedAt"]) if info["snapshotVerifiedAt"] else "未確認"
+        print(f"保存 {info['lastSnapshotStatus']}  {verified}")
+    if info["state"] in RUNNING:
+        show_monitor(info["id"])
+        print(remote(info["id"], "if test -d ~/memo/.git; then git -C ~/memo worktree list; else echo '準備中'; fi"))
+        show_link(info["id"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", default="open",
@@ -587,19 +599,7 @@ def main():
         version = environment(name, launch)
         info = find_machine(name, version)
         if args.action == "status":
-            if info:
-                print(f"{info['id']}  {info['state']}")
-                if info["archiveAfter"]:
-                    print(f"Boat 固定期限 {local_time(info['archiveAfter'])}")
-                if info["state"] == "stopped":
-                    verified = local_time(info["snapshotVerifiedAt"]) if info["snapshotVerifiedAt"] else "未確認"
-                    print(f"保存 {info['lastSnapshotStatus']}  {verified}")
-                if info["state"] in RUNNING:
-                    show_monitor(info["id"])
-                    print(remote(info["id"], "if test -d ~/memo/.git; then git -C ~/memo worktree list; else echo '準備中'; fi"))
-                    show_link(info["id"])
-            else:
-                print("未作成。scripts/boat で開けます。")
+            show_status(info)
             return
         if args.action == "stop":
             stop(info)
