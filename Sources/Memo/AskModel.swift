@@ -3,7 +3,7 @@ import Observation
 
 /// The Ask panel's one conversation, and the question being typed for it. Each question the conversation starts
 /// waiting on goes to `ask`, and the answer comes back to that conversation only: one that `startOver` has replaced
-/// since never takes it.
+/// since never takes it, and the work for it stops.
 @MainActor
 @Observable
 final class AskModel {
@@ -12,6 +12,7 @@ final class AskModel {
   @ObservationIgnored private let ask: (Conversation) async -> Result<String, ChatFailure>
   /// Counts the conversations, so what was asked for in one never reaches another.
   @ObservationIgnored private(set) var generation = 0
+  @ObservationIgnored private var asking: Task<Void, Never>?
 
   init(send: @escaping (Conversation) async -> Result<String, ChatFailure>) {
     ask = send
@@ -36,6 +37,7 @@ final class AskModel {
 
   func startOver(quote: Quote?) {
     generation += 1
+    asking?.cancel()
     conversation = Conversation(quote: quote)
     draft = ""
   }
@@ -49,7 +51,7 @@ final class AskModel {
   private func request() {
     let asked = conversation
     let current = generation
-    Task {
+    asking = Task {
       let result = await ask(asked)
       guard current == generation else { return }
       conversation.receive(result)

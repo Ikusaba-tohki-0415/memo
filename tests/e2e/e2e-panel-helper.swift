@@ -2669,25 +2669,35 @@ func geminiRequests() -> [GeminiRequest] {
   }
 }
 
-/// Makes the fake Gemini answer the next request with `fault`, one of the names in tests/e2e/fake-gemini.py's FAULTS.
-func makeGeminiFailOnce(_ fault: String) {
-  let dir = require("E2E_GEMINI_DIR", ProcessInfo.processInfo.environment["E2E_GEMINI_DIR"])
-  FileManager.default.createFile(atPath: dir + "/" + fault, contents: nil)
+/// The file that makes the fake Gemini fail as `flag` says, one of the names in tests/e2e/fake-gemini.py's FAULTS with
+/// "-once" for the next request alone or "-on" for every one until `mendGemini`.
+func geminiFlag(_ flag: String) -> String {
+  require("E2E_GEMINI_DIR", ProcessInfo.processInfo.environment["E2E_GEMINI_DIR"]) + "/" + flag
 }
 
-/// A failure the fake Gemini plays once, the message the Ask panel shows for it, and the buttons it offers.
+func breakGemini(_ flag: String) { FileManager.default.createFile(atPath: geminiFlag(flag), contents: nil) }
+
+func mendGemini(_ flag: String) { try? FileManager.default.removeItem(atPath: geminiFlag(flag)) }
+
+/// How many times MEMO asks before it shows a failure that could pass by itself.
+let askTries = 5
+/// The seconds a step waits for that failure. MEMO's pauses take 15.
+let askTriesTimeout = 25.0
+
+/// A failure the fake Gemini plays, the message the Ask panel shows for it, and the buttons it offers.
 struct AskFault {
   let flag: String
   /// Nil for a dropped connection, whose message is the system's own.
   let message: String?
   let buttons: Set<String>
+  var requests = 1
 }
 
 let askFaults = [
   AskFault(flag: "quota-once", message: "The free quota is used up for now. Try again later.", buttons: []),
   AskFault(flag: "badkey-once", message: "The Gemini API key was refused.", buttons: ["ask-open-settings", "ask-retry"]),
   AskFault(flag: "blocked-once", message: "Gemini gave no answer (SAFETY).", buttons: []),
-  AskFault(flag: "drop-once", message: nil, buttons: ["ask-retry"]),
+  AskFault(flag: "drop-on", message: nil, buttons: ["ask-retry"], requests: askTries),
 ]
 
 func failureTexts() -> [String] {
@@ -2707,20 +2717,21 @@ func askFailureSteps() {
   for fault in askFaults {
     let question = "why " + fault.flag.prefix { $0 != "-" }
     let before = geminiRequests().count
-    makeGeminiFailOnce(fault.flag)
+    breakGemini(fault.flag)
     withABCInputSource {
       typeInAsk(question)
       pressInAsk(Code.returnKey)
     }
-    expect("\(fault.flag) shows \(fault.message.map(\.debugDescription) ?? "the system's network error") with buttons \(fault.buttons.sorted())", timeout: 5) {
+    expect("\(fault.flag) shows \(fault.message.map(\.debugDescription) ?? "the system's network error") with buttons \(fault.buttons.sorted()) after \(fault.requests) requests", timeout: fault.requests > 1 ? askTriesTimeout : 5) {
       let texts = failureTexts()
       let said = fault.message.map { texts == [$0] } ?? (texts.count == 1 && !askFaults.contains { $0.message == texts[0] })
       return (
-        said && failureButtons() == fault.buttons && geminiRequests().count == before + 1,
+        said && failureButtons() == fault.buttons && geminiRequests().count == before + fault.requests,
         "failure texts \(texts), buttons \(failureButtons().sorted()), requests \(geminiRequests().count) (before \(before))"
       )
     }
   }
+  mendGemini("drop-on")
   let beforeRetry = geminiRequests()
   record("Retry after the dropped connection is pressed", pressAsk("ask-retry"), "pressed")
   expect("Retry after a dropped connection asks again and shows the answer", timeout: 5) {
@@ -2778,18 +2789,33 @@ func askScenario() {
     }
 
     expect("the composer has the keyboard after the follow-up", timeout: 3) { (composerValue() == "", "composer \(composerValue()?.debugDescription ?? "not focused")") }
-    makeGeminiFailOnce("busy-once")
+    let beforeBusy = geminiRequests().count
+    breakGemini("busy-once")
+    typeInAsk("busy for a moment")
+    pressInAsk(Code.returnKey)
+    expect("one 503 is asked again by itself, and only the answer shows", timeout: 8) {
+      let now = geminiRequests()
+      return (
+        now.count == beforeBusy + 2 && now.last?.turns == now.dropLast().last?.turns && count(points[0]) == 3 && askElement("ask-failure") == nil,
+        "requests \(now.count) (before \(beforeBusy)), texts \(askTexts())"
+      )
+    }
+
+    expect("the composer has the keyboard after that answer", timeout: 3) { (composerValue() == "", "composer \(composerValue()?.debugDescription ?? "not focused")") }
+    breakGemini("busy-on")
     typeInAsk("once more")
     pressInAsk(Code.returnKey)
   }
-  expect("a 503 shows that Gemini is busy, with Retry", timeout: 5) {
+  expect("a Gemini that stays busy is said to be, with Retry", timeout: askTriesTimeout) {
     (count("Gemini is busy.") == 1 && askElement("ask-retry") != nil, "texts \(askTexts()), retry \(askElement("ask-retry") != nil)")
   }
+  mendGemini("busy-on")
   let beforeRetry = geminiRequests()
+  record("a Gemini that stays busy was asked \(askTries) times", beforeRetry.suffix(askTries).allSatisfy { $0.turns.last == "once more" } && beforeRetry.dropLast(askTries).last?.turns.last == "busy for a moment", "last questions \(beforeRetry.suffix(askTries + 1).map { $0.turns.last ?? "" })")
   record("Retry is pressed", pressAsk("ask-retry"), "pressed")
   expect("Retry asks the same question once more and shows the answer", timeout: 5) {
     let now = geminiRequests()
-    return (now.count == beforeRetry.count + 1 && now.last?.turns == beforeRetry.last?.turns && count(points[0]) == 3 && count("Gemini is busy.") == 0,
+    return (now.count == beforeRetry.count + 1 && now.last?.turns == beforeRetry.last?.turns && count(points[0]) == 4 && count("Gemini is busy.") == 0,
       "requests \(now.count) (before \(beforeRetry.count)), texts \(askTexts())")
   }
   record("the retried question shows once", count("once more") == 1, "texts \(askTexts())")
@@ -2799,7 +2825,7 @@ func askScenario() {
   record("closing hands the keyboard back to the app that was in front", wait(3) { frontmostPID() == previousPID }, "front pid \(frontmostPID().map(String.init) ?? "none"), expected \(previousPID)")
 
   record("the status menu opens Ask… again", chooseFromStatusMenu("Ask…"), "menu item pressed")
-  expect("the conversation is still there", timeout: 3) { (count(points[0]) == 3 && composerValue() == "", "texts \(askTexts())") }
+  expect("the conversation is still there", timeout: 3) { (count(points[0]) == 4 && composerValue() == "", "texts \(askTexts())") }
   record("New Conversation is pressed", pressAsk("ask-new"), "pressed")
   expect("New Conversation empties the panel", timeout: 2) { (count(points[0]) == 0 && count("what is it") == 0, "texts \(askTexts())") }
   askFailureSteps()
