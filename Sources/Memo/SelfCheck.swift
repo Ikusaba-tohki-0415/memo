@@ -63,6 +63,7 @@ enum SelfCheck {
     checkDrawingCanvas()
     checkDrawingHistoryButtons()
     checkPanelClicks(dir)
+    checkDisplayHop(dir)
     checkDeleteDone(dir)
     checkDragRedraws(dir)
     checkDragImage()
@@ -1497,6 +1498,58 @@ enum SelfCheck {
     pump(0.6)
     check(freshModel.state.focus == .composer && freshModel.state.draft == "wipz" && freshModel.query == "", "the first opening after launch also puts the caret after the draft (draft \(freshModel.state.draft), query \(freshModel.query), focus \(freshModel.state.focus))")
     fresh.window.orderOut(nil)
+  }
+
+  /// Control-Command-M moves the panel to the next display, in every focus, and says so when there is no other one. The
+  /// two displays are the halves of a real one: AppKit moves a panel ordered front onto a real display, so displays
+  /// beside the offscreen spot would not hold it.
+  private static func checkDisplayHop(_ dir: URL) {
+    guard let real = NSScreen.screens.first?.visibleFrame.integral else {
+      check(false, "selfcheck has a display to split into two")
+      return
+    }
+    let notes = dir.appendingPathComponent("hop.md")
+    try? "## Work\n- [ ] first\n".write(to: notes, atomically: true, encoding: .utf8)
+    let model = PanelModel(store: BoardStore(fileURL: notes), prefs: Preferences(defaults: Snapshot.defaults), capturer: Capturer())
+    model.notify = { toasts.append($0) }
+    model.panelIsKey = { true }
+    let controller = PanelController(model: model, remembersFrame: false)
+    let window = controller.window
+    let (left, right) = real.divided(atDistance: (real.width / 2).rounded(.down), from: .minXEdge)
+    // 24 pt from the right and top edges of each half.
+    let onLeft = CGRect(x: left.maxX - 24 - 340, y: left.maxY - 24 - 560, width: 340, height: 560)
+    let onRight = CGRect(x: right.maxX - 24 - 340, y: right.maxY - 24 - 560, width: 340, height: 560)
+    controller.screens = { [left, right] }
+    window.setFrame(onLeft, display: true)
+    window.orderFrontRegardless()
+    window.makeKey()
+    defer { window.orderOut(nil) }
+    func pump(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    func hop() {
+      window.sendEvent(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.control, .command], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "m", isARepeat: false, keyCode: 46)!)
+      pump(0.3)
+    }
+    pump(0.3)
+
+    hop()
+    check(window.frame == onRight, "Control-Command-M moves the panel to the other display's same corner (\(window.frame))")
+    hop()
+    check(window.frame == onLeft, "and again moves it back (\(window.frame))")
+
+    model.state.draft = "abc"
+    model.setFocus(.composer)
+    pump(0.4)
+    hop()
+    check(window.frame == onRight && model.state.draft == "abc" && model.state.focus == .composer,
+      "from the composer it moves the panel and leaves the draft alone (frame \(window.frame), draft \(model.state.draft.debugDescription))")
+    window.setFrame(onLeft, display: true)
+
+    controller.screens = { [left] }
+    hop()
+    check(toasts.last == "No other display" && window.frame == onLeft,
+      "with one display it says No other display and leaves the panel where it is (\(toasts.last ?? "no message"), \(window.frame))")
   }
 
   /// A focused text field's editor would take a dropped file as text. The panel's editors keep only text drops.
