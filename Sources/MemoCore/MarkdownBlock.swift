@@ -45,6 +45,41 @@ public enum MarkdownBlock: Equatable, Sendable {
     }.joined(separator: "\n")
   }
 
+  /// The start of `blocks`, cut once it holds `lines` lines, for a card that shows only its first few. A line here takes
+  /// up height whatever its Markdown draws, so a paragraph counts as one, as an empty item or quote does. A paragraph is
+  /// never cut, since its emphasis can close anywhere in it.
+  public static func opening(_ blocks: [MarkdownBlock], lines: Int) -> [MarkdownBlock] {
+    var left = lines
+    return opening(blocks, &left)
+  }
+
+  private static func opening(_ blocks: [MarkdownBlock], _ left: inout Int) -> [MarkdownBlock] {
+    if blocks.isEmpty { left -= 1 }
+    var kept: [MarkdownBlock] = []
+    for block in blocks {
+      guard left > 0 else { break }
+      switch block {
+      case .paragraph:
+        kept.append(block)
+        left -= 1
+      case .code(let code):
+        let start = code.split(separator: "\n", maxSplits: left, omittingEmptySubsequences: false).prefix(left)
+        kept.append(.code(start.joined(separator: "\n")))
+        left -= start.count
+      case .quote(let blocks):
+        kept.append(.quote(opening(blocks, &left)))
+      case .list(let items):
+        var start: [ListItem] = []
+        for item in items {
+          guard left > 0 else { break }
+          start.append(ListItem(item.marker, opening(item.blocks, &left)))
+        }
+        kept.append(.list(start))
+      }
+    }
+    return kept
+  }
+
   private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {
     var blocks: [MarkdownBlock] = []
     var paragraph: [String] = []
