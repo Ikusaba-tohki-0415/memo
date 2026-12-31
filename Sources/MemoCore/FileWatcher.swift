@@ -14,6 +14,9 @@ public final class FileWatcher {
     arm()
   }
 
+  /// A source left running keeps its descriptor open after the watcher is gone.
+  deinit { source?.cancel() }
+
   @discardableResult
   private func arm() -> Bool {
     source?.cancel()
