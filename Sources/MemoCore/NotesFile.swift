@@ -24,6 +24,8 @@ struct NotesFile {
   private var backedUp = false
   /// The undecodable file last kept beside the notes, so retrying the sync does not keep it again.
   private var keptUndecodable: Data?
+  /// The board last written, with its text, so checks against it need not serialize it again.
+  private var saved: (board: Board, text: String)?
   /// The last sync found the file empty although it held notes, and left it for the next sync to confirm,
   /// since a writer that empties the file before writing it looks the same for a moment.
   private(set) var holdingEmptyRead = false
@@ -44,7 +46,10 @@ struct NotesFile {
   var target: URL { url.resolvingLinks }
 
   func hasUnsavedChanges(_ board: Board) -> Bool {
-    MarkdownFile.serialize(board) != MarkdownFile.serialize(base)
+    // Equal boards serialize the same, and comparing them is instant while they share storage.
+    guard board != base else { return false }
+    let baseText = if let saved, saved.board == base { saved.text } else { MarkdownFile.serialize(base) }
+    return MarkdownFile.serialize(board) != baseText
   }
 
   /// Reads the file at launch. Nil means nothing is at the path, the only case that counts as a first run.
@@ -84,7 +89,11 @@ struct NotesFile {
             return board
           }
         }
-        board = takeIn(text, over: board)
+        let unsaved = hasUnsavedChanges(board)
+        board = takeIn(text, over: board, unsaved: unsaved)
+        // Sharing storage keeps the next check instant. With unsaved edits `base` must stay the file's version,
+        // or the merged edits would never be written.
+        if !unsaved { base = board }
       }
       rewrite = !isUTF8
       previous = isUTF8 ? bytes : nil
@@ -101,6 +110,7 @@ struct NotesFile {
       try Data(text.utf8).write(to: target, options: .atomic)
       seen = text
       base = board
+      saved = (board, text)
       failure = nil
     } catch {
       failure = .unwritable(error.localizedDescription)
@@ -121,10 +131,10 @@ struct NotesFile {
 
   /// Merges an outside edit into a board with unsaved changes. When both changed the same note, the
   /// outside version is also kept as it was, beside the file.
-  private mutating func takeIn(_ text: String, over board: Board) -> Board {
+  private mutating func takeIn(_ text: String, over board: Board, unsaved: Bool) -> Board {
     let theirs = MarkdownFile.parse(text)
     var merged = theirs
-    if hasUnsavedChanges(board) {
+    if unsaved {
       let result = Board.merge(base: base, ours: board, theirs: theirs)
       merged = result.board
       if result.conflicted { try? keep(Data(text.utf8), as: "conflict") }
