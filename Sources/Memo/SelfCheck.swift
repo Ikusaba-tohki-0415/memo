@@ -1509,7 +1509,6 @@ enum SelfCheck {
     check(editor.registeredDraggedTypes.isEmpty, "a panel text field's editor takes no drops, so the panel's own targets get them")
   }
 
-  /// The trash button beside the search field deletes every done note, in every section, as one undo step, after a dialog.
   private static func checkDeleteDone(_ dir: URL) {
     let notes = dir.appendingPathComponent("done.md")
     let before = "## Alpha\n- [x] alpha done\n- [ ] alpha open\n\n## Beta\n- [ ] beta open\n- [x] beta done\n"
@@ -1526,14 +1525,19 @@ enum SelfCheck {
     window.orderFrontRegardless()
     defer { window.orderOut(nil) }
     func pump() { spin(timeout: 0.3) { false } }
-    func trash() -> NSObject? {
+    func control(_ label: String) -> NSObject? {
       var found: NSObject?
       func walk(_ element: AnyObject) {
-        if found == nil, let object = element as? NSObject, (object.value(forKey: "accessibilityLabel") as? String) == "Delete Done Notes" { found = object }
+        if found == nil, let object = element as? NSObject, (object.value(forKey: "accessibilityLabel") as? String) == label { found = object }
         for child in ((element as? NSView)?.subviews ?? []) as [AnyObject] + ((element.accessibilityChildren?() ?? nil) ?? []).map({ $0 as AnyObject }) { walk(child) }
       }
       walk(window.contentView!)
       return found
+    }
+    func trash() -> NSObject? { control("Delete Done Notes") }
+    func press(_ label: String) {
+      _ = (control(label) as AnyObject?)?.accessibilityPerformPress?()
+      pump()
     }
     func enabled(_ element: NSObject?) -> Bool { (element?.value(forKey: "accessibilityEnabled") as? Bool) ?? false }
     let texts = { store.board.allNotes.map(\.text) }
@@ -1544,11 +1548,42 @@ enum SelfCheck {
     check(button != nil, "the header has a Delete Done Notes button")
     check(enabled(button), "the Delete Done Notes button is enabled while there are done notes")
     model.askToDeleteDone()
+    pump()
     check(model.state.confirmingDeleteDone, "the trash button asks before deleting")
+    check(window.attachedSheet == nil, "the question shows in the panel, not in a sheet")
+    check(control("Delete") != nil && control("Cancel") != nil, "the panel shows Delete and Cancel for the question")
     check(texts() == ["alpha done", "alpha open", "beta open", "beta done"], "asking deletes nothing yet")
+    press("Cancel")
+    check(!model.state.confirmingDeleteDone && texts().count == 4, "Cancel closes the question and deletes nothing")
+    if let open = store.board.allNotes.first(where: { $0.text == "alpha open" })?.id { model.click(open, modifiers: []) }
+    model.askToDeleteDone()
+    model.perform(.note(.delete))
+    model.perform(.note(.toggleDone))
+    check(model.isAskingToDeleteDone && texts().count == 4 && model.doneCount == 2,
+      "while it asks, the list's keys do nothing, so the Delete key cannot remove the selected note")
+    model.perform(.submit)
+    check(!model.isAskingToDeleteDone && texts().count == 4, "Return cancels the question, as the sheet's default button did")
+    model.askToDeleteDone()
+    store.update { $0.toggleDone(Set($0.allNotes.filter(\.isDone).map(\.id))) }
+    check(!model.isAskingToDeleteDone, "the question goes away once no done notes are left to delete")
+    store.undo()
+    model.cancelDeleteDone()
     model.setFocus(.search)
-    model.deleteDone()
-    check(!model.state.confirmingDeleteDone, "confirming closes the dialog")
+    model.query = "a"
+    model.askToDeleteDone()
+    model.perform(.escape)
+    check(!model.state.confirmingDeleteDone && texts().count == 4, "Escape closes the question and deletes nothing")
+    check(model.state.focus == .search && model.query == "a", "and does nothing else")
+    model.query = ""
+    model.askToDeleteDone()
+    controller.hide()
+    check(!model.state.confirmingDeleteDone, "hiding the panel closes the question")
+    window.orderFrontRegardless()
+    model.askToDeleteDone()
+    pump()
+    model.setFocus(.search)
+    press("Delete")
+    check(!model.state.confirmingDeleteDone, "Delete closes the question")
     check(model.state.focus == .list, "the list takes the keyboard after the delete, so Command-Z reaches the undo")
     check(texts() == ["alpha open", "beta open"], "confirming deletes the done notes of every section and keeps the rest")
     store.flush()
