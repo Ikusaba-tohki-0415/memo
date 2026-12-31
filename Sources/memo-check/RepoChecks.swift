@@ -134,9 +134,6 @@ func missingPaths(in line: String, root: URL = repoRoot) -> [String] {
   }
 }
 
-/// The prose that sat beside a skill when skills lost their exemption, 2026-12-16. The verify map among it drifted from
-/// the code twice (PRs 9 and 11), and grew by files copied from the ones beside it. The list only shrinks: delete a file
-/// and its line together.
 let keptSkillProse: Set<String> = [
   ".claude/skills/verify-memo/features/README.md",
   ".claude/skills/verify-memo/features/ask.md",
@@ -148,19 +145,16 @@ let keptSkillProse: Set<String> = [
   ".claude/skills/verify-memo/features/show-panel.md",
 ]
 
-/// Tracked prose that belongs outside the repository, as "path: what to do instead": every `.md` or `.tsv` but AGENTS.md,
-/// its CLAUDE.md link, README.md, test fixtures, a skill's SKILL.md and the files in `kept`. A kept file that is gone is
-/// named too, so the list shrinks with the files. Takes git's tracked paths, so a note the owner keeps untracked does not
-/// count.
 func trackedProse(_ tracked: [String], kept: Set<String> = keptSkillProse) -> [String] {
-  let inSkill = { (path: String) in path.hasPrefix(".claude/skills/") || path.hasPrefix(".agents/skills/") }
-  let prose = tracked.filter { path in
-    (path.hasSuffix(".md") || path.hasSuffix(".tsv")) && !["AGENTS.md", "CLAUDE.md", "README.md"].contains(path)
-      && !path.hasPrefix("tests/fixtures/") && !(inSkill(path) && path.hasSuffix("/SKILL.md")) && !kept.contains(path)
-  }.map { path in
-    inSkill(path)
-      ? "\(path): is prose beside a skill, where it drifts from the code; make the steps a script's output or a memo-check case"
-      : "\(path): is prose; keep it outside the repository"
+  let prose = tracked.compactMap { path -> String? in
+    guard path.hasSuffix(".md") || path.hasSuffix(".tsv"), !["AGENTS.md", "CLAUDE.md", "README.md"].contains(path),
+      !path.hasPrefix("tests/fixtures/"), !kept.contains(path)
+    else { return nil }
+    guard path.hasPrefix(".claude/skills/") || path.hasPrefix(".agents/skills/") else {
+      return "\(path): is prose; keep it outside the repository"
+    }
+    if path.hasSuffix("/SKILL.md") { return nil }
+    return "\(path): is prose beside a skill, where it drifts from the code; make the steps a script's output or a memo-check case"
   }
   return prose + kept.subtracting(tracked).sorted().map { "\($0): is gone; drop its line from keptSkillProse" }
 }
@@ -226,7 +220,6 @@ func checkRepo() {
   if let owner = repoOwner {
     check(repoRules[6].offends("repo=\"${GATE_REPO:-\(owner)/margin}\""), "the account rule catches apply-rulesets.sh's old default")
   }
-  // The verify map's drag bench page joined the map two days after it, copied from the pages beside it.
   let map = ".claude/skills/verify-memo/"
   check(trackedProse([map + "SKILL.md", map + "features/drag-bench.md"], kept: [map + "features/capture.md"])
     == ["\(map)features/drag-bench.md: is prose beside a skill, where it drifts from the code; make the steps a script's output or a memo-check case",
