@@ -130,6 +130,127 @@ case "late":
   expectEqual(flow.ask.model.conversation.messages.map(\.text), ["a question"], "and the question stays")
   expectEqual(flow.ask.asked, 1, "and nothing more is asked")
 
+case "rewritten":
+  // T3 Code 0.1.18 on a Mac on 2026-12-28: it copies a message as its Markdown source beside its HTML, and reports the
+  // text on screen without the breaks between blocks. The texts are made up. Only what is on screen may be quoted.
+  let messages: [(label: String, reported: String, plain: String, html: String, quote: String)] = [
+    ("bold", "東京の天気を教えてください。", "東京の**天気**を教えてください。", "<p>東京の<strong>天気</strong>を教えてください。</p>", "東京の天気を教えてください。"),
+    ("code", "Run swift build first.", "Run `swift build` first.", "<p>Run <code>swift build</code> first.</p>", "Run swift build first."),
+    ("a link", "See the page for more.", "See [the page](https://example.com/a) for more.", "<p>See <a href=\"https://example.com/a\">the page</a> for more.</p>", "See the page for more."),
+    ("a heading and a list", "原因原文を書きます。• 一つ目• 二つ目", "## 原因\n\n**原文**を書きます。\n\n- 一つ目\n- 二つ目", "<h2>原因</h2>\n<p><strong>原文</strong>を書きます。</p>\n<ul>\n<li>一つ目</li>\n<li>二つ目</li>\n</ul>", "原因\n原文を書きます。\n一つ目\n二つ目"),
+    ("a table", "NamePriceLamp1,200", "| Name | Price |\n| --- | --- |\n| Lamp | 1,200 |", "<table><thead><tr><th>Name</th><th>Price</th></tr></thead><tbody><tr><td>Lamp</td><td>1,200</td></tr></tbody></table>", "Name\tPrice\nLamp\t1,200"),
+  ]
+  func copied(_ text: String, _ html: String) -> [String: Data] {
+    plain(text).merging(["public.html": Data("<meta charset=\"utf-8\">\(html)".utf8)]) { first, _ in first }
+  }
+  for (label, reported, text, html, quote) in messages {
+    let app = FakeApp { ($0.name, $0.isWeb, $0.selectedText, $0.copies) = ("T3 Code", true, reported, copied(text, html)) }
+    let began = Date()
+    await expectQuote(MarkdownEscape.lines(quote), over: app, "a message with \(label), copied as its Markdown source")
+    check(Date().timeIntervalSince(began) < 0.5, "a message with \(label): Ask does not wait for another copy")
+  }
+
+  let (_, reported, text, html, quote) = messages[0]
+  await expectQuote(quote, over: FakeApp { ($0.name, $0.selectedText, $0.copyDelay, $0.copies) = ("T3 Code", reported, 1.3, copied(text, html)) }, "a rewritten copy that takes 1.3 s")
+
+  let caret = plain("**東京**\n", vscode: "line").merging(["public.html": Data("<b>東京</b>".utf8)]) { first, _ in first }
+  for delay in [0.03, 1.3] {
+    start(FakeApp { ($0.selectedText, $0.copyDelay, $0.copies) = ("東京", delay, caret) })
+    await wait { flow.ask.shown == 1 }
+    await wait { !SelectionClipboard.isWatchingForLateCopy }
+    expectEqual(flow.ask.model.conversation.quote, nil, "an explicit empty-selection mark wins over HTML after \(delay) s")
+  }
+
+  start(FakeApp { ($0.selectedText, $0.copies) = (reported, plain(text)) })
+  await wait { clipboardNow() == plain(text) }
+  try? await Task.sleep(for: .milliseconds(22))
+  NSPasteboard.general.pasteboardItems?.first?.setData(Data(html.utf8), forType: .html)
+  await wait { flow.ask.shown == 1 }
+  expectEqual(flow.ask.model.conversation.quote?.text, quote, "HTML added to the same item identifies the copy")
+  expectEqual(clipboardNow(), clipboard, "put back the original clipboard, not the unfinished plain text")
+
+  let marked = copied(text, html).merging([PasteboardPolicy.concealedType: Data()]) { first, _ in first }
+  start(FakeApp { ($0.selectedText, $0.copies) = (reported, marked) })
+  await wait { flow.ask.shown == 1 }
+  await wait { !SelectionClipboard.isWatchingForLateCopy }
+  expectEqual(flow.ask.model.conversation.quote, nil, "a rewritten copy marked secret is not quoted")
+
+  let crossed = copied("another clipboard writer", html)
+  start(FakeApp { ($0.selectedText, $0.copies) = (reported, crossed) })
+  await wait { flow.ask.shown == 1 }
+  await wait { !SelectionClipboard.isWatchingForLateCopy }
+  expectEqual(flow.ask.model.conversation.quote, nil, "unrelated text sharing the right HTML is never quoted")
+  expectEqual(clipboardNow(), crossed, "a different writer keeps the clipboard")
+
+  // Another process's page that differs from the selection in one place is still not the selection.
+  let rival = copied("Open the **lip** now.", "<p>Open the <strong>lip</strong> now.</p>")
+  start(FakeApp { $0.selectedText = "Open the lid now." })
+  await wait(0.3) { false }
+  NSPasteboard.general.put(rival)
+  await wait { flow.ask.shown == 1 }
+  await wait { !SelectionClipboard.isWatchingForLateCopy }
+  check(flow.ask.model.conversation.quote?.text.contains("lip") != true, "another process's page with one letter changed is not quoted")
+  expectEqual(clipboardNow(), rival, "and it is left on the clipboard")
+
+case "parsing":
+  let board = NSPasteboard.general
+  let before = plain(String(repeating: "x", count: 41_000)).merging(
+    ["public.html": Data(String(repeating: "<span class='x'>x</span>", count: 41_000).utf8)]
+  ) { first, _ in first }
+  @MainActor func begin() async {
+    start(FakeApp { $0.selectedText = "東京" })
+    await wait { Mac.commandCs == 1 }
+  }
+  @MainActor func read() async {
+    NSPasteboard.duringRead = {}
+    await wait { NSPasteboard.duringRead == nil }
+    check(NSPasteboard.duringRead == nil, "the consumer read this copy")
+  }
+  @MainActor func finish() async {
+    await wait { flow.ask.shown == 1 }
+    await wait { !SelectionClipboard.isWatchingForLateCopy }
+  }
+  await begin()
+  board.put(before)
+  await read()
+  board.put(plain("東京"))
+  await finish()
+  expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the selected text arrived during the comparison")
+  check(clipboardNow() == before, "put back both representations of the previous writer")
+
+  await begin()
+  board.put(plain("**東京**"))
+  await read()
+  board.pasteboardItems?.first?.setData(Data("<b>東京</b>".utf8), forType: .html)
+  await read()
+  board.put(plain("東京"))
+  await finish()
+  expectEqual(flow.ask.model.conversation.quote?.text, "東京", "the completed item was posted again")
+  expectEqual(clipboardNow(), clipboard, "do not put back an intermediate version of the selection")
+
+  await begin()
+  await wait { SelectionClipboard.isWatchingForLateCopy }
+  let longHTML = "<b>東京</b>" + String(repeating: "&#32;", count: 164_000)
+  let rich = plain("**東京**").merging(["public.html": Data(longHTML.utf8)]) { first, _ in first }
+  board.put(rich)
+  await read()
+  Mac.secureInput = true
+  try? await Task.sleep(for: .milliseconds(50))
+  Mac.secureInput = false
+  await finish()
+  expectEqual(flow.ask.model.conversation.quote, nil, "secure input during comparison cancels the quote")
+  check(clipboardNow() == rich, "an interrupted comparison leaves the clipboard alone")
+
+  await begin()
+  await wait { SelectionClipboard.isWatchingForLateCopy }
+  let selected = plain("東京").merging(["public.html": Data(longHTML.utf8)]) { first, _ in first }
+  board.put(selected)
+  await read()
+  board.pasteboardItems?.first?.setData(Data(), forType: .init(PasteboardPolicy.concealedType))
+  await finish()
+  expectEqual(flow.ask.model.conversation.quote, nil, "a copy marked secret during comparison stays out of Ask")
+  check(clipboardNow() == clipboard, "a confirmed selection marked secret during comparison must not remain on the clipboard")
+
 case "own-copy":
   let emptyField = FakeApp { $0.isWeb = true; $0.selected = 0; $0.characters = 0 }
   let ownCopy = plain("the user's own copy")

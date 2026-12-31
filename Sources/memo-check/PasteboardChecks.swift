@@ -162,6 +162,7 @@ func checkPasteboard() {
   check(answers("anything", nil, marked: true, late: true), "a late copy marked by VS Code's editor does")
 
   checkSameSelection()
+  checkPageText()
 
   let someItem = [[("public.utf8-plain-text", utf8("mine"))]]
   let secretTypes = ["public.utf8-plain-text", PasteboardPolicy.concealedType]
@@ -181,6 +182,65 @@ func checkPasteboard() {
   expectEqual(
     onlySecret.snapshot().restoreAction(currentTypes: [PasteboardPolicy.transientType]), .clear,
     "a transient copy is cleared when the saved clipboard was itself concealed")
+}
+
+/// Copies whose plain text is not what is on screen, as T3 Code's are, judged by their HTML.
+private func checkPageText() {
+  func text(_ html: String?, _ reported: String?) -> String? { CopiedSelection.pageText(html: html, reported: reported) }
+
+  // The shapes T3 Code 0.1.18 reported and copied on a Mac on 2026-12-28, with made-up texts.
+  for (label, reported, html, shown) in [
+    ("bold", "東京の天気を教えてください。", "<meta charset=\"utf-8\"><p>東京の<strong>天気</strong>を教えてください。</p>", "東京の天気を教えてください。"),
+    ("a link", "See the page for more.", "<meta charset=\"utf-8\"><p>See <a href=\"https://example.com/a\">the page</a> for more.</p>", "See the page for more."),
+    ("a heading and a list", "原因原文を書きます。• 一つ目• 二つ目", "<h2>原因</h2>\n<p><strong>原文</strong>を書きます。</p>\n<ul>\n<li>一つ目</li>\n<li>二つ目</li>\n</ul>", "原因\n原文を書きます。\n一つ目\n二つ目"),
+    ("a code block", "if a {\n  print(a)\n}", "<pre><code class=\"language-swift\">if a {\n  print(a)\n}</code></pre>", "if a {\n  print(a)\n}"),
+    ("a table", "NamePriceLamp1,200", "<table><thead><tr><th>Name</th><th>Price</th></tr></thead><tbody><tr><td>Lamp</td><td>1,200</td></tr></tbody></table>", "Name\tPrice\nLamp\t1,200"),
+  ] { expectEqual(text(html, reported), shown, "a message with \(label) reads as it is on screen") }
+
+  for (label, reported, html) in [
+    ("entities", "a < b && c > \"d\" 'e'", "a &lt; b &amp;&amp; c &gt; &quot;d&quot; &#39;e&#x27;"), ("a sign that is no tag", "1 < 2", "1 < 2"),
+    ("a comparison in an attribute", "Open the lid", "Open <span title=\"a > b && x < y\">the</span> lid"), ("a line wrapped in the source", "Open the lid", "<p>Open\n  the lid</p>\n"),
+    ("a comment and styles", "Open the lid", "<style>p { color: red }</style><!-- <p>x --><p>Open the lid</p>"), ("a line break tag", "one\ntwo", "one<br>two"),
+  ] { expectEqual(text(html, reported), reported, "HTML with \(label) reads as the text on the page") }
+
+  for (label, reported, html) in [
+    ("another word", "Open the lid now.", "<p>Open the <strong>lip</strong> now.</p>"), ("a paragraph more", "Open the lid now.", "<p>Open the lid now.</p><p>Bye</p>"),
+    ("a hidden word", "Open the lid", "<p>Open the lid<span style=\"display: none\">token</span></p>"), ("a word less", "Open the lid now.", "<p>Open the lid</p>"),
+    ("words run together", "now here", "<p>now<b>here</b></p>"), ("words a line break parts", "nowhere", "<p>now\nhere</p>"),
+    ("an entity it does not know", "a — b", "a &mdash; b"), ("a tag that never ends", "Open", "Open <p"),
+    ("an unfinished tag", "Open <span", "Open <span"), ("an unfinished link", "Open <a href='a", "Open <a href='a"),
+    ("an unfinished comment", "Open", "Open <!--x"), ("two tags run together", "Open now", "Open <a <a>now"), ("only tags", "Open", "<p></p>"), ("nothing", "Open", ""),
+  ] { expectEqual(text(html, reported), nil, "HTML with \(label) is not the selection") }
+  expectEqual(text("<p><span style='display:none'>123. </span><strong>東京</strong></p>", "東京"), nil, "a hidden number is not a list marker from accessibility")
+  expectEqual(text("<p>総額</p><p>999. 100円</p>", "総額100円"), nil, "the page may not add a number to a total")
+  expectEqual(text("<p>東京</p><title-label>大阪</title-label>", "東京"), nil, "a custom element starting with title is not a title")
+  expectEqual(text("<p>東&#8203;京</p>", "東\u{200B}京"), "東\u{200B}京", "invisible text present on both sides stays intact")
+  expectEqual(text("<p>東&#8203;京</p>", "東京"), nil, "do not quote an invisible extra character")
+  expectEqual(text("<p>any</p>", nil), nil, "HTML says nothing about an app that reported no text")
+  expectEqual(text("<p>any</p>", " \n"), nil, "nor about one that reported blank text")
+  expectEqual(text(nil, "Open"), nil, "a copy without HTML has no page text")
+
+  func answer(_ plain: String?, _ html: String) -> CopiedSelection.Answer? {
+    CopiedSelection.answer(plain: plain, html: html, webData: nil, reported: "東京", isLate: false)
+  }
+  expectEqual(answer("東京", "<p>大阪</p>"), .text("東京"), "ignore stale HTML when the plain copy was right")
+  expectEqual(answer("東京", "<p>東京<span hidden>EXTRA</span></p>"), .text("東京"), "hidden contents do not reach Ask")
+  expectEqual(answer("東京", "<b>東京</b>"), .original, "preserve a matching rich copy")
+  expectEqual(answer("**東京**", "<b>東京</b>"), .text("東京"), "recover a Markdown copy")
+  expectEqual(answer("**大阪**", "<b>東京</b>"), nil, "matching HTML cannot vouch for another writer")
+  expectEqual(answer(nil, "<b>東京</b>"), nil, "HTML alone does not identify a rewritten copy")
+
+  for (reported, source) in [("23", "2*3"), ("500円", "- 500円"), ("now here", "**nowhere**"), ("AB", "**A B**"), ("yes", "yes**")] {
+    let value = CopiedSelection.answer(plain: source, html: "<b>\(reported)</b>", webData: nil, reported: reported, isLate: false)
+    expectEqual(value, nil, "do not discard a sign or a word boundary in \(source)")
+  }
+
+  let line = "<p>Open the <strong>lid</strong> now.</p>"
+  let long = String(repeating: line, count: 1_000_000 / line.utf8.count)
+  let began = ContinuousClock.now
+  expectEqual(text(long, "Open the lid now."), nil, "a long page is not a short selection")
+  print("page text: read \(long.utf8.count) bytes in \(ContinuousClock.now - began)")
+  expectEqual(text(long + line, String(repeating: "Open the lid now.", count: long.utf8.count / line.utf8.count + 1)), nil, "a page past the limit is not read")
 }
 
 /// The same selection reported and copied, and long texts that differ in one place.
